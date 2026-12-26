@@ -204,11 +204,11 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 | 13.8 | Optical Flow and Motion Estimation | optical-flow-motion-estimation | done | `143KB, 8586w, 20cv, 26eq, 12how` | OK | desktop+mobile clean | indexed (branch) |
 | 13.9 | Single-Object and Multi-Object Tracking | object-tracking-mot | done | `147KB, 8565w, 20cv, 26eq, 12how` | OK | desktop+mobile clean | indexed (branch) |
 | 13.10 | Person Re-Identification | person-reidentification | done | `153KB, 8832w, 20cv, 26eq, 13how` | OK | desktop+mobile clean | indexed (branch) |
-| 13.11 | Human Pose Estimation and Skeleton Extraction | human-pose-estimation | pending | pending | pending | pending | planned |
-| 13.12 | Gait Recognition and Biometric Recognition | gait-biometric-recognition | pending | pending | pending | pending | planned |
-| 13.13 | Human Action and Activity Recognition | human-action-recognition | pending | pending | pending | pending | planned |
-| 13.14 | Video Transformers and Temporal Representation Learning | video-transformers-temporal | pending | pending | pending | pending | planned |
-| 13.15 | Depth Estimation and Stereo Vision | depth-estimation-stereo-vision | pending | pending | pending | pending | planned |
+| 13.11 | Human Pose Estimation and Skeleton Extraction | human-pose-estimation | done | `148KB, 8510w, 20cv, 26eq, 14how` | OK | desktop+mobile clean | indexed (branch) |
+| 13.12 | Gait Recognition and Biometric Recognition | gait-biometric-recognition | done | `150KB, 8535w, 20cv, 26eq, 14how` | OK | desktop+mobile clean | indexed (branch) |
+| 13.13 | Human Action and Activity Recognition | human-action-recognition | done | `146KB, 8568w, 20cv, 26eq, 14how` | OK | desktop+mobile clean | indexed (branch) |
+| 13.14 | Video Transformers and Temporal Representation Learning | video-transformers-temporal | done | `149KB, 8531w, 20cv, 26eq, 14how` | OK | desktop+mobile clean | indexed (branch) |
+| 13.15 | Depth Estimation and Stereo Vision | depth-estimation-stereo-vision | done | `146KB, 8562w, 20cv, 27eq, 14how` | OK | desktop+mobile clean | indexed (branch) |
 | 13.16 | 3D Point Clouds and PointNet Architectures | point-clouds-pointnet | pending | pending | pending | pending | planned |
 | 13.17 | Neural Radiance Fields | neural-radiance-fields | pending | pending | pending | pending | planned |
 | 13.18 | 3D Gaussian Splatting | gaussian-splatting-3d | pending | pending | pending | pending | planned |
