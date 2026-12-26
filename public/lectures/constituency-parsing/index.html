@@ -1,0 +1,1273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Chomsky Normal Form binarization, bottom-up O(N^3) CKY tables, SPPF shared forests, Benepar fencepost neural span scoring & PARSEVAL evaluation.">
+<style>html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>CKY & Neural Constituency Parsing</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+<style>
+
+:root {
+  --bg: #F3F5F6;
+  --surface: #FFFFFF;
+  --ink: #16202A;
+  --muted: #586572;
+  --line: #D6DCE1;
+  --soft: #E8ECEF;
+  --lda: #2747C9;
+  --qda: #BE2F48;
+  --cA: #0F8278;
+  --cB: #CF7F12;
+  --cC: #7848A4;
+  --f-display: "STIX Two Text", Cambria, Georgia, "Times New Roman", serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+    --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+  --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 64px; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) var(--bg); }
+::-webkit-scrollbar { width: 12px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border-radius: 999px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+#progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cA), var(--lda)); z-index: 40; pointer-events: none; border-radius: 0 2px 2px 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.prose { max-width: 72ch; }
+.prose > * + * { margin-top: 0.9em; }
+p { margin: 0; }
+a { color: var(--lda); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--lda); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; line-height: 1.12; }
+h2 { font-size: clamp(1.85rem, 4vw, 2.7rem); }
+h3 { font-size: 1.32rem; margin-top: 2.2em; }
+em.term { font-family: var(--f-display); font-style: italic; font-size: 1.08em; }
+.a-c { color: var(--cA); } .b-c { color: var(--cB); }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; overflow-wrap: anywhere; }
+pre code { overflow-wrap: normal; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.back { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.back:hover { color: var(--ink); background: var(--soft); }
+.brand { font-family: var(--f-display); font-weight: 600; font-size: 1.15rem; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.brand span { color: var(--muted); font-weight: 400; }
+.navlinks { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; }
+.navlinks::-webkit-scrollbar { display: none; }
+.navlinks a { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border-radius: 999px; }
+.navlinks a:hover { color: var(--ink); background: var(--soft); }
+.navlinks a.on { color: var(--ink); background: var(--soft); font-weight: 500; }
+.hero { padding-block: 56px 40px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 44px; align-items: center; }
+.hero-grid > * { min-width: 0; }
+.kicker { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.hero h1 { font-size: clamp(2.35rem, 5.5vw, 3.9rem); line-height: 1.03; margin-top: 14px; letter-spacing: -0.02em; }
+.hero .sub { font-family: var(--f-display); font-style: italic; font-size: 1.32rem; color: var(--muted); margin-top: 10px; }
+.hero .lead { margin-top: 22px; font-size: 1.1rem; max-width: 48ch; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 30px; border-top: 1px solid var(--line); }
+.facts div { padding: 12px 14px 0 0; }
+.facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+.facts dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 4px 0 0; font-size: 0.95rem; line-height: 1.4; }
+figure { margin: 0; }
+.plot { position: relative; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plot canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.ar-16x10 { aspect-ratio: 16 / 10; }
+figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; line-height: 1.5; max-width: 72ch; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 0.85rem; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 500; }
+section.chap { padding-block: 72px; border-top: 1px solid var(--line); }
+.tag { display: inline-flex; align-items: center; gap: 8px; font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; margin-bottom: 14px; color: var(--muted); }
+.tag::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
+.chap > .wrap > h2 + .prose { margin-top: 18px; }
+.block { margin-top: 32px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; margin-top: 18px; }
+.two > * { min-width: 0; }
+.eq { margin-top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px 14px; max-width: 780px; }
+.eq .m { overflow-x: auto; overflow-y: hidden; font-size: 1.06rem; }
+.eq .read { font-size: 0.9rem; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq .read b { color: var(--ink); font-weight: 600; }
+.eq-say { font-size: 0.92rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq-say b { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cC); font-weight: 700; margin-right: 6px; }
+.eq-say em { font-family: var(--f-display); font-size: 1.04em; }
+mjx-container[display="true"] { margin: 0.5em 0 !important; }
+mjx-container { color: var(--ink); }
+mjx-container:not([display="true"]) { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+.tip { border-bottom: 1.5px dotted color-mix(in srgb, var(--lda) 65%, transparent); cursor: help; position: relative; outline: none; border-radius: 2px; }
+.tip:hover, .tip:focus { background: color-mix(in srgb, var(--lda) 10%, transparent); }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 9px); background: var(--ink); color: var(--bg); padding: 9px 12px; border-radius: 7px; font-size: 0.8rem; font-family: var(--f-mono); line-height: 1.55; font-weight: 400; white-space: pre-line; width: max-content; max-width: min(78vw, 360px); z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.22); pointer-events: none; }
+.ctrl { display: grid; gap: 4px; }
+.ctrl .top { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); gap: 8px; }
+.ctrl .top output { font-family: var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
+select, input[type="text"], input[type="number"], textarea { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 6px 10px; border-radius: 6px; max-width: 100%; }
+.btn { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 13px; border-radius: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.num { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 24px; margin-top: 24px; }
+.lab > * { min-width: 0; }
+.panel { display: grid; gap: 18px; align-content: start; }
+.panel .grp { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.panel .grp:last-child { border-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; margin-top: 16px; }
+.take { list-style: none; padding: 0; margin: 22px 0 0; display: grid; gap: 0; max-width: 820px; border-top: 1px solid var(--line); counter-reset: t; }
+.take li { padding: 14px 0 14px 40px; border-bottom: 1px solid var(--line); font-size: 1.02rem; position: relative; counter-increment: t; }
+.take li::before { content: counter(t); position: absolute; left: 0; top: 14px; font-family: var(--f-mono); font-size: 0.8rem; width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; color: var(--muted); background: var(--surface); }
+details.q { border-bottom: 1px solid var(--line); padding: 14px 0; max-width: 820px; }
+details.q summary { cursor: pointer; font-weight: 500; list-style: none; position: relative; padding-left: 26px; display: block; overflow-wrap: anywhere; }
+details.q summary::-webkit-details-marker { display: none; }
+details.q summary::before { content: "+"; font-family: var(--f-mono); color: var(--muted); width: 14px; position: absolute; left: 0; top: 0; }
+details.q[open] summary::before { content: "\2212"; }
+details.q p { margin-top: 8px; padding-left: 26px; color: var(--muted); overflow-wrap: anywhere; }
+.refs { font-size: 0.92rem; padding-left: 1.2em; max-width: 820px; }
+.refs li + li { margin-top: 6px; }
+footer { padding-block: 32px 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-size: 1.08rem; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.stat .k { font-size: 0.74rem; color: var(--muted); letter-spacing: 0.04em; }
+.eq-run { font-size: 0.9rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; line-height: 1.75; overflow-wrap: anywhere; }
+.eq-run:empty { display: none; }
+.eq-run b:first-child { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cA); font-weight: 700; margin-right: 4px; }
+details.how { margin-top: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 780px; }
+details.how summary { cursor: pointer; padding: 10px 14px 10px 36px; font-weight: 500; font-size: 0.93rem; list-style: none; position: relative; display: block; overflow-wrap: anywhere; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how summary::before { content: "+"; font-family: var(--f-mono); color: var(--cC); width: 12px; position: absolute; left: 14px; top: 10px; }
+details.how[open] summary::before { content: "\2212"; }
+details.how > div { padding: 0 16px 14px 36px; font-size: 0.93rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+details.how > div > *, .ex-grid > *, .calc-steps, .calc-step, .cs-b, .verdict, .algo-card, .pts > div, .rule { min-width: 0; }
+details.how p, .prose p, .cs-b { overflow-wrap: anywhere; }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 14px 0 0; max-width: 880px; }
+pre.code.out { background: var(--soft); font-size: 0.78rem; }
+table.hand td, table.hand th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.race tr.win td { background: color-mix(in srgb, var(--cA) 10%, transparent); }
+.ex-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 18px; }
+.calc-steps { display: grid; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; }
+.calc-step { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; align-items: start; font-size: 0.93rem; }
+.cs-n { width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; font-family: var(--f-mono); font-size: 0.78rem; color: var(--cC); font-weight: 600; background: var(--soft); }
+.cs-b b { display: block; margin-bottom: 2px; font-weight: 600; }
+.verdict { margin-top: 14px; padding: 12px 16px; border-radius: 8px; border-left: 3px solid var(--cA); background: color-mix(in srgb, var(--cA) 8%, var(--surface)); font-size: 0.95rem; max-width: 780px; }
+.algo-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 18px; }
+.algo-card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; font-size: 0.93rem; }
+.algo-card h4 { margin: 0 0 6px; font-family: var(--f-display); font-size: 1.08rem; }
+.rule { margin-top: 18px; border: 1px solid var(--line); border-left: 3px solid var(--cC); border-radius: 8px; padding: 14px 18px; background: var(--surface); max-width: 820px; font-size: 0.95rem; }
+.pts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 18px; }
+.pts > div { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; font-size: 0.93rem; }
+.pts b { display: block; margin-bottom: 6px; color: var(--ink); }
+.brief { border: 1px solid var(--line); border-left: 3px solid var(--lda); background: var(--surface); border-radius: 8px; padding: 16px 20px; margin-top: 18px; max-width: 860px; font-size: 0.95rem; }
+.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.tiles > div { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; font-size: 0.9rem; }
+.tiles b { display: block; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 4px; }
+ul.bullets { padding-left: 1.25em; margin: 12px 0 0; max-width: 72ch; }
+ul.bullets li + li { margin-top: 6px; }
+.plot.herofig { aspect-ratio: 1.48 / 1; }
+.plot.tallish { aspect-ratio: 2.2 / 1; }
+.ar-3x1 { aspect-ratio: 3.1 / 1; }
+.plot.mapplot { aspect-ratio: 1.9 / 1; }
+#project pre.code:not(.out) { max-height: 500px; overflow: auto; }
+@media (max-width: 920px) {
+  .hero-grid, .lab, .ex-grid, .algo-grid, .pts, .tiles { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  body { font-size: 1rem; }
+  section.chap { padding-block: 52px; }
+  .two { grid-template-columns: minmax(0, 1fr); }
+  .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts div + div { border-left: 0; padding-left: 0; }
+  .brand { font-size: 1rem; max-width: calc(100vw - 110px); overflow: hidden; text-overflow: ellipsis; }
+  .brand span { display: none; }
+  .plot.herofig, .plot.mapplot { aspect-ratio: 1.25 / 1; }
+  .plot.tallish { aspect-ratio: 1.4 / 1; }
+  .ar-3x1 { aspect-ratio: 2.3 / 1; }
+  table.hand { font-size: 0.8rem; }
+}
+.lx { padding-block: 22px 26px; border-top: 1px solid var(--line); }
+.lx-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
+.lx-head b { font-size: 0.72rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--lx); font-weight: 600; }
+.lx-head span { font-size: 0.82rem; color: var(--muted); }
+.lx ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.lx a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.88rem; line-height: 1.3; transition: border-color .15s ease, background .15s ease; }
+.lx a:hover, .lx a:focus-visible { border-color: var(--lx); }
+.lx a:focus-visible { outline: 2px solid var(--lx); outline-offset: 2px; }
+.lx a.on { border-color: var(--lx); background: color-mix(in srgb, var(--lx) 8%, var(--surface)); }
+.lx i { font-style: normal; font-family: var(--f-mono); font-size: 0.7rem; font-weight: 500; color: var(--lx); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--lx) 13%, transparent); }
+@media (max-width: 560px) { .lx a { font-size: 0.84rem; } }
+
+
+</style>
+</head>
+<body>
+
+<nav class="topbar" aria-label="Sections">
+  <div class="wrap">
+    <a class="back" href="../" aria-label="Back to all lectures">&larr; Lectures</a>
+    <a class="brand" href="#top"><b>Dr. Anubha Parashar</b> &middot; Part IX: Linguistic Structure &middot; Ch 9.4</a>
+    <div class="navlinks" id="navlinks">
+      <a href="#cnf-form">Chomsky Normal Form</a>
+      <a href="#cky-dp">CKY dynamic programming o</a>
+      <a href="#worked">By hand: CNF rules</a>
+      <a href="#backpointers">Backpointers</a>
+      <a href="#neural-spans">Neural span scoring</a>
+      <a href="#struct-loss">Max-margin loss</a>
+      <a href="#evaluation">PARSEVAL bracketing F1</a>
+      <a href="#limitations">Unary cycles</a>
+      <a href="#project">Live CKY chart</a>
+      <a href="#summary">Summary & review</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker">Linguistic Structure &middot; chapter 9.4 &middot; bottom-up dynamic charts &amp; neural spans</div>
+      <h1>CKY &amp; Neural Constituency Parsing</h1>
+      <div class="sub">Chomsky Normal Form, bottom-up O(N^3) CKY tables, shared forests, fencepost spans, and PARSEVAL F1</div>
+      <p class="lead">Exponential Catalan parses (<code>42</code> trees at <code>4</code> PPs, <code>429</code> at <code>6</code> PPs!) make brute-force search hopeless—so how do parsers compute EVERY valid syntax structure cleanly in polynomial <strong><code>O(N^3)</code></strong> time? Master <strong>Chomsky Normal Form (<code>CNF</code>)</strong> conversion, exact bottom-up <strong>Cocke&ndash;Kasami&ndash;Younger (<code>CKY</code>)</strong> triangular tables filling spans <code>(i, j)</code> sequentially from length <code>1</code> up to <code>N</code>, compact <strong>Shared Forests</strong>, and modern <strong>Span-Based Neural Parsers (<code>Stern et al. 2017</code>; <code>Kitaev &amp; Klein</code>)</strong> breaking <code>95.8%</code> <code>PARSEVAL F1</code> on Penn Treebank! <strong>Step interactively through a <code>5 x 5</code> CKY chart and neural fencepost vectors live.</strong></p>
+      <dl class="facts">
+        <div><dt>Exact CNF invariant</dt><dd>Every rule strictly <strong><code>A -&gt; B C</code></strong> or <strong><code>A -&gt; w</code></strong> preserving exact language equivalence</dd></div>
+        <div><dt>Chart complexity</dt><dd>CKY fills <code>N(N+1)/2</code> triangular spans in <strong><code>O(N^3 |G|)</code></strong> without left-recursion loops!</dd></div>
+        <div><dt>Modern neural span SOTA</dt><dd>Transformer <code>Benepar</code> fencepost diffs <code>f_j - f_i</code> hit <strong><code>~96.0%</code> PTB F1</strong> cleanly!</dd></div>
+      </dl>
+    </div>
+    <figure>
+      <div class="plot herofig"><canvas id="hero-cv" aria-label="Interactive CKY Upper Triangular Parsing Matrix stepping diagonally across spans (i,j) on 'Book the flight through Houston'"></canvas></div>
+      <div class="btns" style="margin-top:10px; align-items:center">
+        <div class="seg" role="group" aria-label="Chart View"><button type="button" data-hm="cky" aria-pressed="true">5x5 CKY Table</button><button type="button" data-hm="cnf">CNF Binarization</button><button type="button" data-hm="neu">Neural Fencepost</button></div>
+        <div class="ctrl" style="min-width:130px; flex:1"><div class="top"><span>Span Width Length l</span><output id="hero-l-o">5</output></div><input id="hero-l" type="range" min="1" max="5" step="1" value="5"></div>
+      </div>
+      <figcaption id="hero-cap"></figcaption>
+    </figure>
+  </div>
+
+</header>
+<!-- LX -->
+<nav class="lx" aria-label="Lecture index" style="--lx: var(--cA)">
+  <div class="wrap">
+    <div class="lx-head"><b>Lecture index</b><span>10 stops &middot; click any to jump</span></div>
+    <ol>
+    <li><a href="#cnf-form"><i>01</i>Chomsky Normal Form (CNF)</a></li>
+    <li><a href="#cky-dp"><i>02</i>CKY dynamic programming over spans</a></li>
+    <li><a href="#worked"><i>03</i>By hand: CNF rules & 4x4 CKY chart</a></li>
+    <li><a href="#backpointers"><i>04</i>Backpointers, forests & parsing</a></li>
+    <li><a href="#neural-spans"><i>05</i>Neural span scoring & fenceposts</a></li>
+    <li><a href="#struct-loss"><i>06</i>Max-margin loss & Berkeley parser</a></li>
+    <li><a href="#evaluation"><i>07</i>PARSEVAL bracketing F1 & evaluation</a></li>
+    <li><a href="#limitations"><i>08</i>Unary cycles, speed & failure cases</a></li>
+    <li><a href="#project"><i>09</i>Live CKY chart & neural span solver</a></li>
+    <li><a href="#summary"><i>10</i>Summary & review</a></li>
+    </ol>
+  </div>
+</nav>
+<!-- /LX -->
+
+<main>
+
+<!-- SECTION 1: CHOMSKY NORMAL FORM (CNF) -->
+<section class="chap" id="cnf-form">
+  <div class="wrap">
+    <div class="tag">Chomsky 1959 &middot; Binarization, Unit-Rule Removal &amp; Terminal Isolation</div>
+    <h2>Chomsky Normal Form (<code>CNF</code>): normalizing rules cleanly</h2>
+    <div class="prose">
+      <p>Inspect why raw <strong>Penn Treebank grammars (<code>Chapter 9.3</code>)</strong> contain arbitrary messy shapes blocking simple bottom-up pairing: unary chains (<code>S -&gt; VP -&gt; NP</code>), mixed terminal/non-terminal rules (<code>VP -&gt; Verb "through" NP</code>), AND long flat <code>5</code>-child sequences (<code>VP -&gt; Verb NP PP PP AdvP</code>)! To make bottom-up chart parsing uniform, simple, and guaranteed finite, <strong>Cocke&ndash;Kasami&ndash;Younger (<code>CKY</code>)</strong> first algebraically compiles ANY arbitrary non-epsilon <code>CFG</code> strictly into <strong>Chomsky Normal Form (<code>CNF</code>)</strong>, where EVERY production sits strictly in ONE of two tidy templates: <strong><code>A -&gt; B C</code></strong> (<code>exactly two non-terminals</code>) OR <strong><code>A -&gt; w</code></strong> (<code>single terminal word</code>)!</p>
+      <ul class="bullets">
+        <li><strong>Step 1 &mdash; Replace Mixed Terminals (<code>A -&gt; w B</code>):</strong> isolate embedded words cleanly by inventing dummy preterminals (<code>X_w -&gt; w</code>), converting <strong><code>VP -&gt; "to" NP</code></strong> straight into pure binary <strong><code>VP -&gt; X_to NP</code></strong>!</li>
+        <li><strong>Step 2 &mdash; Eliminate Unary Chains (<code>A -&gt; B</code>):</strong> whenever <code>A -&gt; B</code> and <code>B -&gt; C D</code> exist, fuse unary derivations directly forward (<code>A -&gt; C D</code>, marking compressed unary heritage like <strong><code>S+VP</code></strong> so exact original Penn Treebank bracket shapes unwind cleanly post-parse!) eliminating recursive unary cycles cleanly (<code>A -&gt; B -&gt; A</code>!)!</li>
+        <li><strong>Step 3 &mdash; Binarize Long <code>k &gt;= 3</code> Right-Hand Sides (<code>A -&gt; B_1 B_2 \dots B_k</code>):</strong> factor left-to-right via <strong>Named Intermediate Non-Terminals</strong> (<code>@VP_V_NP</code>): <code>VP -&gt; V NP PP</code> becomes <code>VP -&gt; X1 PP</code> with <code>X1 -&gt; V NP</code> (<code>adding only k - 2 tiny fresh binary rules linearly!</code>).</li>
+      </ul>
+      <div class="brief"><b>Intuition &amp; Motivation:</b> Requiring strictly <strong>binary splitting (<code>A -&gt; B C</code>)</strong> guarantees EVERY non-terminal phrase span <code>(i, j)</code> of length <code>&gt;= 2</code> partitions at ONE single integer midpoint <code>k</code> (<code>i &lt; k &lt; j</code>) into left span <code>(i, k)</code> + right span <code>(k, j)</code>! Notice why that simple midpoint invariant transforms chaotic variable-arity bracket search into a clean triple nested <code>for l ... for i ... for k</code> matrix loop!</div>
+    </div>
+    <div class="tiles">
+      <div><b>Two Legal CNF Forms</b>Strictly <code>A -&gt; B C</code> (<code>2 non-terms</code>) OR <code>A -&gt; w</code> (<code>1 leaf word</code>).</div>
+      <div><b>Linear Size Bound</b>Binarization expands rule count by merely <strong><code>O(|R|)</code></strong>, never exponentially!</div>
+      <div><b>Lossless Inversion</b>Annotated <strong><code>@X_Y</code></strong> auxiliary dummy nodes restore exact flat PTB trees effortlessly!</div>
+    </div>
+    <div class="two">
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{CNF Canonical Grammar:} \quad \forall (A \to \beta) \in R_{\text{CNF}},\quad \beta \in \big(N \times N\big) \;\cup\; \Sigma \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Restricting rules exclusively to binary non-terminal joins or single lexical leaves enforces exact two-way split invariants at every midpoint k inside dynamic programming!">Strict Binary Branching Normal Form</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Chomsky Normal Form forces every phrase rule to join two subphrases cleanly or emit one terminal word.&rdquo;</em></div><div class="eq-run" id="run-cn1"></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Ternary Binarization:} \quad A \to B\,C\,D \quad\Longrightarrow\quad A \to \text{@A\_BC}\; D, \quad \text{@A\_BC} \to B\; C \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Intermediate @-prefixed tags track horizontal rule prefixes preserving exact equivalence while staying seamlessly strippable after parsing!">Left-Factored Markov Dummy State</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Chain long flat lists left-to-right through named dummy intermediates so binary tables still parse wide structures faithfully.&rdquo;</em></div><div class="eq-run" id="run-cn2"></div></div>
+    </div>
+    <details class="how">
+      <summary>Derivation: Why Deleting Unary Chains Explicitly Prevents Infinite Chart Cycles &amp; Preserves Exact Original Trees</summary>
+      <div>
+        <p>Suppose raw treebank grammar holds BOTH <strong><code>S -&gt; VP</code></strong> (<code>imperative</code>) AND <strong><code>NP -&gt; N</code></strong> (<code>bare plural nouns</code>). In naive CKY merging spans <code>l &gt;= 2</code>, unit rules <code>A -&gt; B</code> span the EXACT identical <code>(i, j)</code> diagonal cell (<code>width does NOT grow!</code>), meaning two mutually recursive unary tags <code>X -&gt; Y</code> and <code>Y -&gt; X</code> could spin infinitely inside cell <code>(i, j)</code>! Taking transitive unary closure <strong><code>A -&gt;^* B</code></strong> statically BEFORE parsing (<code>replacing A -&gt; B -&gt; C D cleanly with labeled shortcut A -&gt; C D keeping metadata trace</code>) collapses infinite chain recursion down to <code>O(1)</code> lookup inside CKY while re-expanding original PTB unary nodes cleanly downward at trace readout!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div>
+        <div class="plot ar-16x10"><canvas id="cn-cv" aria-label="Interactive 3-Stage Chomsky Normal Form Compiler converting 'VP -> V NP PP' cleanly through @VP_V_NP binary states"></canvas></div>
+        <div class="plot ar-3x1" style="margin-top:12px"><canvas id="cn-sz-cv" aria-label="Rule expansion ratio comparing raw flat k-ary rule length against strictly linear CNF binary rule additions"></canvas></div>
+      </div>
+      <aside class="panel">
+        <div class="grp">
+          <div class="kicker">Interactive CNF Grammar Normalizer</div>
+          <div class="seg" role="group" aria-label="CNF Transform Step"><button type="button" data-cns="1">1: Terminal Wrap</button><button type="button" data-cns="2">2: Unary Closure</button><button type="button" data-cns="3" aria-pressed="true">3: Binary @-Split</button></div>
+          <div class="ctrl"><div class="top"><span>Flat Rule RHS Width k</span><output id="cn-k-o">4</output></div><input id="cn-k" type="range" min="2" max="7" step="1" value="4"></div>
+        </div>
+        <div class="grp">
+          <div class="stats">
+            <div class="stat"><div class="v" id="cn-rls">&ndash;</div><div class="k">resulting binary rules</div></div>
+            <div class="stat"><div class="v" id="cn-inv">&ndash;</div><div class="k">tree recovery exact?</div></div>
+          </div>
+          <p class="note" id="cn-say"></p>
+        </div>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 2: CKY DYNAMIC PROGRAMMING OVER SPANS -->
+<section class="chap" id="cky-dp">
+  <div class="wrap">
+    <div class="tag">Cocke&ndash;Kasami&ndash;Younger (<code>CKY</code>) &middot; Triangular Fencepost Table <code>O(N^3 |G|)</code></div>
+    <h2><code>CKY</code>: dynamic programming cleanly across fencepost spans</h2>
+    <div class="prose">
+      <p>Trace the algorithmic elegance of <strong><code>CKY</code> (<code>Cocke, Kasami 1965, Younger 1967</code>)</strong>: index <strong><code>N + 1</code> inter-word fenceposts (<code>0</code> before word 1, <code>1</code> between words 1 &amp; 2, ..., <code>N</code> right after word <code>N</code>!)</strong> so single word <code>w_k</code> cleanly occupies unit span <code>(k-1, k)</code>, and the full sentence spans <code>(0, N)</code>! Populate upper-triangular <strong><code>(N+1) x (N+1)</code> chart <code>T[i, j]</code></strong> strictly <strong>Bottom-Up by increasing span length <code>l = j - i</code> from <code>1</code> up to <code>N</code></strong>:</p>
+      <ul class="bullets">
+        <li><strong>Diagonal Initialization (<code>span length l = 1</code>):</strong> for every word <code>i = 1..N</code>, drop ALL matching lexical categories <code>A -&gt; w_i</code> directly inside diagonal cell <strong><code>T[i-1, i]</code></strong>!</li>
+        <li><strong>Midpoint Composition Loop (<code>span l = 2..N</code>):</strong> for each start fencepost <code>i = 0..N - l</code> (<code>with end j = i + l</code>), slide split partition <strong><code>k = i + 1 .. j - 1</code></strong> across left sub-table <strong><code>T[i, k]</code></strong> and right sub-table <strong><code>T[k, j]</code></strong>: whenever <strong><code>B in T[i, k]</code> AND <code>C in T[k, j]</code></strong>, check grammar rule <strong><code>A -&gt; B C</code></strong> and insert <strong><code>A</code></strong> cleanly inside <code>T[i, j]</code>!</li>
+        <li><strong>Acceptance Condition (<code>Top-Right Corner Cell T[0, N]</code>):</strong> sentence <code>w</code> belongs cleanly inside <code>\mathcal{L}(G)</code> <strong>if and only if Start Symbol <code>S \in T[0, N]</code></strong>!</li>
+      </ul>
+      <div class="prose">
+        <h3>1 &middot; Exact <code>O(N^3 |G|)</code> Compute Analysis</h3>
+        <p>Count inner loop operations carefully: span length <code>l</code> runs <code>O(N)</code> choices, start fencepost <code>i</code> runs <code>O(N)</code> choices, midpoint <code>k</code> runs <code>O(N)</code> choices, and rule lookup <code>A -&gt; B C</code> tests <code>|R|</code> productions &rArr; total worst-case complexity equals exact <strong><code>\Theta(N^3 \cdot |G|)</code></strong> (<code>typically optimizing indexing by indexing left-right pair maps (B, C) -&gt; {A} in O(1) hash lookup!!</code>). Observe carefully why three small nested loops conquer <code>132</code> (<code>6</code> PPs!) or <code>4,862</code> (<code>9</code> PPs!) Catalan ambiguity splits identically in <strong>one single cubic sweep</strong> (<code>~2 milliseconds</code> for a <code>25</code>-word Wall Street Journal sentence!).</p>
+      </div>
+    </div>
+    <div class="two">
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{CKY Cell Recurrence (0 \le  i \lt k \lt j \le  N):} \quad T[i, j] = \bigcup_{k = i+1}^{j-1} \Big\{ A \;\Big|\; (A \to B\,C) \in R_{\text{CNF}},\; B \in T[i, k],\; C \in T[k, j] \Big\} \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Every non-empty chart cell merges smaller completed sub-spans cleanly along every interior split fencepost k ensuring dependencies are already finalized before evaluating parent span (i, j)!">Span Composition Partition</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Compute larger span categories purely by scanning internal split points pairing finalized left and right sub-tables.&rdquo;</em></div><div class="eq-run" id="run-ck1"></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Total CKY Table Ops:} \quad \sum_{l=2}^{N} (N - l + 1)(l - 1) = \binom{N + 1}{3} = \mathcal{O}\big(N^3\big) \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Counting exact valid (i, k, j) integer fencepost triples over triangular charts yields crisp binomial coefficient N+1 choose 3 (`merely 4,960 triples for N=30 words!`!).">Exact Triangular Split Sum</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Total ordered fencepost split combinations evaluate cleanly to binomial N-plus-one choose three steps.&rdquo;</em></div><div class="eq-run" id="run-ck2"></div></div>
+    </div>
+    <details class="how">
+      <summary>Derivation: Why Indexing Grammar Rules Bottom-Up by Right-Hand Pairs <code>(B, C) -&gt; A</code> Yields Huge Speedups Over Scanning <code>R</code></summary>
+      <div>
+        <p>Observe empirical rule sparsity inside <code>Penn Treebank</code> binarized charts (<code>~20,000</code> rules, average <code>|T[i, k]| ~ 3</code> active labels per cell!): scanning ALL <code>20,000</code> rules blindly inside every <code>(i, k, j)</code> triple executes <strong><code>4,960 * 20,000 = 99.2 million</code> wasted checks</strong> (<code>99.9%</code> failing <code>B in T[i, k]</code>!). Instead store a <strong>Reverse Hash Dictionary <code>rhs_map[(B, C)] -&gt; list[A]</code></strong>: iterating strictly over active pairs <code>(B, C)</code> present inside cells <code>(i, k)</code> &times; <code>(k, j)</code> (<code>~3 * 3 = 9</code> lookups!) runs <strong><code>~2,200x</code> faster (<code>~45,000</code> fast hash hits!)</strong> turning CKY into real-time millisecond execution!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div>
+        <div class="plot ar-16x10"><canvas id="ck-grd-cv" aria-label="Interactive Fencepost Span Visualizer highlighting active sub-cells (i,k) and (k,j) merging into T[i,j]"></canvas></div>
+        <div class="plot ar-3x1" style="margin-top:12px"><canvas id="ck-tri-cv" aria-label="Cubic C(N+1, 3) split count scaling vs 4^N Catalan exponential complexity up to N=25 words"></canvas></div>
+      </div>
+      <aside class="panel">
+        <div class="grp">
+          <div class="kicker">CKY Fencepost Span Stepper</div>
+          <div class="ctrl"><div class="top"><span>Target Span <code>[i, j]</code> Width l</span><output id="ck-l-o">3</output></div><input id="ck-l" type="range" min="2" max="5" step="1" value="3"></div>
+          <div class="ctrl"><div class="top"><span>Split Fencepost k</span><output id="ck-k-o">1</output></div><input id="ck-k" type="range" min="1" max="4" step="1" value="1"></div>
+        </div>
+        <div class="grp">
+          <div class="stats">
+            <div class="stat"><div class="v" id="ck-ops">&ndash;</div><div class="k">binomial splits N+1 C 3</div></div>
+            <div class="stat"><div class="v" id="ck-pair">&ndash;</div><div class="k">active pair lookup</div></div>
+          </div>
+          <p class="note" id="ck-say"></p>
+        </div>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3: WORKED BY HAND (4x4 EXACT CKY CHART) -->
+<section class="chap" id="worked">
+  <div class="wrap">
+    <div class="tag">Step-by-Step CKY Proof &middot; Complete <code>5 x 5</code> Triangular Matrix on <code>"Book the flight through Houston"</code></div>
+    <h2>By hand: filling a <code>5 x 5</code> CKY chart &amp; extracting parse trees</h2>
+    <div class="prose">
+      <p>Construct completely by hand EVERY single filled entry inside the <code>5</code>-word CKY triangular table parsing <strong><code>"Book the flight through Houston"</code></strong> under <code>CNF</code> English grammar (<code>S -&gt; NP VP | X1 PP | Verb NP; VP -&gt; X1 PP | Verb NP; X1 -&gt; Verb NP; NP -&gt; Det Nom | ProperNoun; Nom -&gt; Noun; PP -&gt; Prep NP</code>): note how TWO completely valid <code>S</code> interpretations converge smoothly inside top-right corner cell <code>T[0, 5]</code> (<code>showing BOTH Verb-Attachment AND Noun-Attachment transparently cleanly inside one compact table!!</code>)!</p>
+    </div>
+    <div class="ex-grid">
+      <div class="calc-steps">
+        <div class="calc-step"><span class="cs-n">1</span><div class="cs-b"><b>Width <code>1</code> Diagonal Initialization (<code>T[0,1]..T[4,5]</code>)</b>Populate terminal tags left-to-right: <code>T[0,1]="Book"</code>=<code>{Verb, Noun}</code>, <code>T[1,2]="the"</code>=<code>{Det}</code>, <code>T[2,3]="flight"</code>=<code>{Nom, Noun}</code>, <code>T[3,4]="through"</code>=<code>{Prep}</code>, <code>T[4,5]="Houston"</code>=<code>{ProperNoun, NP}</code> (<code>via unary NP -&gt; ProperNoun closure!</code>).</div></div>
+        <div class="calc-step"><span class="cs-n">2</span><div class="cs-b"><b>Width <code>2</code> Spans (<code>(1,3)="the flight"</code>, <code>(3,5)="through Houston"</code>)</b>Cell <code>T[1,3]</code>: split <code>k=2</code> pairs <code>Det ("the") + Nom ("flight")</code> &rArr; <strong><code>NP</code></strong>! Cell <code>T[3,5]</code>: split <code>k=4</code> pairs <code>Prep ("through") + NP ("Houston")</code> &rArr; <strong><code>PP</code></strong>! Cell <code>T[0,2]</code> stays empty <code>{}</code> (<code>neither Verb+Det exists!</code>).</div></div>
+        <div class="calc-step"><span class="cs-n">3</span><div class="cs-b"><b>Width <code>3</code> (<code>T[0,3]</code>) &amp; Width <code>4</code> (<code>T[1,5]</code>) Composition</b>Cell <code>T[0,3]="Book the flight"</code>: <code>k=1</code> joins <code>Verb ("book") + NP ("the flight")</code> &rArr; adds <strong><code>X1, VP, S</code></strong> (<code>storing backpointers [k=1, Verb, NP]!</code>). Meanwhile <strong><code>T[1,5]="the flight through Houston"</code></strong>: <code>k=3</code> joins <code>NP ("the flight") + PP ("through Houston")</code> &rArr; <strong><code>NP</code></strong> (<code>LOW attachment reading!!</code>).</div></div>
+        <div class="calc-step"><span class="cs-n">4</span><div class="cs-b"><b>Top-Right Goal Cell <code>T[0,5]</code> (<code>k = 1</code> vs <code>k = 3</code> Backpointers!)</b>Look at <code>T[0,5]</code>: <strong>Split <code>k = 1</code></strong>: joins <code>Verb [0,1] + NP [1,5]</code> &rArr; adds <strong><code>S_low</code></strong> (<code>"Book [NP the flight through Houston]"</code> — flight whose route passes Houston!). <strong>Split <code>k = 3</code></strong>: joins <code>X1 [0,3] ("Book the flight") + PP [3,5]</code> &rArr; adds <strong><code>S_high</code></strong> (<code>"Book [the flight] [PP through Houston]"</code> — booking action routed via Houston agency!). <strong>TWO distinct valid <code>S</code> derivations caught inside ONE cell in just <code>10</code> table fills!</strong></div></div>
+      </div>
+      <div>
+        <div class="plot ar-16x10"><canvas id="wk-mat-cv" aria-label="Exact 5x5 Upper Triangular CKY Table highlighting diagonal terminals up to dual-split T[0,5] corner"></canvas></div>
+        <div class="plot ar-3x1" style="margin-top:12px"><canvas id="wk-bp-cv" aria-label="Competing Backpointer Extraction Trees split cleanly at k=1 (Low NP) vs k=3 (High VP)"></canvas></div>
+      </div>
+    </div>
+    <div class="tbl-wrap">
+      <table class="hand" id="wk-tbl">
+        <thead><tr><th>Row <code>i</code> \ Col <code>j</code></th><th><code>1: Book</code></th><th><code>2: the</code></th><th><code>3: flight</code></th><th><code>4: through</code></th><th><code>5: Houston</code></th></tr></thead>
+        <tbody>
+          <tr><td><b><code>0 (Book)</code></b></td><td class="mono"><code>{Verb, Noun}</code></td><td class="mono">&ndash;</td><td class="mono"><b><code>{S, VP, X1}</code></b> (<code>k=1</code>)</td><td class="mono">&ndash;</td><td class="num win"><b><code>{S_low (k=1), S_high (k=3)}</code></b></td></tr>
+          <tr><td><b><code>1 (the)</code></b></td><td></td><td class="mono"><code>{Det}</code></td><td class="mono"><b><code>{NP}</code></b> (<code>k=2</code>)</td><td class="mono">&ndash;</td><td class="mono"><b><code>{NP}</code></b> (<code>k=3</code>)</td></tr>
+          <tr><td><b><code>2 (flight)</code></b></td><td></td><td></td><td class="mono"><code>{Nom, Noun}</code></td><td class="mono">&ndash;</td><td class="mono">&ndash;</td></tr>
+          <tr><td><b><code>3 (through)</code></b></td><td></td><td></td><td></td><td class="mono"><code>{Prep}</code></td><td class="mono"><b><code>{PP}</code></b> (<code>k=4</code>)</td></tr>
+          <tr><td><b><code>4 (Houston)</code></b></td><td></td><td></td><td></td><td></td><td class="mono"><code>{ProperNoun, NP}</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="two">
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Dual Goal Splits in } T[0, 5]: \quad k=1 \implies [V_{0,1}\; \text{NP}_{1,5}], \qquad k=3 \implies [X1_{0,3}\; \text{PP}_{3,5}] \]</div><div class="read"><b>Read it as:</b> storing split tuples <code>(k, B, C)</code> inside <code>T[i, j]</code> transforms plain string recognition (<code>True/False</code>) cleanly into an exact multi-tree forest unpacking ALL ambiguous parses recursively!</div><div class="eq-say"><b>Say it</b><em>&ldquo;Storing midpoint split indices inside each cell unlocks all distinct parse trees cleanly via recursive backtracking.&rdquo;</em></div><div class="eq-run" id="run-wk1"></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Exact } 5\text{-Word Binomial Splits:} \quad \binom{5 + 1}{3} = \mathbf{20}\text{ Triples } (i &lt; k &lt; j) \]</div><div class="read"><b>Read it as:</b> merely twenty total inner split evaluations resolve EVERY single binary bracketing across a <code>5</code>-word sentence cleanly by hand!</div><div class="eq-say"><b>Say it</b><em>&ldquo;Only twenty split triples populate every upper cell cleanly inside a five-word CKY matrix.&rdquo;</em></div><div class="eq-run" id="run-wk2"></div></div>
+    </div>
+    <div class="prose">
+      <h3>1 &middot; Counting Table Memory vs Active Sparse Cells Across Real Penn Sentences</h3>
+      <p>Verify concrete memory &amp; speed constants cleanly on an average <code>25</code>-word news sentence parsed under full binarized <code>WSJ</code> (<code>~18,000</code> rules, <code>~4,200</code> non-terminal symbols!): naive dense storage allocates <code>26 * 26 * 4,200</code> boolean entries (<code>~2.8 million slots</code>), YET inspecting real charts reveals <strong>nearly <code>92%</code> of <code>(i, j)</code> span pairs hold strictly ZERO legal constituents</strong>, AND non-empty spans average strictly <code>3.8</code> distinct labels! Switching to compact <span class="tip" tabindex="0" data-tip="Hash-mapping populated spans (i, j) ONLY skips empty combinations avoiding 90%+ zero-list loops!">Sparse Dictionary Cells</span> paired with <span class="tip" tabindex="0" data-tip="Ordering active span hypotheses via coarse probability priority beams discards dead combinations instantly!">Bottom-Up Agenda Prioritization</span>, <span class="tip" tabindex="0" data-tip="Left-to-right @-chaining holds intermediate state vocabulary linearly near ~1.8x raw non-terminals!">Binarization Width Memory Balance</span>, and <span class="tip" tabindex="0" data-tip="Recursive post-order traversal unpacks backpointers into crisp nested bracket notation in linear microseconds!">Chart-to-Tree Unwinding Stack</span> slashes practical <code>CKY</code> wall-clock latency cleanly under <code>~3 ms/sentence</code> in native Python/C++!</p>
+    </div>
+    <div class="two">
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Chart Triangular Entries:} \quad \sum_{l=1}^{N} (N - l + 1) = \frac{N(N + 1)}{2} \quad \big(= 325\text{ cells at } N=25\big) \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Storing upper-triangular matrix spans grows strictly quadratically O(N^2), letting modern hardware hold complete multi-tree parse charts inside fast CPU L1/L2 cache!">Quadratic Memory Chart Footprint</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Upper-triangular parse charts take purely quadratic memory fitting effortlessly inside rapid CPU caches.&rdquo;</em></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Sparse Agenda Speedup Factor:} \quad \text{Ops}_{\text{sparse}} \approx \bar{c}^2 \cdot \binom{N+1}{3} \ll |N|^2 \cdot \binom{N+1}{3} \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Iterating purely over populated constituent sets c-bar ~ 4 rather than scanning full 4000-tag alphabets skips 99.99% inactive rule trials automatically!">Sparsity-Driven Execution Acceleration</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Checking strictly non-empty active chart sets accelerates dynamic chart lookup orders of magnitude cleanly.&rdquo;</em></div></div>
+    </div>
+    <details class="how">
+      <summary>Derivation: Proof That Right-Branching Binarization Mirrors Identical Asymptotic Costs Yet Alters Intermediate Tag Recall</summary>
+      <div>
+        <p>Observe when factoring <code>VP -&gt; V NP PP AdvP</code>: <strong>Left-to-Right Chaining (<code>@VP_V_NP</code>)</strong> mirrors incremental comprehension (<code>prefix-first!</code>) while <strong>Right-to-Left (<code>Markov v=2, h=1</code>)</strong> exposes head-adjacent trailing context first! Under strictly valid CNF equivalence, BOTH recover identical <strong>100% identical language sets and identical final De-CNF trees</strong>—yet when <strong>probabilistic weights (<code>Ch. 9.5</code>)</strong> assign parameters strictly to intermediate nodes, right-to-left vs left-to-right binarization changes which <code>2</code>-symbol history gets shared across similar sentences (<code>Klein &amp; Manning 2003</code> found head-outward binarization improves <code>F1</code> <code>+2%</code>!). </p>
+      </div>
+    </details>
+  </div>
+</section>
+
+<!-- SECTION 4: BACKPOINTERS, SPPF SHARED FORESTS & DE-BINARIZATION -->
+<section class="chap" id="backpointers">
+  <div class="wrap">
+    <div class="tag">Shared Packed Parse Forests (<code>SPPF</code>) &middot; Avoiding Exponential Tree Unpacking</div>
+    <h2>Backpointers, packed forests, and PTB tree recovery</h2>
+    <div class="prose">
+      <p>Notice one subtle computational trap hiding right after <code>CKY</code> fills <code>T[0, N]</code> cleanly in <code>O(N^3)</code> steps: suppose an ambiguous <code>30</code>-word news sentence with <code>6</code> PPs spawns <strong><code>429+</code> legal trees</strong>—blindly enumerating EVERY individual string tree out of backpointers STILL explodes back to <strong>exponential time <code>O(4^N)</code></strong> (<code>losing the polynomial speedup if you print all trees!!</code>)! Solve cleanly via <strong>Shared Packed Parse Forests (<code>SPPF</code>) + Ranked Best-1 Extraction</strong>:</p>
+      <ul class="bullets">
+        <li><strong>Packed Node Sharing (<code>DAG Factorization</code>):</strong> store strictly ONE node entry <code>(A, i, j)</code> per cell, attaching a list of valid <code>OR</code>-choices <code>[(k_1, B_1, C_1), (k_2, B_2, C_2)]</code>—keeping the ENTIRE forest of <code>429+</code> exponentially many parses packed cleanly inside strict <strong><code>O(N^3)</code> memory</strong>!</li>
+        <li><strong>De-Binarizing <code>@</code>-Nodes &amp; Reconstructing Unary Bridges (<code>PTB</code>):</strong> walk selected winning backpointer tree downward: whenever traversing auxiliary dummy symbol <strong><code>@VP_V_NP</code></strong>, collapse its brackets invisibly promoting children cleanly straight under true parent <strong><code>VP</code></strong>! Whenever traversing compressed unary label <strong><code>S+VP</code></strong>, unwrap intermediate bracket cleanly <code>(S (VP ...))</code> restoring exact Penn Treebank notation!</li>
+      </ul>
+    </div>
+    <div class="two">
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Packed Forest DAG Compression:} \quad 4^N \text{ Explicit Trees} \;\xrightarrow{\text{SPPF Merging}}\; \mathcal{O}\big(N^3 |G|\big) \text{ Nodes!} \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Merging identical sub-span category nodes inside a shared DAG stores exponentially many parses in strictly cubic space without combinatorial duplication!">AND-OR Packed Graph Representation</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Shared packed parse forests fold exponentially many competing trees cleanly inside cubic memory nodes.&rdquo;</em></div><div class="eq-run" id="run-bp1"></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Lossless Tree Recovery (De-CNF):} \quad \big(\text{VP}\; (\text{@X1}\; V\; \text{NP})\; \text{PP}\big) \;\longmapsto\; (\text{VP}\; V\; \text{NP}\; \text{PP}) \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Deleting @-tagged internal splits seamlessly restores arbitrary flat N-ary treebank constituent structure post-parse!">Dummy Intermediate Bracket Stripping</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Stripping temporary @-split intermediates restores original flat N-ary treebank spans instantaneously.&rdquo;</em></div><div class="eq-run" id="run-bp2"></div></div>
+    </div>
+    <details class="how">
+      <summary>Derivation: Proof That Top-Down <code>1</code>-Best Viterbi Unpacking Runs Strictly in Linear <strong><code>O(N)</code> Tree Size Time</strong></summary>
+      <div>
+        <p>Once probabilistic weights or neural span scores (<code>Section 5</code>, <code>Ch. 9.5</code>) store strictly <strong>1 winning backpointer <code>(k*, B*, C*)</code></strong> per chart cell <code>(i, j, A)</code>, extracting the single top parse tree requires following ONLY active tree edges from <code>(0, N, S)</code> down to <code>N</code> leaf tokens! Any binary tree over <code>N</code> leaf terminals contains strictly <strong><code>N - 1</code> internal branching nodes (<code>total visited vertices = 2N - 1</code>!)</strong>—taking literal microseconds (<code>O(N)</code>) regardless of grammar size <code>|G|</code>!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div>
+        <div class="plot ar-16x10"><canvas id="bp-fsp-cv" aria-label="Shared Packed Parse Forest DAG vs Unpacked Explicit Trees demonstrating shared sub-span T[0,3] reuse"></canvas></div>
+        <div class="plot ar-3x1" style="margin-top:12px"><canvas id="bp-dcn-cv" aria-label="De-binarization bracket stripping recovering original PTB flat VP child order from CKY binary nodes"></canvas></div>
+      </div>
+      <aside class="panel">
+        <div class="grp">
+          <div class="kicker">Packed Forest &amp; De-Binarization Lab</div>
+          <div class="seg" role="group" aria-label="Backpointer Action"><button type="button" data-bpm="pack" aria-pressed="true">SPPF Packed DAG</button><button type="button" data-bpm="dec">De-CNF Flatten</button><button type="button" data-bpm="k1">Extract 1-Best (O(N))</button></div>
+          <label class="btn" style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="bp-shw" checked> Highlight Shared Subtree <code>[0, 3]</code></label>
+        </div>
+        <div class="grp">
+          <div class="stats">
+            <div class="stat"><div class="v" id="bp-mem">&ndash;</div><div class="k">stored forest nodes</div></div>
+            <div class="stat"><div class="v" id="bp-rec">&ndash;</div><div class="k">PTB bracket output</div></div>
+          </div>
+          <p class="note" id="bp-say"></p>
+        </div>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 5: SPAN-BASED NEURAL CONSTITUENCY PARSING -->
+<section class="chap" id="neural-spans">
+  <div class="wrap">
+    <div class="tag">Stern, Andreas &amp; Klein 2017 &middot; Kitaev &amp; Klein 2018 Berkeley <code>Benepar</code></div>
+    <h2>Span-based neural constituency parsing (<code>Fencepost Differences</code>)</h2>
+    <div class="prose">
+      <p>Notice a stunning revolution in modern parsing (<code>Stern et al. 2017</code>; <strong><code>Kitaev &amp; Klein 2018 Berkeley Neural Parser Benepar</code></strong>): classic parsers agonized over brittle discrete <code>PCFG</code> rules (<code>which collapsed whenever an unseen flat WSJ tuple popped up!</code>!). Modern <strong>Neural Span-Based Parsers</strong> DISCARD explicit grammar rule probabilities <code>P(A \to B\,C)</code> ALTOGETHER—scoring <strong><code>O(N^2)</code> valid continuous spans <code>(i, j, \ell)</code> DIRECTLY from bidirectional Transformer or BiLSTM fencepost differences</strong>, then discovering the highest-scoring global valid tree in ONE lightning-fast grammarless <strong><code>O(N^3)</code> CKY loop (<code>Tree Score = Sum of constituent span scores</code>!)</strong>:</p>
+      <ul class="bullets">
+        <li><strong>Fencepost Boundary Vector Subtraction (<code>v_{i,j} = [f_j - f_i; b_i - b_j]</code>):</strong> pass sentence through <code>BiLSTM / RoBERTa / T5-Encoder</code>; slice forward hidden vectors right after word <code>j</code> minus right before word <code>i</code> (<code>plus backward reverse diff</code>!) isolating ALL syntactic information strictly enclosed <strong>inside span <code>(i, j)</code></strong> while keeping outer contextual boundaries crisp!</li>
+        <li><strong>Zero-Rule Arbitrary-Width <code>CKY</code> Aggregation (<code>s_tree(T) = \sum_{(i,j,\ell) \in T} s(i, j, \ell)</code>):</strong> compute best label score per span <code>s*(i, j) = \max_\ell s(i, j, \ell)</code> ONCE upfront (<code>even including an explicit empty label \varnothing = 0 for flat multi-child grouping!</code>!), then run simplified <strong>Grammar-Free CKY (<code>best[i, j] = s*(i, j) + \max_k (best[i, k] + best[k, j])</code>)</strong> with ZERO grammar dictionary lookups (<code>~100x faster than huge 20k-rule CNF CKY!!</code>)!</li>
+      </ul>
+    </div>
+    <div class="two">
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Fencepost Span Vector:} \quad \mathbf{v}_{i, j} = \big[\,\overrightarrow{\mathbf{h}}_j - \overrightarrow{\mathbf{h}}_i\;;\;\; \overleftarrow{\mathbf{h}}_i - \overleftarrow{\mathbf{h}}_j\,\big], \qquad s(i, j, \ell) = \big(\mathbf{W}_2\,\text{ReLU}(\text{LN}(\mathbf{W}_1 \mathbf{v}_{i,j}))\big)_\ell \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Subtracting cumulative boundary hidden features cancels outer irrelevant clutter cleanly while isolating exact phrase boundary compatibility directly inside fixed vector dimension d!">Span Difference Context Encoding</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Subtract fencepost encoder states around span edges to score phrase validity directly without brittle handcrafted rules.&rdquo;</em></div><div class="eq-run" id="run-ns1"></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Grammar-Free Neural CKY:} \quad s_{\text{tree}}(i, j) = \max_{\ell} s(i, j, \ell) + \max_{i &lt; k &lt; j}\Big(s_{\text{tree}}(i, k) + s_{\text{tree}}(k, j)\Big) \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip=") inner grammar loop whatsoever (`95.8%+ F1`!!)!">Exact Optimal Tree Additive Score|Because every valid parse partitions strictly cleanly along midpoints k inside (i,j), grammarless span maximization needs no O(|G</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Maximize span scores additively across splits directly without checking thousands of symbolic binary production rules.&rdquo;</em></div><div class="eq-run" id="run-ns2"></div></div>
+    </div>
+    <div class="prose">
+      <h3>1 &middot; Unifying Transformer Span Representations (<code>T5 / DeBERTa</code> + <code>Benepar</code>)</h3>
+      <p>Notice cleanly why replacing BiLSTM fenceposts strictly with <strong>Contextual Transformer Span Queries (<code>Kitaev, Cao &amp; Klein 2019 Multilingual Benepar</code>)</strong> shattered long-distance English, German, French, and Chinese benchmarks cleanly (<code>hitting 95.8–96.3% across heterogeneous treebanks!</code>): in Transformer encoders, slicing position-indexed subword endpoints cleanly constructs <span class="tip" tabindex="0" data-tip="Computing h_end - h_start across top LayerNorm states concentrates long-range non-local relative clause syntax cleanly!">Transformer Boundary Diffs</span> PLUS <span class="tip" tabindex="0" data-tip="Partitioning 1024-D hidden width into 512 semantic-content + 512 sinusoidal-position subspaces separates lexical vocabulary cleanly from distance bracketing bias!">Partitioned Content-Position Split</span> PLUS explicit <strong>Label-Smoothing Chart Losses</strong> and <span class="tip" tabindex="0" data-tip="Inspecting how syntactic constituency brackets map straightforwardly onto directed lexical arcs via head rules next in Ch 9.7!">Joint Dependency Projection</span> PLUS <span class="tip" tabindex="0" data-tip="Aligning fenceposts cleanly across subword BPE word ends prevents comma punctuation offsets shifting boundary embeddings!">Zero-Width Punctuation Boundaries</span>. Check also <strong>Self-Attentive Memory Scaling</strong>: since Transformer <code>N</code> tokens execute merely <code>1</code> forward pass (<code>&lt; 8 ms GPU</code>) while grammarless scalar addition runs <code>O(N^3)</code> purely over <code>(N, N)</code> float scalars (<code>ZERO grammar rule multiplication loops!</code>), <strong>GPU neural chart decoding consumes under <code>0.4 ms</code> per <code>30</code>-word sentence</strong>!</p>
+    </div>
+    <div class="two">
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Factored Self-Attention (Benepar):} \quad \mathbf{q}_i = [\mathbf{q}_i^{\text{cont}};\; \mathbf{q}_i^{\text{pos}}], \qquad \alpha_{ij} = \text{softmax}\!\Big(\frac{\mathbf{q}^{\text{cont}}_i\mathbf{k}^{\text{cont}\top}_j + \mathbf{q}^{\text{pos}}_i\mathbf{k}^{\text{pos}\top}_j}{\sqrt{d}}\Big) \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Decoupling lexical meaning keys from geometric phrase-distance keys cures structural generalization failure cleanly on unfamiliar domain prose!">Additive Semantic-Positional Attention</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Split attention queries cleanly into content and positional halves so length geometry learns independently of rare vocabulary.&rdquo;</em></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Unary Collapse Multi-Label Tag:} \quad s_{\text{unary}}(i, j, A+B) \in \mathbb{R}^{|\text{Valid Chains}|} \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Folding rare stacked unary nodes (`S+NP` or `VP+VBG`) into single label IDs preserves native Penn Treebank heights effortlessly in 1 CKY step!">Atomic Multi-Tag Unary Encoding</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Encode stacked unary phrase chains directly into compound label atoms so neural CKY outputs faithful multi-level brackets instantaneously.&rdquo;</em></div></div>
+    </div>
+    <details class="how">
+      <summary>Derivation: Why Grammarless <code>Benepar</code> Unaries (<code>S+VP</code> Compound Labels) Preserve Arbitrarily Deep Unary Chains Without Loops</summary>
+      <div>
+        <p>Observe how Penn Treebank stacks repeated unary wrappers cleanly over infinitives or fragments: <strong><code>(S (VP (NP ...)))</code></strong> inside unit or short spans! Because classical grammarless neural CKY adds <code>1</code> label per <code>(i, j)</code> matrix entry (<code>max_\ell s(i, j, \ell)</code>!), treating unary sequences strictly as <strong><code>K ~ 120</code> atomic compound labels (<code>"S+VP"</code>, <code>"NP+QP"</code>)</strong> seen in Treebank training cleanly outputs arbitrarily nested unary hierarchies in <code>O(1)</code> lookup—while expanding <code>"S+VP"</code> back into two clean nested parentheses strictly during output tree printing (<code>Stern et al. 2017</code>)!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Derivation: Why Allowing Explicit <strong><code>\varnothing</code> (<code>Empty Dummy Label</code>)</strong> Inside Neural CKY Parses Arbitrary Flat <code>N</code>-Ary Phrases Directly</summary>
+      <div>
+        <p>Ask cleanly: binary CKY ONLY builds <code>2</code>-child trees (<code>A -&gt; B C</code>), yet Penn Treebank contains <strong><code>4</code>-child flat phrases like <code>(VP (V give) (NP me) (NP a) (PP ticket))</code></strong>! How does <strong><code>Benepar</code></strong> output exact flat <code>4</code>-ary Penn Treebank trees out of a binary CKY chart? Simply reserve explicit non-phrase score <strong><code>s(i, j, \varnothing) = 0</code></strong> (<code>marking arbitrary intermediate grouping brackets invisible!</code>): binary splits picking <code>\varnothing</code> merge transparently during readout leaving ONLY real non-empty labels <code>(VP, NP, PP)</code> nested at their true flat PTB height!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div>
+        <div class="plot ar-16x10"><canvas id="ns-fnp-cv" aria-label="Fencepost Embedding Difference Vector visualizer extracting [hj - hi] cleanly over candidate spans (i,j)"></canvas></div>
+        <div class="plot ar-3x1" style="margin-top:12px"><canvas id="ns-spd-cv" aria-label="Parsing accuracy &amp; chart runtime leap from Classical 86% PTB CKY straight to 96.0% Neural Span Benepar"></canvas></div>
+      </div>
+      <aside class="panel">
+        <div class="grp">
+          <div class="kicker">Neural Span Fencepost Explorer</div>
+          <div class="ctrl"><div class="top"><span>Left Fencepost i</span><output id="ns-i-o">1</output></div><input id="ns-i" type="range" min="0" max="3" step="1" value="1"></div>
+          <div class="ctrl"><div class="top"><span>Right Fencepost j</span><output id="ns-j-o">3</output></div><input id="ns-j" type="range" min="2" max="5" step="1" value="3"></div>
+        </div>
+        <div class="grp">
+          <div class="stats">
+            <div class="stat"><div class="v" id="ns-sp">&ndash;</div><div class="k">active fencepost span</div></div>
+            <div class="stat"><div class="v" id="ns-lb">&ndash;</div><div class="k">top neural label</div></div>
+          </div>
+          <p class="note" id="ns-say"></p>
+        </div>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 6: STRUCTURAL MAX-MARGIN LOSS & BERKELEY SELF-ATTENTIVE PARSER -->
+<section class="chap" id="struct-loss">
+  <div class="wrap">
+    <div class="tag">Structural Hinge Margin Loss &middot; Factored Attention Partition (<code>Content vs Position</code>)</div>
+    <h2>Training neural span parsers: structural margin &amp; self-attention</h2>
+    <div class="prose">
+      <p>How do we train those span scoring MLPs <strong><code>s(i, j, \ell)</code></strong> so global CKY output matches full gold syntactic trees rather than merely greeding isolated span labels? Instead of summing huge exponential <code>log Z(x)</code> inside chart trees (<code>slow during backprop!</code>), <strong><code>Stern et al. (2017)</code></strong> and <strong><code>Kitaev &amp; Klein (2018 Benepar)</code></strong> optimize crisp <strong>Loss-Augmented Max-Margin Structural Hinge Objective</strong>: force the true gold tree <strong><code>T^*</code></strong> to beat EVERY rival wrong tree <strong><code>T</code></strong> cleanly by at least explicit <strong>Hamming Constituent Mistake Margin <code>\Delta(T, T^*)</code></strong>!</p>
+      <ul class="bullets">
+        <li><strong>Loss-Augmented CKY Inference (<code>Finding Violating Runner-Up Tree \hat{T}</code>):</strong> add exact integer <code>+1</code> bonus strictly to EVERY wrong span label <strong><code>\ell \neq \ell^*(i, j)</code></strong> BEFORE running identical <code>O(N^3)</code> forward CKY decoding &rArr; returns exact <strong>worst-offending high-scoring impostor tree <code>\hat{T}</code></strong> cleanly in one single pass (<code>backpropagating difference \nabla (s(\hat{T}) - s(T^*))</code>!)!</li>
+        <li><strong>Factored Content + Positional Self-Attention (<code>Kitaev &amp; Klein 2018</code>):</strong> splitting Transformer keys cleanly half-and-half between lexical <strong><code>Content</code></strong> embeddings and orthogonal <strong><code>Positional</code></strong> encodings (<code>explicitly enforcing clean relative phrase bounds across long nested sentences!</code>) lifted single-model English WSJ precision cleanly up near <strong><code>95.8%–96.3%</code> F1</strong>!</li>
+      </ul>
+    </div>
+    <div class="two">
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Max-Margin Hinge Objective:} \quad \mathcal{L}_{\text{struct}} = \max_{T} \Big( s(T) + \Delta(T, T^*) \Big) - s(T^*) \;\ge\; 0 \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Pushes predicted tree scores safely past ANY competing structure proportionally to how many constituent errors Delta(T, T*) that wrong tree commits!">Loss-Augmented Structural Hinge</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Penalize wrong trees in proportion to the bracket mistakes they commit compared against gold syntax.&rdquo;</em></div><div class="eq-run" id="run-sl1"></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Loss-Augmented CKY Shift:} \quad \tilde{s}(i, j, \ell) = s(i, j, \ell) + \mathbb{I}\big(\ell \neq \ell^*_{i,j}\big) \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Adding +1 penalties on non-gold span labels cleanly enables exact dynamic programming to isolate max-margin violating trees instantaneously!">Single-Pass Worst-Violator Discovery</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Shift incorrect constituent scores upward by one point inside training charts so CKY automatically finds worst violations.&rdquo;</em></div><div class="eq-run" id="run-sl2"></div></div>
+    </div>
+    <details class="how">
+      <summary>Derivation: Why Structural Hinge Beats Plain Per-Span Cross-Entropy on Coupled Boundary Coordination</summary>
+      <div>
+        <p>Suppose two incompatible overlapping spans <code>(0, 3)</code> and <code>(1, 4)</code> BOTH locally look slightly plausible in isolation (<code>51% vs 49%</code>!). Independent binary span classifiers (<code>per-span cross-entropy</code>) occasionally assign both spans high independent odds, leaving NO coherent non-crossing binary tree! By training end-to-end strictly through <strong>global CKY max-margin (<code>s(\hat{T}) - s(T^*)</code>)</strong>, parameters coordinate mutually competing brackets jointly across the ENTIRE non-crossing projective tree structure—yielding tighter global boundary precision automatically!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div>
+        <div class="plot ar-16x10"><canvas id="sl-mrg-cv" aria-label="Structural Max-Margin Loss surface isolating Gold Tree T* safely outside Delta(T, T*) margin gap"></canvas></div>
+        <div class="plot ar-3x1" style="margin-top:12px"><canvas id="sl-ben-cv" aria-label="Content-vs-Positional Self-Attention Ablation F1 across Benepar and T5/RoBERTa encoders"></canvas></div>
+      </div>
+      <aside class="panel">
+        <div class="grp">
+          <div class="kicker">Structural Hinge Margin Explorer</div>
+          <div class="ctrl"><div class="top"><span>Loss Penalty Scale &Delta; per error</span><output id="sl-d-o">1.0</output></div><input id="sl-d" type="range" min="0.0" max="2.0" step="0.2" value="1.0"></div>
+          <label class="btn" style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="sl-aug" checked> Enable Factored Content+Pos Attention</label>
+        </div>
+        <div class="grp">
+          <div class="stats">
+            <div class="stat"><div class="v" id="sl-hng">&ndash;</div><div class="k">active hinge loss</div></div>
+            <div class="stat"><div class="v" id="sl-f1">&ndash;</div><div class="k">WSJ Section-23 F1</div></div>
+          </div>
+          <p class="note" id="sl-say"></p>
+        </div>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 7: PARSEVAL EVALUATION & BRACKETING METRICS -->
+<section class="chap" id="evaluation">
+  <div class="wrap">
+    <div class="tag">Black et al. 1991 <code>PARSEVAL</code> &middot; Labeled Precision, Recall, F1 &amp; Crossing Brackets</div>
+    <h2>Evaluation: <code>PARSEVAL</code> bracket metrics and pitfalls</h2>
+    <div class="prose">
+      <p>Notice cleanly HOW computational linguists grade constituency trees (<code>NOT whole-tree exact string match</code>—where missing ONE single PP comma in a <code>35</code>-word financial sentence fails the entire sentence at <code>0%</code>!): standard <strong><code>PARSEVAL</code> (<code>Black et al. 1991</code>; <code>evalb</code>)</strong> extracts the multiset of <strong>Labeled Span Tuples <code>(category, start_word, end_word)</code></strong> across both Predicted Tree <code>\hat{T}</code> and Gold Tree <code>T^*</code> (<code>stripping punctuation &amp; leaf POS tags cleanly!</code>) computing:</p>
+      <ul class="bullets">
+        <li><strong>Labeled Precision (<code>LP</code>), Labeled Recall (<code>LR</code>), and Harmonic <strong><code>F1</code></strong>:</strong> fraction of predicted non-terminal constituents matching <code>(label, i, j)</code> identically in Gold! Top modern <code>RoBERTa / XLNet + Benepar</code> models hit <strong><code>~96.0%</code> PARSEVAL F1</strong> (<code>matching human double-annotation WSJ inter-annotator variance cleanly!</code>!).</li>
+        <li><strong>Zero Crossing Brackets (<code>0-CB</code>):</strong> percentage of sentences containing <strong>ZERO structural crossing boundaries</strong> (<code>(i_1 &lt; i_2 &lt; j_1 &lt; j_2)</code>—severe structural tangling where trees slice completely sideways across true syntactic boundaries!).</li>
+      </ul>
+    </div>
+    <div class="two">
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{PARSEVAL Metrics:} \quad \text{LP} = \frac{|\mathcal{C}(\hat{T}) \cap \mathcal{C}(T^*)|}{|\mathcal{C}(\hat{T})|}, \qquad \text{LR} = \frac{|\mathcal{C}(\hat{T}) \cap \mathcal{C}(T^*)|}{|\mathcal{C}(T^*)|}, \qquad F_1 = \frac{2\,\text{LP}\cdot\text{LR}}{\text{LP}+\text{LR}} \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Comparing exact span (label, start, end) intervals awards granular partial credit cleanly across nested tree levels while penalizing missing or hallucinated brackets symmetrically!">Constituent Span Set Overlap</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;PARSEVAL grades syntactic parse trees by precision and recall over exact non-terminal constituent spans.&rdquo;</em></div><div class="eq-run" id="run-ev1"></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Crossing Bracket Condition:} \quad \text{Cross}\big((i_1, j_1), (i_2, j_2)\big) \iff i_1 &lt; i_2 &lt; j_1 &lt; j_2 \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Strictly interlaced spans cannot co-exist inside ANY single legal planar phrase tree—flagging fatal phrase boundary misalignment immediately!">Non-Projective Bracket Overlap</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Spans crossing strictly mid-interval violate planar tree containment and flag structural parse misalignments.&rdquo;</em></div><div class="eq-run" id="run-ev2"></div></div>
+    </div>
+    <details class="how">
+      <summary>Derivation: Why Pure Binary Bracket Trees Lose Artificial <code>PARSEVAL</code> Points vs Native Flat Penn Treebank Gold Spans</summary>
+      <div>
+        <p>Suppose Gold Treebank labels flat <code>4</code>-child sentence <strong><code>(VP saw the man with telescope)</code></strong> with <strong><code>3</code></strong> brackets <code>(VP 1..5), (NP 2..3), (PP 4..5)</code>. If a parser forgets to strip binary <code>@VP</code> dummy nodes before calling <code>evalb</code>, adding forced intermediate bracket <strong><code>(@VP 1..3)</code></strong> injects <strong><code>+1 False Positive</code></strong>—dropping Labeled Precision from <code>100% -&gt; 3/4 = 75%</code> instantaneously despite IDENTICAL semantic attachment! Always inspect <code>De-CNF Flatten</code> AND verify consistent punctuation stripping (<code>evalb COLLINS.prm</code>) cleanly before reporting scores!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div>
+        <div class="plot ar-16x10"><canvas id="ev-prs-cv" aria-label="Interactive PARSEVAL Span Comparator comparing Gold Constituents against Predicted and Binary-Unflattened Spans"></canvas></div>
+        <div class="plot ar-3x1" style="margin-top:12px"><canvas id="ev-crv-cv" aria-label="WSJ F1 Evolution plotting Classic PCFG 73%, Lexicalized Collins 88%, Charniak 91%, up to Benepar 96.0%"></canvas></div>
+      </div>
+      <aside class="panel">
+        <div class="grp">
+          <div class="kicker">PARSEVAL Diagnostics Simulator</div>
+          <div class="seg" role="group" aria-label="Tree Eval Case"><button type="button" data-evc="clean" aria-pressed="true">De-CNF Clean (100%)</button><button type="button" data-evc="pp">1 PP Shift Error</button><button type="button" data-evc="bin">Forgot @-Flatten!</button></div>
+          <label class="btn" style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="ev-pun" checked> Strip Leaf Punctuation (<code>evalb</code> Standard)</label>
+        </div>
+        <div class="grp">
+          <div class="stats">
+            <div class="stat"><div class="v" id="ev-lp">&ndash;</div><div class="k">Labeled Precision (LP)</div></div>
+            <div class="stat"><div class="v" id="ev-f1">&ndash;</div><div class="k">PARSEVAL F1</div></div>
+          </div>
+          <p class="note" id="ev-say"></p>
+        </div>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 8: COMPLEXITY WALLS, LONG SENTENCES & LIMITATIONS -->
+<section class="chap" id="limitations">
+  <div class="wrap">
+    <div class="tag">Cubic <code>O(N^3)</code> Scaling Walls &middot; Out-of-Domain Decay &amp; Linearized Seq2Seq Parsing</div>
+    <h2>Parser failure modes: cubic memory walls, domain shift, and bugs</h2>
+    <div class="prose">
+      <p>Diagnose four stubborn engineering limits separating clean academic <code>CKY / Neural</code> tests from resilient long-document parsers alongside our comparative constituency parsing matrix (<code>contrasting Pure CFG CKY, Neural Span Benepar, Shift-Reduce Transition Stack, and Seq2Seq Linearized Bracket T5</code>) and deployment precautions:</p>
+    </div>
+    <div class="tbl-wrap">
+      <table class="hand">
+        <thead><tr><th>Constituency Parser</th><th>Asymptotic Speed</th><th>Grammar Rules Required?</th><th>WSJ Sec-23 <code>F1</code></th><th>Primary Engineering Limitation</th></tr></thead>
+        <tbody>
+          <tr><td><b>Symbolic <code>CNF CKY</code></b></td><td><code>O(N^3 |G|)</code></td><td>Explicit (<code>20k+</code> rules)</td><td>Unranked (Sets!)</td><td>Zero disambiguation ranking; slows under massive <code>|G|</code>.</td></tr>
+          <tr><td><b>Linear Shift&ndash;Reduce (<code>Dyer RNNG</code>)</b></td><td><code>O(N)</code> Linear Beam!</td><td>No fixed grammar</td><td><code>~94.2%</code></td><td>Greedy early stack shifts suffer <strong>Exposure Bias</strong>!</td></tr>
+          <tr><td><b>Span Neural CKY (<code>Benepar</code>)</b></td><td><b><code>O(N^3)</code> (Grammarless!)</b></td><td><b>No explicit rules!</b></td><td><b><code>~96.0%</code></b></td><td><span class="tip" tabindex="0" data-tip="Long 150-token legal sentences hit O(N^3) latency unless pruned or chunked!">Cubic Length Memory Wall</span></td></tr>
+          <tr><td><b>Seq2Seq Bracket <code>T5 / LLM</code></b></td><td><code>O(N^2)</code> decode</td><td>None (<code>Text Brackets</code>)</td><td><code>~95.6%</code></td><td>Can hallucinate <strong>unbalanced parentheses</strong> (<code>"((S ..."</code>!) unless stack-constrained!</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="algo-grid">
+      <div class="algo-card"><h4>Failure 1 &middot; <code>O(N^3)</code> Runtime Spikes on Run-On Legal Sentences</h4><p>A clean <code>20</code>-word tweet executes <code>CKY</code> in <code>~1,540</code> triples (<code>&lt; 1 ms</code>), YET an un-punctuated <code>200</code>-word SEC legal contract hits <code>1,353,400</code> triples (<strong><code>880x</code> slower!</strong>) (<code>always pre-prune unlikely span endpoints or switch to linear O(N) transition stacks on long text!</code>!).</p></div>
+      <div class="algo-card"><h4>Failure 2 &middot; <code>WSJ -&gt; Social / Bio</code> Domain Shift Collapse</h4><p>Parsers trained solely on crisp <code>1989 Wall Street Journal</code> financial prose plummet cleanly <strong><code>-8 to -14 F1</code></strong> on Tweets, noisy clinical notes, or lowercase <code>ASR</code> speech transcripts missing capitalization and formal punctuation (<code>retrain with QuestionBank + Genia + uncased speech augments!</code>). </p></div>
+      <div class="algo-card"><h4>Failure 3 &middot; Off-by-One Fencepost Span Bug (<code>i..j</code> vs <code>0..N-1</code>)</h4><p>Mixing <code>0</code>-indexed word token positions directly alongside <code>N+1</code> fencepost intervals silently drops final closing spans OR creates crossed <code>(i, j)</code> matrices (<code>verify strictly unit diagonal width = j - i == 1 covers token w_{i+1}!</code>). </p></div>
+      <div class="algo-card"><h4>Failure 4 &middot; Unbalanced <code>Seq2Seq</code> Bracket Hallucinations</h4><p>Prompting autoregressive LLMs (<code>GPT / T5</code>) directly to generate nested <code>(S (NP ...))</code> text occasionally drops a closing paren on long depth-12 clauses (<code>use stack-counter logit masking enforcing open == close balance cleanly!</code>).</p></div>
+    </div>
+    <div class="prose">
+      <h3>1 &middot; Span Pruning, Discontinuous Crossings &amp; Hybrid Dependency Bridging</h3>
+      <p>Notice cleanly how frontier structural NLP combines speed, robustness, and typology cleanly across real-world parsing systems: (1) <span class="tip" tabindex="0" data-tip="Pruning low-scoring candidate endpoints i, j early using fast O(N^2) classifier masks trims cubic CKY work cleanly by 90% on 100-word paragraphs!">Top-Down Span Probability Filtering</span>; (2) <span class="tip" tabindex="0" data-tip="Expressing midpoint loop transitions via batched matrix multiplications (PyTorch Torch-Struct!) unlocks parallel GPU chart computation cutting wall-clock latency cleanly under 10 ms/batch!">Vectorized Batched GPU CKY</span>; (3) <span class="tip" tabindex="0" data-tip="Standard constituency training moves periods cleanly at root level while real-world extraction apps re-attach comma appositives faithfully!">Punctuation Reattachment Postprocessing</span>; (4) <span class="tip" tabindex="0" data-tip="Standard projective CKY strictly requires contiguous (i, j) substrings—meaning split German verb complexes (&quot;Das Buch hat er gelesen&quot;) require Linear Parsing with Swap Transitions or Dependency Graphs (`Ch. 9.7`)!">Discontinuous German Extraction Limits</span>; (5) <span class="tip" tabindex="0" data-tip="Notice Kitaev &amp;amp; Klein found subtraction [f_j - f_i] beats naive concatenation [h_i; h_j] on out-of-distribution sentence lengths precisely because subtraction cancels irrelevant distant prefix buildup!">Fencepost Boundary Concat vs Subtraction</span>; and (6) <span class="tip" tabindex="0" data-tip="Parsing millions of unlabeled Wikipedia/news sentences via consensus between two diverse parsers boosts minority-domain robustness (+1.5 F1!) without human labeling costs!">Self-Training Tri-Training Gain</span>.</p>
+    </div>
+    <div class="two">
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Cubic Long-Sentence Scaling Ratio:} \quad \frac{\binom{201}{3}}{\binom{21}{3}} = \frac{1,333,300}{1,330} \approx \mathbf{1,002\times \text{ Compute!}} \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Multiplying sentence token count by 10x inflates raw CKY dynamic chart splits thousandfold—requiring sentence boundary segmentation or neural beam pruning in document pipelines!">Cubic Length Amplification Warning</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Tenfold longer sentences require one thousand times more CKY chart triples unless pruned beforehand.&rdquo;</em></div><div class="eq-run" id="run-lm1"></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Balanced Paren Masking Constraint:} \quad \text{open\_count}(y_{\le t}) \ge \text{close\_count}(y_{\le t}), \qquad \text{final} = 0 \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Tracking integer parenthesis depth guarantees generative Seq2Seq constituency parsers never emit broken malformed syntactic S-expressions!">Pushdown Counter Logit Guard</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Constrain generative tree decoders by parenthesis depth counters to enforce flawless tree balance.&rdquo;</em></div><div class="eq-run" id="run-lm2"></div></div>
+    </div>
+    <details class="how">
+      <summary>Derivation: Why Vectorized <code>LogSumExp / Max</code> Tensor Charts Parallelize Cleanly Across Span Length <code>l</code> on GPUs (<code>Torch-Struct</code>)</summary>
+      <div>
+        <p>Inspect loop dependencies inside <code>CKY</code>: updating cell <code>T[i, i + l]</code> for a fixed span width <code>l</code> reads strictly from <strong>shorter widths <code>1..l-1</code> already stored</strong>—meaning ALL <strong><code>N - l + 1</code> starts <code>i</code></strong> along ONE width <code>l</code> diagonal are <strong>100% mutually data-independent!</strong> Stacking all splits <code>(i, k, j)</code> cleanly into a vectorized <code>3D</code> GPU tensor reduction reduces serial Python loops down cleanly to just <code>N - 1</code> lightning-fast parallel GPU diagonal launches (<code>Rush 2020 Torch-Struct</code>), turning <code>O(N^3)</code> chart decoding interactive cleanly inside real-time GPU batching!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div>
+        <div class="plot ar-16x10"><canvas id="lm-cub-cv" aria-label="Sentence length explosion plotting O(N) Transition Shift-Reduce against O(N^3) CKY across 10..200 word blocks"></canvas></div>
+        <div class="plot ar-3x1" style="margin-top:12px"><canvas id="lm-dom-cv" aria-label="WSJ Financial In-Domain vs Bio/Social/ASR Out-of-Domain PARSEVAL F1 decay bars"></canvas></div>
+      </div>
+      <aside class="panel">
+        <div class="grp">
+          <div class="kicker">Sentence Length &amp; Pruning Stress Tester</div>
+          <div class="ctrl"><div class="top"><span>Input Clause Tokens N</span><output id="lm-n-o">40</output></div><input id="lm-n" type="range" min="10" max="160" step="10" value="40"></div>
+          <label class="btn" style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="lm-prn" checked> Apply O(N^2) Neural Span Filter (<code>90%</code> Prune)</label>
+        </div>
+        <div class="grp">
+          <div class="stats">
+            <div class="stat"><div class="v" id="lm-trp">&ndash;</div><div class="k">active CKY split ops</div></div>
+            <div class="stat"><div class="v" id="lm-ms">&ndash;</div><div class="k">CPU est parse latency</div></div>
+          </div>
+          <p class="note" id="lm-say"></p>
+        </div>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 9: REAL BENCHMARK PROJECT (INTERACTIVE 5x5 CKY & NEURAL SPAN BENCH) -->
+<section class="chap" id="project">
+  <div class="wrap">
+    <div class="tag">Executable Browser CKY Parser &middot; Live CNF Stepper, Chart Filler &amp; Tree Extractor</div>
+    <h2>Project: live CKY dynamic parser &amp; neural span evaluator</h2>
+    <div class="prose">
+      <p>Run a complete working <strong>Bottom-Up <code>CKY</code> Chart Engine + Neural Fencepost Evaluator</strong> right inside your browser on authentic <strong><code>"Book the flight through Houston"</code></strong> and <strong><code>"I saw the man with a telescope"</code></strong>! Step through span width levels <code>l = 1 -&gt; 5</code> watching non-terminals merge progressively across diagonal cells cleanly up into <code>T[0, N]</code>, inspect BOTH backpointer trees side-by-side cleanly (<code>S_low</code> vs <code>S_high</code>), verify <code>PARSEVAL</code> F1 math live, and copy clean pure-Python <code>CKY</code> recognizer code!</p>
+      <p>Explore four production NLP engineering architectures building directly upon Chapter <code>9.4</code> constituent parsing today:</p>
+      <ul class="bullets">
+        <li><strong>Hybrid Grammar&ndash;Neural Document Search &amp; Syntactic QA (<code>Benepar + spaCy</code>):</strong> extracts clean noun-phrase and clausal arguments over scientific/patent PDFs improving dense passage retrieval boundary precision!</li>
+        <li><strong>Fluency, Grammatical Error Correction &amp; Prose Rewriting (<code>Grammarly / GEC</code>):</strong> parses ESL sentences identifying clipped non-constituent fragments (<code>"student from"</code>) and nested clause agreement errors reliably!</li>
+        <li><strong>Speech Prosodic Pause Prediction (<code>TTS Syntactic Chunks</code> Ch. <code>8.5</code>):</strong> splits multi-clause paragraphs cleanly along deep top-level <code>(NP) | (VP)</code> boundaries avoiding breathless pauses inside tight prepositional objects!</li>
+        <li><strong>Structured Semantic Meaning Composition (<code>Ch. 9.9</code> Lambda Trees):</strong> runs compositional type-driven semantic lambda reduction strictly up the recovered binary tree structure bottom-up!</li>
+      </ul>
+      <div class="prose">
+        <h3>1 &middot; Practical CKY &amp; Neural Parsing Checklist</h3>
+        <p>Audit these twelve core safeguards whenever building, debugging, or deploying constituent parsers seamlessly: <span class="tip" tabindex="0" data-tip="Compile out unary chains, mixed terminals, and N&gt;=3 flat productions completely before running CKY so spans match midpoints reliably">Enforce Strict Binary CNF</span>; <span class="tip" tabindex="0" data-tip="Annotate created binary helpers cleanly (`@VP_V_NP`) so De-CNF stripping restores original flat Penn Treebank trees before PARSEVAL grading">Retain @ Dummy Labels Cleanly</span>; <span class="tip" tabindex="0" data-tip="Precompute A -&gt;* B transitive closures statically preventing non-terminating diagonal width-0 loops in CKY">Handle Unary Closures Transitive</span>; <span class="tip" tabindex="0" data-tip="Map active right-hand pairs `(B, C) -&gt; A` via O(1) hash lookup rather than scanning 20k raw grammar rules blindly in every inner split">Use Reverse Pair Dictionaries</span>; <span class="tip" tabindex="0" data-tip="Merge identical (A, i, j) subtrees inside shared backpointer lists avoiding catastrophic exponential unfolding on long multi-PP sentences">Pack Forests Into SPPF DAGs</span>; <span class="tip" tabindex="0" data-tip="Subtract forward and backward boundary vectors `[h_j - h_i]` stripping distant prefix clutter cleanly in neural span scorers">Prefer Fencepost Differences</span>; <span class="tip" tabindex="0" data-tip="Reserve explicit zero-cost non-constituent labels in Benepar allowing binary CKY charts cleanly to recover arbitrary flat N-ary treebank spans">Include Empty Phi Labels</span>; <span class="tip" tabindex="0" data-tip="Launch parallel reductions cleanly across independent same-width diagonals (`Torch-Struct`) turning O(N^3) parses interactive">Vectorize GPU Width Batches</span>; <span class="tip" tabindex="0" data-tip="Optimize global loss-augmented hinge margins through CKY rather than isolated span binary losses ensuring coordinated tree boundaries">Train Via Structural Margin</span>; <span class="tip" tabindex="0" data-tip="Apply identical `evalb` punctuation/root stripping configs when benchmarking across WSJ papers so comparisons stay honest">Standardize PARSEVAL Punctuation</span>; <span class="tip" tabindex="0" data-tip="Segment run-on transcripts below ~120 tokens or enable O(N^2) endpoint pruning keeping latency safely under tight SLAs">Guard Document Clause Length</span>; <span class="tip" tabindex="0" data-tip="Verify strictly that token word w_t spans exact fencepost gap [t-1, t] preventing elusive off-by-1 matrix misalignments!">Validate Zero-Indexed Boundaries</span>.</p>
+        <h3>2 &middot; Comparing Bottom-Up Charts vs Top-Down Linear Transition <code>RNNGs</code></h3>
+        <p>Evaluate architectural trade-offs systematically before choosing a production syntactic parser across diverse compute budgets: while <strong>Neural Span <code>CKY</code> (<code>Benepar</code>)</strong> wins raw static accuracy (<code>96.0% F1</code>) with crisp zero-exposure-bias global optimization, <strong>Recurrent Neural Network Grammars (<code>RNNG</code>, Dyer et al. 2016)</strong> &amp; <strong>Linearized Shift&ndash;Reduce Transition Parsers</strong> stream tokens incrementally left-to-right cleanly in strictly <strong><code>O(N)</code> linear steps (<code>using OpenBracket(X), Shift(w), Reduce() actions</code>!)</strong>—yielding a valid generative language-model joint probability <strong><code>P(S, T)</code></strong> dynamically word-by-word mirroring human incremental eye-tracking (<code>cognitive garden-path psycholinguistics!</code>!). Notice ALSO <strong>Cross-Lingual Typological Robustness</strong>: German, Czech, and Hungarian possess frequent <strong>Discontinuous Constituents (<code>extraposed modifiers &amp; split verbal complexes crossing flat spans!</code>)</strong>, solved cleanly either by adding <strong><code>Swap</code> stack transitions</strong> (<code>Versley / Coavoux</code>) OR switching cleanly to Graph/Transition Dependency Grammars coming straight up in <strong>Chapters <code>9.6</code> &amp; <code>9.7</code>!</strong> Check additionally <span class="tip" tabindex="0" data-tip="Restrict autoregressive Seq2Seq bracket generators dynamically with stack counters keeping trees syntactically valid!">Logit-Constrained Bracket Decoding</span>, <span class="tip" tabindex="0" data-tip="Scale Beam size B=8..16 inside linear shift-reduce RNNG decoders mitigating greedy exposure slips!">Beam Search Global Variance</span>, <span class="tip" tabindex="0" data-tip="Traverse CKY diagonals contiguously over upper matrices optimizing SIMD register locality!">Hardware Cache Friendly Iteration</span>, and <span class="tip" tabindex="0" data-tip="Always map fenceposts strictly cleanly back to canonical word endpoints ahead of downstream semantic parsing!">Subword Tokenizer Alignment Parity</span>.</p>
+      </div>
+    </div>
+    <div class="two">
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Transition Action Count (RNNG):} \quad |\text{Actions}(T)| = 2|\text{NonTerms}| + |\text{Words}| = \mathcal{O}(N) \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Converting syntactic trees strictly into balanced open-shift-reduce token streams cuts decoding memory down to exact O(N) sequence steps!">Linear Left-to-Right Tree Serialization</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Linear shift-reduce bracket streams parse trees monotonically in strict linear token steps at the risk of greedy drift.&rdquo;</em></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Minimal Span Pruning Gain:} \quad \text{Mask}(i, j) = \mathbb{I}\big(p_{\text{fence}}(i, j) &gt; \tau\big) \implies 10\times\text{ Speedup!} \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Pre-scoring likely boundary pairs drops dead splits rapidly before executing cubic dynamic maximization on marathon paragraphs!">Linear Coarse Chart Filtering</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Filtering improbable fenceposts in quadratic time trims cubic dynamic programming nearly tenfold on long prose.&rdquo;</em></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Exact CKY Invariant (Book the flight):} \quad (0, 1)_{\text{Verb}} \oplus (1, 3)_{\text{NP}} \xrightarrow{k=1} (0, 3)_{\text{VP, S}} \]</div><div class="read"><b>Read it as:</b> verifying unit span <code>(0,1)</code> plus width-2 phrase <code>(1,3)</code> guarantees <code>T[0,3]</code> fills synchronously strictly before any width-4 or width-5 step tries reading <code>(0,3)</code>!</div><div class="eq-say"><b>Say it</b><em>&ldquo;Smallest phrase spans always complete cleanly before wider composite brackets query them.&rdquo;</em></div><div class="eq-run" id="run-pj1"></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Wall Street Journal Trajectory:} \quad \text{Base PCFG } 73\% \;\xrightarrow{\text{Lexical}}\; 88\% \;\xrightarrow{\text{Benepar}}\; \mathbf{96.0\%\text{ F}_1} \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Replacing rigid surface-word Markov counts cleanly with deep contextualized Transformer span differences lifted syntactic bracketing accuracy near human ceiling cleanly without manual grammars!">Twenty-Year Constituency Progress</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Contextual fencepost neural span scoring lifted syntactic parsing from seventy-three to ninety-six percent accuracy.&rdquo;</em></div><div class="eq-run" id="run-pj2"></div></div>
+    </div>
+    <details class="how">
+      <summary>Derivation: Why <code>RNNG</code> Sequential Generation Supports Incremental Surprisal Predictions (<code>Psycho-Linguistic RT Fit</code>)</summary>
+      <div>
+        <p>Observe why computational cognitive scientists cherish <strong>Incremental Top-Down <code>RNNG</code></strong> over bottom-up global <code>Benepar</code>: <strong><code>Benepar</code></strong> MUST read word #<code>25</code> (<code>sentence period!</code>) before its top-layer Transformer fenceposts finalize ANY span! By contrast, <strong>Recurrent Neural Network Grammars</strong> maintain explicit active tree stacks word-by-word (<code>updating P(w_{t} \mid T_{&lt;t}, w_{&lt;t}) via word-synchronous beam search!</code>), emitting spikes in word surprisal <code>-\log P(w_t | w_{&lt;t})</code> <strong>right at the exact unexpected garden-path verb <code>"fell"</code></strong> inside <code>"The horse raced past the barn fell"</code>—matching biological EEG (<code>N400/P600</code>) &amp; human eye-fixation regressions cleanly (<code>Hale et al. 2018</code>)!</p>
+      </div>
+    </details>
+    <div class="prose">
+      <h3>3 &middot; Engineering High-Throughput Neural &amp; Dynamic Chart Production Systems</h3>
+      <p>Notice quantitatively how production parsing libraries (<code>Berkeley Benepar, Stanford CoreNLP, spaCy-Benepar</code>) unify algorithmic rigor cleanly with fast GPU/CPU deployment: first optimize <strong>Sentence Length Chunking &amp; Span Distillation</strong>: rather than evaluating full <code>O(N^3)</code> chart maximization cleanly across noisy <code>150</code>-word scraped logs, apply <span class="tip" tabindex="0" data-tip="Splitting independent semicolon and dialogue breaks beforehand cuts cubic tree search cost ~27x cleanly!">Clause-Boundary Punctuation Slicing</span>, <span class="tip" tabindex="0" data-tip="Compressing giant 24-layer RoBERTa teachers into fast 6-layer MiniLM/Electra students keeps &gt;94.5% WSJ PARSEVAL F1 at 4x faster GPU throughput!">Distilled Two-Layer Span MLP</span>, <span class="tip" tabindex="0" data-tip="Pooling subword word_ids once prior to quadratic (N, N) pairwise subtraction halves Transformer memory pressure!">Fencepost Subword Alignment Caching</span>, <span class="tip" tabindex="0" data-tip="Pretraining shared XLM-R/mBERT span scorers achieves 91-94% constituency F1 cleanly across German, French, Chinese, Hindi, and Arabic treebanks!">Cross-Lingual Multilingual Benepar</span>, <span class="tip" tabindex="0" data-tip="Always stripping terminal periods/commas identically via evalb standard params keeps multi-system F1 comparisons scrupulously fair!">Gold PARSEVAL Punctuation Hygiene</span>, <span class="tip" tabindex="0" data-tip="Unwinding both @-split intermediates and S+VP unary compounds cleanly ahead of scoring eliminates spurious false positive bracket penalties!">Binary-to-Flat Structural Conversion</span>, <span class="tip" tabindex="0" data-tip="Computing max-margin gap s(T*) - s(runner_up) detects structurally uncertain garden-path clauses cleanly ahead of semantic extraction!">Confidence Threshold Chart Abstention</span>, and <span class="tip" tabindex="0" data-tip="Delivering exact verified constituent parse spans directly into probabilistic PCFGs (Ch 9.5) and Compositional Semantics (Ch 9.9) seamlessly!">Unified Phrase-to-Logic Transfer</span>.</p>
+    </div>
+    <div class="two">
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Distilled Span Speedup:} \quad \text{F}_1(\text{Student}_{6L}) \approx 94.6\% \;\; \text{at } \mathbf{4.5\times}\text{ GPU Throughput!} \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Compressing large 24-layer Transformer attention span matrices into tiny 6-layer encoders preserves virtually all constituency F1 accuracy for wire-speed production indexing!">Knowledge-Distilled Syntactic Encoder</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Distilling large span parsers into sleek six-layer transformers preserves nearly full syntactic F1 at fourfold speed.&rdquo;</em></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Tree Margin Confidence Gap:} \quad \Delta_{\text{conf}}(S) = s_{\text{tree}}(T^*_1) - s_{\text{tree}}(T^*_2) \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Measuring exact gap separating top-1 CKY parse from second-best runner-up spotlights genuinely undecidable PP or coordination ambiguities automatically!">Global Structural Ambiguity Alert</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Compare top-one and top-two tree scores cleanly to detect genuine syntactic uncertainty.&rdquo;</em></div></div>
+    </div>
+
+    <div class="lab">
+      <div>
+        <div class="plot mapplot"><canvas id="pj-cky-cv" aria-label="Interactive Live CKY Dynamic Chart Executor stepping through spans 1..5 on 'Book the flight through Houston'"></canvas></div>
+        <div class="two" style="margin-top:12px">
+          <div class="plot ar-3x1"><canvas id="pj-sp-cv" aria-label="Active Cell Split Count &amp; Non-Terminal Fill Ratio per matrix diagonal depth"></canvas></div>
+          <div class="plot ar-3x1"><canvas id="pj-acc-cv" aria-label="F1 Benchmark Curve plotting Pure PCFG vs Berkeley Split-Merge vs Neural Benepar"></canvas></div>
+        </div>
+      </div>
+      <aside class="panel">
+        <div class="grp">
+          <div class="kicker">Live Interactive CKY Solver</div>
+          <div class="ctrl"><div class="top"><span>Fill Width Threshold <code>l</code></span><output id="pj-l-o">5</output></div><input id="pj-l" type="range" min="1" max="5" step="1" value="5"></div>
+          <div class="seg" role="group" aria-label="Backpointer Reading"><button type="button" data-pjt="high" aria-pressed="true">Extract <code>k=3</code> (High PP)</button><button type="button" data-pjt="low">Extract <code>k=1</code> (Low NP)</button></div>
+          <div class="btns" style="margin-top:6px"><button type="button" class="btn primary" id="pj-step">Advance CKY diagonal <code>l</code> step</button></div>
+        </div>
+        <div class="grp">
+          <div class="stats">
+            <div class="stat"><div class="v" id="pj-fnd">&ndash;</div><div class="k">goal S in T[0, 5]?</div></div>
+            <div class="stat"><div class="v" id="pj-trs">&ndash;</div><div class="k">discovered parse trees</div></div>
+          </div>
+          <p class="note" id="pj-say"></p>
+        </div>
+      </aside>
+    </div>
+
+    <div class="tbl-wrap"><table class="hand race" id="pj-tbl"><thead><tr><th>Span Width <code>l</code></th><th>Active Table Cells Populated</th><th>Key Rules Matched</th><th>Status at Step <code>l</code></th></tr></thead><tbody></tbody></table></div>
+
+    <h3>Reproducible Pure Python <code>CKY</code> Recognizer &amp; Backpointer Chart Script</h3>
+<pre class="code"><code># Python verification: Exact Bottom-Up CKY Chart Recognizer in O(N^3 |G|)
+words = ["book", "the", "flight", "through", "houston"]
+lex = {"book": ["Verb", "Noun"], "the": ["Det"], "flight": ["Nom", "Noun"],
+       "through": ["Prep"], "houston": ["NP"]}
+rhs_to_lhs = {
+    ("Det", "Nom"): ["NP"], ("Prep", "NP"): ["PP"],
+    ("Verb", "NP"): ["VP", "S", "X1"], ("X1", "PP"): ["VP", "S"],
+    ("NP", "PP"): ["NP"]
+}
+n = len(words)
+table = [[set() for _ in range(n + 1)] for _ in range(n + 1)]
+for j in range(1, n + 1):
+    table[j - 1][j].update(lex[words[j - 1]])
+for l in range(2, n + 1):
+    for i in range(0, n - l + 1):
+        j = i + l
+        for k in range(i + 1, j):
+            for b in table[i][k]:
+                for c in table[k][j]:
+                    for lhs in rhs_to_lhs.get((b, c), []):
+                        table[i][j].add(lhs)
+print("Valid Goal S in table[0][5]:", "S" in table[0][n], "| Labels:", sorted(table[0][n]))</code></pre>
+    <h3>Mathematical Derivations: CKY Exactness, Earley Complexity &amp; Span Attention Bias</h3>
+    <div class="prose">
+      <p>Exact dynamic chart parsing trades grammar preprocessing (<code>Chomsky Normal Form</code>) against bounded cubic execution tables (<code>O(N^3 |G|)</code>) and structural tree decoding over continuous Transformer fencepost embeddings (<code>Kitaev &amp; Klein 2018</code>).</p>
+    </div>
+    <div class="two">
+      <div class="eq" style="margin-top:0"><div class="m">\[ T_{\text{CKY}}(N, |G|) = \sum_{l=2}^{N} (N - l + 1)(l - 1)\,|\text{BinRules}| = \binom{N+1}{3}\,|\text{BinRules}| = \Theta(N^3 |G|) \]</div><div class="read"><b>Read it as:</b> exact split-point counting across every span width \(l \in [2..N]\) yields the exact tetrahedral binomial \(\binom{N+1}{3} = \frac{(N+1)N(N-1)}{6}\), proving cubic time depends strictly symmetrically on binary production density rather than ambiguous parse tree count \(4^N\).</div><div class="eq-say"><b>Say it</b><em>&ldquo;Evaluating spans strictly bottom-up by increasing length cuts exponential Catalan parse forests down into one exact cubic matrix pass.&rdquo;</em></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Unlabeled Span } [i, j] \equiv v_{i,j} = \big[\overrightarrow{h}_j - \overrightarrow{h}_i\,;\; \overleftarrow{h}_{i+1} - \overleftarrow{h}_{j+1}\big], \qquad s(T) = \sum_{(i,j,X)\in T} s(i, j, X) \]</div><div class="read"><b>Read it as:</b> subtracting cumulative directional recurrent or Transformer fencepost representations cleanly isolates exact interior contextual boundaries over <code>[i, j)</code> in constant \(O(1)\) memory projection prior to global \(O(N^3)\) CKY argmax decoding.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Fencepost differences summarize arbitrarily wide sub-phrases globally before globally consistent CKY inference enforces strict tree coherence.&rdquo;</em></div></div>
+    </div>
+    <details class="how">
+      <summary>Derivation: why Binarization multiplies non-terminals linearly while preserving CNF parse exactness</summary>
+      <div>
+        <p>Given any arbitrary flat production \(A \to B_1 B_2 \dots B_k\) of width \(k \ge 3\), replacing the right-hand side left-to-right or right-to-left with \(k - 2\) intermediate binary auxiliaries \(@A_{B_1 \dots B_{k-1}}\) adds strictly \(k - 2\) new non-terminals and \(k - 1\) binary productions—linear in total grammar symbol tokens \(\sum |r|\) rather than exponential! By deterministic induction over leaf span lengths, every derivation tree in the original \(n\)-ary grammar corresponds cleanly 1-to-1 with a binarized derivation in the CNF grammar after contracting dummy <code>@</code> vertices during backpointer traversal. <strong>Unary cycle warning:</strong> any un-acyclic chain \(A \to B \to A\) induces infinite log-probability loops unless strongly connected unary components are contracted via transitive closure (<code>Floyd–Warshall</code>) on rules prior to chart initialization.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Derivation: how Top-Down Earley Parsing reaches O(N^2) on unambiguous CFGs</summary>
+      <div>
+        <p>Unlike strict bottom-up CKY requiring prior CNF binarization, <strong>Earley (1970)</strong> operates directly on arbitrary unbinarized CFGs via left-to-right dotted chart items <code>[A -> alpha * beta, i]</code> scanned incrementally across token columns \(0 \dots N\). Its three local operators (<code>Predictor</code>, <code>Scanner</code>, <code>Completer</code>) populate each column strictly guided by valid left contexts (<code>top-down predict</code> cuts useless unreachable substrings immediately!). While pathological ambiguous grammars (<code>S -> S S | a</code>) still require \(O(N^3)\) Completer updates, every unambiguous grammar enforces bounded prefix items per column cleanly achieving \(O(N^2)\) runtime, and strict <code>LR(k)</code> / deterministic right-recursive fragments finish in linear \(O(N)\) time.</p>
+      </div>
+    </details>
+    <div class="prose">
+      <p>Keep clear operational awareness of critical constituency evaluation pitfalls: (1) omitting root symbols or retaining punctuation differently skews published WSJ <code>PARSEVAL</code> F1 figures by \(\pm 0.5\text{--}1.2\) percentage points (<code>COLLINS</code> vs <code>EVALB</code> parameter files); (2) neural fencepost span scorers trained independently cleanly via structured max-margin hinge objectives (<code>Delta(T, T*) = symmetric bracket error</code>) vastly outperform uncalibrated greedy post-hoc projections whenever global tree structure ties parallel clauses together; and (3) for 100-word dense legal clauses, coarse pruning or batched GPU CKY kernels (<code>Torch-Struct</code>) avoid Python loop bottlenecks cleanly.</p>
+    </div>
+    <h3>Practical Implementation Details: Unary Chains, Span Calibration &amp; Industrial Systems</h3>
+    <div class="prose">
+      <p>Deploying exact CKY and neural span parsers reliably in real computational linguistics toolkits demands precision across three easily overlooked implementation details separating academic pseudo-code from `96%+` F1 benchmarks cleanly:</p>
+      <ul class="bullets">
+        <li><strong>Unary Chain Collapsing vs Dedicated Single-Node Prediction (`Kitaev &amp; Klein`):</strong> in the Penn Treebank, preterminal chains routinely stack unary labels vertically (`S -> VP -> NP -> NN` over single-word elliptical responses or nominal headlines). Naively keeping raw unary steps inside inner CKY loops requires fixed-point convergence passes per span cell and explodes intermediate loops if unary cycles form. Clean production toolkits either collapse unary paths deterministically into compound multi-label atomic categories (`S+VP+NP`) decoded cleanly over ONE single softmax step per `[i, j]` span, or execute transitive closure strictly across non-circular chain hierarchies bounded safely in constant `O(|U|)` time.</li>
+        <li><strong>Token-Span vs Word-Span Index Alignment in BPE Transformers:</strong> modern BERT, RoBERTa, and DeBERTa backbones tokenize rare domain vocabulary (`"de-binarisation"` -> `["de", "-", "bin", "##ar", "##isation"]`) into arbitrary subword pieces. Computing Transformer fenceposts `h_0..h_M` cleanly and slicing strictly at <strong>word-boundary start/end fenceposts</strong> (`word_starts[k]` and `word_ends[k]`) aligns Transformer global self-attention effortlessly back down onto word-length `N x N` CKY charts without distorting cubic sentence indexing!</li>
+        <li><strong>Batched Matrix CKY Execution (`Min-Plus / Tropical MatMul`):</strong> because binary split composition `max_k [best(i, k, B) + best(k, j, C)]` maps directly onto strided tensor indexing along span diagonals `l = 2..N`, batching `B` sentences simultaneously inside vectorized PyTorch/CUDA kernels keeps GPU streaming multiprocessors saturated and parses thousands of biomedical sentences per second—powering large-scale syntactic indexing pipelines effortlessly.</li>
+      </ul>
+      <p>Consider finally two comparative engineering perspectives linking dynamic chart parsing (`Chapter 9.4`) smoothly with probabilistic weights (`Chapter 9.5`), transition parsers (`Chapter 9.7`), and modern language modeling: first, whereas autoregressive sequence-to-sequence linearization (`Vinyals et al. 2015`, predicting bracket tokens `"(S (NP ...))"` left-to-right via beam search) requires \(O(N)\) linear time empirically yet risks unbalanced mismatched parentheses whenever long sentences drift off-beam, structured CKY span parsers guarantee \(100\%\) valid projective trees unconditionally via exact global chart optimality; second, remember `PARSEVAL` F1 remains insensitive to single isolated word errors inside prepositional modifiers unless paired alongside dependency attachment diagnostics (`UAS / LAS`, Chapter 9.7) and downstream semantic evaluation (`SP` / `SRL`, Chapters 9.8–9.9). Together, exact CKY + Transformer fencepost representations deliver deterministic structured interpretability seamlessly atop modern representation learners cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 10: SUMMARY, SELF-CHECK & REFERENCES -->
+<section class="chap" id="summary">
+  <div class="wrap">
+    <div class="tag">Synthesis &middot; Review &amp; Primary Literature</div>
+    <h2>Five lines to remember</h2>
+    <ul class="take">
+      <li><strong>Chomsky Normal Form (<code>CNF</code>)</strong> simplifies every rule cleanly down to strictly <code>A -&gt; B C</code> or <code>A -&gt; w</code>, linearly expanding rules while tagging intermediates (<code>@</code>) for lossless PTB unwinding.</li>
+      <li><strong><code>CKY</code> Dynamic Programming</strong> fills upper-triangular fencepost spans bottom-up from length <code>1</code> to <code>N</code> in <strong><code>O(N^3 |G|)</code></strong>, packing exponentially many ambiguous parses cleanly inside <code>SPPF</code> forests.</li>
+      <li><strong>Neural Span Parsing (<code>Stern et al. / Benepar</code>)</strong> eliminates explicit grammar tables cleanly by scoring Transformer fencepost diffs <code>[h_j - h_i]</code> directly through grammarless CKY (<code>~96.0% F1</code>!).</li>
+      <li>Training via <strong>Loss-Augmented Structural Max-Margin Hinge</strong> coordinates competing brackets jointly globally across valid trees rather than greeding isolated spans independently.</li>
+      <li><strong><code>PARSEVAL</code></strong> grades labeled <code>(cat, start, end)</code> overlap (<code>LP, LR, F1</code>) cleanly requiring <code>@</code>-flattened output—while probability ranking takes center stage next in <strong>Chapter <code>9.5</code> (<code>PCFGs</code>)</strong>!</li>
+    </ul>
+    <h3>Check your understanding</h3>
+    <div style="margin-top:10px; border-top:1px solid var(--line); max-width:820px">
+      <details class="q"><summary>Convert rule <code>VP -&gt; Verb "for" NP PP</code> step-by-step into valid strict <strong>Chomsky Normal Form (<code>CNF</code>)</strong>.</summary><p>Wrap <code>"for"</code> inside pre-terminal <code>X_for -&gt; "for"</code>, giving <code>VP -&gt; Verb X_for NP PP</code>. Then binarize left-to-right: <code>@V_F -&gt; Verb X_for</code>, <code>@V_F_NP -&gt; @V_F NP</code>, and <code>VP -&gt; @V_F_NP PP</code> (<code>3</code> clean binary rules + <code>1</code> lexical rule).</p></details>
+      <details class="q"><summary>Exactly why does <code>CKY</code> insist on scanning outer loops strictly by increasing span length <code>l = 2..N</code> rather than row-by-row top-to-bottom?</summary><p>Computing cell <code>T[i, j]</code> depends on reading <code>T[i, k]</code> and <code>T[k, j]</code> (<code>whose widths strictly satisfy &lt; l!</code>). Advancing strictly by shorter-to-longer diagonals guarantees ALL required sub-problems are finalized beforehand.</p></details>
+      <details class="q"><summary>Explain how <strong><code>SPPF</code> Shared Packed Parse Forests</strong> avoid <code>O(4^N)</code> memory crashes when storing parses for an ambiguous sentence with <code>6</code> PPs.</summary><p>Rather than duplicating shared lower subtrees identically inside each of <code>429</code> string outputs, SPPF stores ONE vertex per <code>(label, i, j)</code> linked cleanly via compact OR-choice split pointers—holding all <code>429</code> trees inside cubic <code>O(N^3)</code> RAM.</p></details>
+      <details class="q"><summary>How does <strong>Berkeley <code>Benepar</code></strong> output flat <code>4</code>-child Penn Treebank branches cleanly if neural CKY executes strictly binary <code>2</code>-child splitting?</summary><p>By inserting a dedicated dummy empty label <code>\varnothing</code> costing <code>0.0</code>: any binary split picking <code>\varnothing</code> merges silently when reading brackets back out, emitting exact native flat <code>N</code>-ary PTB spans.</p></details>
+      <details class="q"><summary>Why would forgetting to collapse temporary <code>@</code>-node brackets cleanly slash measured <strong><code>PARSEVAL LP</code></strong> precision despite <code>100%</code> accurate parses?</summary><p>PARSEVAL treats EVERY non-terminal span tuple strictly equally against PTB gold trees (<code>which lack intermediate binarization brackets!</code>). Keeping <code>@VP</code> spans adds bogus Extra Brackets crashing Labeled Precision.</p></details>
+    </div>
+    <h3>Keep going</h3>
+    <div class="btns" style="margin-top:14px">
+      <a class="btn" href="../constituency-grammars/">&larr; Previous: Constituency &amp; Context-Free Grammars</a>
+      <a class="btn" href="../pcfg-parsing/">Next: Probabilistic Parsing: PCFGs &amp; Lexicalisation &rarr;</a>
+      <a class="btn" href="../">All chapters</a>
+    </div>
+    <h3>Where to go deeper</h3>
+    <ol class="refs">
+      <li>Jurafsky, D. &amp; Martin, J. H. (2024). <em>Speech and Language Processing</em>, 3rd ed. Chapter 19 (<code>Constituency Parsing: CKY &amp; Neural Spans</code>).</li>
+      <li>Younger, D. H. (1967). Recognition and parsing of context-free languages in time <code>n^3</code> (<code>CKY</code>). <em>Information and Control</em> 10(2): 189&ndash;208.</li>
+      <li>Kasami, T. (1965). An efficient recognition and syntax-analysis algorithm for context-free languages. <em>AFCRL-65-758</em>.</li>
+      <li>Stern, M., Andreas, J. &amp; Klein, D. (2017). A minimal span-based neural constituency parser. <em>ACL</em> 2017: 818&ndash;827.</li>
+      <li>Kitaev, N. &amp; Klein, D. (2018). Constituency parsing with a self-attentive encoder (<code>Benepar</code>). <em>ACL</em> 2018: 2676&ndash;2686.</li>
+      <li>Black, E. et al. (1991). A procedure for quantitatively comparing the syntactic coverage of English grammars (<code>PARSEVAL</code>). <em>DARPA Speech &amp; NL Workshop</em>: 306&ndash;311.</li>
+      <li>Chomsky, N. (1959). On certain formal properties of grammars (<code>Chomsky Normal Form</code>). <em>Information and Control</em> 2(2): 137&ndash;167.</li>
+      <li>Tomita, M. (1985). <em>Efficient Parsing for Natural Language (<code>SPPF</code> Shared Forests)</em>. Kluwer Academic.</li>
+      <li>Dyer, C. et al. (2016). Recurrent neural network grammars (<code>RNNG</code>). <em>NAACL</em> 2016: 199&ndash;209.</li>
+      <li>Rush, A. M. (2020). Torch-Struct: Deep structured prediction library (<code>Vectorized Chart DP</code>). <em>ACL Demos</em> 2020: 335&ndash;342.</li>
+    </ol>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">Part IX Linguistic Structure &middot; Chapter 9.4 &middot; CKY Charts &amp; Neural Constituency Parsing</div>
+</footer>
+
+<script>
+(function () {
+'use strict';
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const sum = a => a.reduce((x, y) => x + y, 0);
+function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function fmt(v, d = 1) { if (!isFinite(v)) return '\u221e'; let s = v.toFixed(d); if (/^-0(\.0*)?$/.test(s)) s = s.slice(1); return s; }
+const escH = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const escA = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+const tip = (text, how) => `<span class="tip" tabindex="0" data-tip="${escA(how)}">${text}</span>`;
+const COL = () => ({ a: css('--cA'), b: css('--cB'), c: css('--cC'), lda: css('--lda'), qda: css('--qda'), ink: css('--ink'), muted: css('--muted'), line: css('--line'), surf: css('--surface'), soft: css('--soft') });
+function hexA(hex, a) { if (!hex || hex[0] !== '#') return hex; const h = hex.replace('#', ''); const n = parseInt(h.length === 3 ? h.split('').map(x => x + x).join('') : h, 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; }
+
+function cvCtx(cv) {
+  const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  cv.width = Math.max(1, Math.round(r.width * d)); cv.height = Math.max(1, Math.round(r.height * d));
+  const ctx = cv.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+  ctx.clearRect(0, 0, r.width, r.height);
+  return { ctx, w: r.width, h: r.height };
+}
+function frame(cv, xl, yl, pad) {
+  pad = Object.assign({ l: 44, r: 14, t: 14, b: 28 }, pad || {});
+  const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  cv.width = Math.max(1, Math.round(r.width * d)); cv.height = Math.max(1, Math.round(r.height * d));
+  const ctx = cv.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+  const w = r.width, h = r.height, pw = Math.max(1, w - pad.l - pad.r), ph = Math.max(1, h - pad.t - pad.b);
+  ctx.clearRect(0, 0, w, h);
+  return { ctx, w, h, pad, pw, ph, xl, yl,
+    X: x => pad.l + (x - xl[0]) / ((xl[1] - xl[0]) || 1) * pw,
+    Y: y => pad.t + (1 - (y - yl[0]) / ((yl[1] - yl[0]) || 1)) * ph };
+}
+function niceStep(range, n) { if (!range || !isFinite(range)) return 1; const s = Math.abs(range) / n, p = Math.pow(10, Math.floor(Math.log10(s))), f = s / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
+function axes(v, xlab, ylab, o) {
+  o = o || {}; const c = v.ctx, { pad, w, h } = v; c.save();
+  c.font = '11px ' + css('--f-mono'); c.fillStyle = css('--muted'); c.strokeStyle = css('--line'); c.lineWidth = 1;
+  const sx = o.sx || niceStep(v.xl[1] - v.xl[0], o.nx || 6), sy = o.sy || niceStep(v.yl[1] - v.yl[0], o.ny || 4);
+  const dx = sx < 1 ? Math.min(2, Math.ceil(-Math.log10(sx) - 1e-9)) : 0, dy = sy < 1 ? Math.min(2, Math.ceil(-Math.log10(sy) - 1e-9)) : 0;
+  c.textAlign = 'center'; c.textBaseline = 'top';
+  if (!o.nox) for (let x = Math.ceil(v.xl[0] / sx - 1e-9) * sx; x <= v.xl[1] + 1e-9; x += sx) { const px = Math.round(v.X(x)) + .5; c.globalAlpha = .55; c.beginPath(); c.moveTo(px, pad.t); c.lineTo(px, h - pad.b); c.stroke(); c.globalAlpha = 1; c.fillText(o.fx ? o.fx(x) : fmt(x, dx), px, h - pad.b + 5); }
+  c.textAlign = 'right'; c.textBaseline = 'middle';
+  for (let y = Math.ceil(v.yl[0] / sy - 1e-9) * sy; y <= v.yl[1] + 1e-9; y += sy) { const py = Math.round(v.Y(y)) + .5; c.globalAlpha = .55; c.beginPath(); c.moveTo(pad.l, py); c.lineTo(w - pad.r, py); c.stroke(); c.globalAlpha = 1; c.fillText(o.fy ? o.fy(y) : fmt(y, dy), pad.l - 6, py); }
+  if (xlab) { c.textAlign = 'right'; c.textBaseline = 'bottom'; c.fillStyle = css('--muted'); c.fillText(xlab, w - pad.r - 4, h - pad.b - 4); }
+  if (ylab) { c.textAlign = 'left'; c.textBaseline = 'top'; c.fillStyle = css('--muted'); c.fillText(ylab, pad.l + 5, pad.t + 3); }
+  c.restore();
+}
+function poly(v, xs, ys, col, lw, dash) { const c = v.ctx; c.save(); c.strokeStyle = col; c.lineWidth = lw || 2; if (dash) c.setLineDash(dash); c.beginPath(); let on = false; for (let i = 0; i < xs.length; i++) { if (!isFinite(ys[i])) { on = false; continue; } const px = v.X(xs[i]), py = clamp(v.Y(ys[i]), -4000, 4000); on ? c.lineTo(px, py) : c.moveTo(px, py); on = true; } c.stroke(); c.restore(); }
+function bar(v, x, y, w, h, fill, stroke) { const c = v.ctx; c.save(); c.fillStyle = fill; c.fillRect(x, y, w, h); if (stroke) { c.strokeStyle = stroke; c.lineWidth = 1; c.strokeRect(x, y, w, h); } c.restore(); }
+function dot(v, px, py, r, col, stroke) { const c = v.ctx; c.beginPath(); c.arc(px, py, r || 4.2, 0, 7); c.fillStyle = col || css('--cA'); c.fill(); c.strokeStyle = stroke || css('--surface'); c.lineWidth = 1.2; c.stroke(); }
+function txt(v, s, x, y, col, align, base, font) { const c = v.ctx; c.save(); c.fillStyle = col; c.textAlign = align || 'left'; c.textBaseline = base || 'alphabetic'; c.font = font || ('11px ' + css('--f-mono')); c.fillText(s, x, y); c.restore(); }
+const figs = [];
+function fig(cv, draw) { figs.push(draw); let t = 0; if ('ResizeObserver' in window) new ResizeObserver(() => { clearTimeout(t); t = setTimeout(draw, 30); }).observe(cv); }
+function redrawAll() { figs.forEach(f => f()); }
+const mq = matchMedia('(prefers-color-scheme: dark)');
+if (mq.addEventListener) mq.addEventListener('change', redrawAll);
+new MutationObserver(redrawAll).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+function seg1(sel, attr, onPick) { $$(sel).forEach(b => b.addEventListener('click', () => { $$(sel).forEach(o => o.setAttribute('aria-pressed', o === b ? 'true' : 'false')); onPick(b.getAttribute(attr)); })); }
+class MinHeap {
+  constructor() { this.a = []; }
+  push(k, v) { const a = this.a; a.push([k, v]); let i = a.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (a[p][0] <= a[i][0]) break; [a[p], a[i]] = [a[i], a[p]]; i = p; } }
+  pop() { const a = this.a, top = a[0], last = a.pop(); if (a.length) { a[0] = last; let i = 0; for (;;) { let l = i * 2 + 1, r = l + 1, m = i; if (l < a.length && a[l][0] < a[m][0]) m = l; if (r < a.length && a[r][0] < a[m][0]) m = r; if (m === i) break; [a[i], a[m]] = [a[m], a[i]]; i = m; } } return top; }
+  get size() { return this.a.length; }
+}
+
+
+function boxW(fr, x0, y1, w, h, fill, stroke) {
+  const ctx = fr.ctx; ctx.fillStyle = fill; ctx.fillRect(x0, y1, w, h);
+  ctx.strokeStyle = stroke; ctx.lineWidth = 1.5; ctx.strokeRect(x0, y1, w, h);
+}
+function comb3(n) { return (n * (n - 1) * (n - 2)) / 6; }
+
+/* ======================= HERO ======================= */
+const HERO = { m: 'cky', l: 5 };
+function drawHero() {
+  const C = COL(), fr = frame($('#hero-cv'), [0, 10], [0, 10], { l: 18, r: 18, t: 22, b: 22 });
+  if (HERO.m === 'cky') {
+    txt(fr, `5x5 Triangular CKY Chart (Active Spans Width <= ${HERO.l})`, fr.pw / 2 + 12, 16, C.a, 'center', 'middle', '700 9.5px ' + css('--f-mono'));
+    const cells = [
+      [0, 1, 'V,N'], [1, 2, 'Det'], [2, 3, 'Nom'], [3, 4, 'P'], [4, 5, 'NP'],
+      [1, 3, 'NP'], [3, 5, 'PP'],
+      [0, 3, 'S,VP,X1'],
+      [1, 5, 'NP(low)'],
+      [0, 5, 'S(k=1,3)']
+    ];
+    cells.forEach(([i, j, lb]) => {
+      const w = j - i, act = w <= HERO.l;
+      const cx = 1.2 + (j - 1) * 1.9, cy = 8.0 - i * 1.45;
+      boxW(fr, fr.X(cx) - 34, fr.Y(cy) - 12, 68, 24, act ? hexA(w === 5 ? C.lda : C.a, 0.22) : hexA(C.soft, 0.4), act ? (w === 5 ? C.lda : C.a) : C.line);
+      txt(fr, `[${i},${j}] ${lb}`, fr.X(cx), fr.Y(cy), act ? C.ink : C.muted, 'center', 'middle', '700 7.5px ' + css('--f-mono'));
+    });
+    $('#hero-cap').textContent = `Diagonal sweep width l=1..${HERO.l}: bottom-up DP fills shorter spans first, finishing at T[0,5] holding both ambiguous S parses!`;
+  } else if (HERO.m === 'cnf') {
+    txt(fr, 'Chomsky Normal Form: Strict Binary Split A -> B C vs A -> w', fr.pw / 2 + 12, 16, C.a, 'center', 'middle', '700 9.5px ' + css('--f-mono'));
+    boxW(fr, fr.X(0.8), fr.Y(6.5), fr.X(9.2) - fr.X(0.8), 32, hexA(C.lda, 0.16), C.lda);
+    txt(fr, 'Flat: VP -> Verb NP PP  ==>  Bin: VP -> @VP_V_NP PP ; @VP_V_NP -> Verb NP', fr.X(5), fr.Y(5.6), C.ink, 'center', 'middle', '700 8px ' + css('--f-mono'));
+    $('#hero-cap').textContent = 'Naming intermediate splits with @ preserves exact original tree structures for lossless unwinding post-parse!';
+  } else {
+    txt(fr, 'Benepar Neural Span Score: v[i, j] = [fwd_j - fwd_i ; bwd_i - bwd_j]', fr.pw / 2 + 12, 16, C.a, 'center', 'middle', '700 9px ' + css('--f-mono'));
+    boxW(fr, fr.X(1.2), fr.Y(6.2), fr.X(8.8) - fr.X(1.2), 34, hexA(C.a, 0.18), C.a);
+    txt(fr, 'Fencepost diffs feed MLP(ReLU) -> direct s(i,j,cat) -> Grammarless O(N^3) CKY!', fr.X(5), fr.Y(5.3), C.ink, 'center', 'middle', '700 8px ' + css('--f-mono'));
+    $('#hero-cap').textContent = 'Neural span scoring runs 100x cleaner than 20,000 symbolic CFG rules hitting ~96.0% PARSEVAL F1!';
+  }
+  $('#hero-l-o').textContent = HERO.l;
+}
+seg1('[data-hm]', 'data-hm', k => { HERO.m = k; drawHero(); });
+$('#hero-l').addEventListener('input', e => { HERO.l = +e.target.value; drawHero(); });
+fig($('#hero-cv'), drawHero);
+
+/* ======================= SEC 1: CNF COMPILER ======================= */
+const CN = { s: '3', k: 4 };
+function drawCnf() {
+  const C = COL(), binCount = Math.max(1, CN.k - 1);
+  const f1 = frame($('#cn-cv'), [0, 10], [0, 10], { l: 18, r: 18, t: 22, b: 18 });
+  const msg = {
+    '1': 'Step 1 (Terminals): Wrap embedded tokens -> VP -> X_to NP (X_to -> "to")',
+    '2': 'Step 2 (Unary Merge): Contract A -> B -> C D shortcuts cleanly stopping cycles!',
+    '3': `Step 3 (Binarize k=${CN.k}): Factor k=${CN.k} RHS smoothly -> ${binCount} binary CNF rules (@ intermediates)`
+  }[CN.s];
+  txt(f1, msg, f1.pw / 2 + 12, f1.h / 2, C.a, 'center', 'middle', '700 8.5px ' + css('--f-mono'));
+  const f2 = frame($('#cn-sz-cv'), [1.5, 7.5], [0, 8], { l: 44, r: 14, t: 12, b: 22 });
+  axes(f2, 'flat RHS width k', 'binary rules', { ny: 3 });
+  [2, 3, 4, 5, 6, 7].forEach(k => bar(f2, f2.X(k) - 14, f2.Y(k - 1), 28, Math.max(2, f2.Y(0) - f2.Y(k - 1)), k === CN.k ? C.a : C.lda));
+  $('#cn-k-o').textContent = CN.k;
+  $('#cn-rls').textContent = `${binCount} Rules (Linear!)`;
+  $('#cn-inv').textContent = '100% Exact Unwind';
+  $('#cn-say').textContent = `Width-${CN.k} rule decomposes cleanly into just ${binCount} binary pairs via @ intermediates, never blowing up exponentially!`;
+  $('#run-cn1').innerHTML = `<b>CNF Step ${CN.s}</b>: ${msg.slice(0, 48)}...`;
+  $('#run-cn2').innerHTML = `<b>Binarization Cost</b>: k=${CN.k} RHS produces exactly ${binCount} binary rules.`;
+}
+seg1('[data-cns]', 'data-cns', k => { CN.s = k; drawCnf(); });
+$('#cn-k').addEventListener('input', e => { CN.k = +e.target.value; drawCnf(); });
+fig($('#cn-cv'), drawCnf); fig($('#cn-sz-cv'), drawCnf);
+
+/* ======================= SEC 2: CKY FENCEPOST SPANS ======================= */
+const CK = { l: 3, k: 1 };
+function drawCky() {
+  const C = COL(), i = 0, j = CK.l, sp = Math.min(j - 1, Math.max(1, CK.k));
+  const f1 = frame($('#ck-grd-cv'), [0, 10], [0, 10], { l: 18, r: 18, t: 22, b: 18 });
+  txt(f1, `Merging T[${i}, ${sp}] + T[${sp}, ${j}]  ==>  Parent Span T[${i}, ${j}] (width ${CK.l})`, f1.pw / 2 + 12, f1.h * 0.38, C.a, 'center', 'middle', '700 9.5px ' + css('--f-mono'));
+  txt(f1, `Both sub-spans have lengths ${sp} and ${j - sp} strictly < ${CK.l} (ALREADY COMPUTED!)`, f1.pw / 2 + 12, f1.h * 0.68, C.ink, 'center', 'middle', '700 8.5px ' + css('--f-mono'));
+  const f2 = frame($('#ck-tri-cv'), [4, 26], [0, 3000], { l: 48, r: 14, t: 12, b: 22 });
+  axes(f2, 'length N', 'splits C(N+1,3)', { ny: 3 });
+  const ns = [5, 10, 15, 20, 25];
+  poly(f2, ns, ns.map(n => comb3(n + 1)), C.a, 2.5);
+  dot(f2, f2.X(5), f2.Y(comb3(6)), 5.5, C.lda, C.ink);
+  $('#ck-l-o').textContent = CK.l; $('#ck-k-o').textContent = sp;
+  $('#ck-ops').textContent = `${comb3(6)} (for N=5)`;
+  $('#ck-pair').textContent = `[0,${sp}] + [${sp},${j}]`;
+  $('#ck-say').textContent = `Evaluating width l=${CK.l} at split fencepost k=${sp} combines finalized child tables [0,${sp}] & [${sp},${j}] inside O(N^3)!`;
+  $('#run-ck1').innerHTML = `<b>Partition Pair</b>: Left[${i},${sp}] + Right[${sp},${j}] -> Span[${i},${j}].`;
+  $('#run-ck2').innerHTML = `<b>Exact Triples</b>: N=5 executes strictly 20 splits; N=20 executes 1,540.`;
+}
+$('#ck-l').addEventListener('input', e => { CK.l = +e.target.value; drawCky(); });
+$('#ck-k').addEventListener('input', e => { CK.k = +e.target.value; drawCky(); });
+fig($('#ck-grd-cv'), drawCky); fig($('#ck-tri-cv'), drawCky);
+
+/* ======================= SEC 3: WORKED 5x5 TABLE ======================= */
+function drawWorked() {
+  const C = COL(), f1 = frame($('#wk-mat-cv'), [0, 10], [0, 10], { l: 18, r: 18, t: 20, b: 18 });
+  txt(f1, '5x5 Chart Completed: T[0,5] holds BOTH S_low (k=1) & S_high (k=3)!', f1.pw / 2 + 12, f1.h / 2, C.a, 'center', 'middle', '700 9.5px ' + css('--f-mono'));
+  const f2 = frame($('#wk-bp-cv'), [0, 10], [0, 10], { l: 18, r: 18, t: 14, b: 14 });
+  txt(f2, 'High VP (k=3): (S (X1 book [NP the flight]) (PP through Houston))', f2.pw / 2 + 12, f2.h / 2, C.lda, 'center', 'middle', '700 8.5px ' + css('--f-mono'));
+  $('#run-wk1').innerHTML = `<b>Dual Goal T[0,5]</b>: Two distinct splits k=1 (Low NP) &amp; k=3 (High VP).`;
+  $('#run-wk2').innerHTML = `<b>Binomial Total</b>: Strictly 20 split evaluations over 5 words.`;
+}
+fig($('#wk-mat-cv'), drawWorked); fig($('#wk-bp-cv'), drawWorked);
+
+/* ======================= SEC 4: PACKED SPPF & DE-CNF ======================= */
+const BP = { m: 'pack', shw: true };
+function drawBackpointers() {
+  const C = COL(), f1 = frame($('#bp-fsp-cv'), [0, 10], [0, 10], { l: 14, r: 14, t: 14, b: 14 }), c1 = f1.ctx;
+  boxW(f1, f1.X(3.6), f1.Y(8.6) - 11, f1.pw * 0.64 - f1.X(3.6), 22, hexA(C.a, 0.25), C.a); txt(f1, 'OR: S[0,5]', f1.X(5), f1.Y(8.6), C.ink, 'center', 'middle', '700 8px ' + css('--f-mono'));
+  c1.strokeStyle = C.lda; c1.beginPath(); c1.moveTo(f1.X(4.4), f1.Y(7.4)); c1.lineTo(f1.X(2.6), f1.Y(4.8)); c1.stroke();
+  c1.strokeStyle = C.b; c1.beginPath(); c1.moveTo(f1.X(5.6), f1.Y(7.4)); c1.lineTo(f1.X(7.4), f1.Y(4.8)); c1.stroke();
+  boxW(f1, f1.X(0.8), f1.Y(3.8) - 11, f1.pw * 0.44 - f1.X(0.8), 22, hexA(C.lda, 0.22), C.lda); txt(f1, 'k=1: VP[1,5]', f1.X(2.6), f1.Y(3.8), C.ink, 'center', 'middle', '600 7.5px ' + css('--f-mono'));
+  boxW(f1, f1.X(5.6), f1.Y(3.8) - 11, f1.pw * 0.92 - f1.X(5.6), 22, hexA(C.b, 0.22), C.b); txt(f1, 'k=3: PP[3,5]', f1.X(7.4), f1.Y(3.8), C.ink, 'center', 'middle', '600 7.5px ' + css('--f-mono'));
+  const f2 = frame($('#bp-dcn-cv'), [-0.5, 1.5], [0, 22], { l: 44, r: 12, t: 12, b: 22 });
+  axes(f2, '', 'stored trees', { nox: true, ny: 3 });
+  bar(f2, f2.X(0) - 18, f2.Y(BP.shw ? 6 : 20), 36, Math.max(2, f2.Y(0) - f2.Y(BP.shw ? 6 : 20)), BP.shw ? C.a : C.qda);
+  bar(f2, f2.X(1) - 18, f2.Y(14), 36, Math.max(2, f2.Y(0) - f2.Y(14)), C.lda);
+  txt(f2, BP.shw ? 'SPPF Nodes' : 'Unshared', f2.X(0), f2.h - 6, C.muted, 'center', 'bottom', '7.5px ' + css('--f-mono'));
+  txt(f2, 'Catalan C4', f2.X(1), f2.h - 6, C.muted, 'center', 'bottom', '7.5px ' + css('--f-mono'));
+  const msg = { pack: 'SPPF Shared Packed Parse Forest packs O(4^N) trees into O(N^3) DAG', dec: 'De-CNF contracts @-nodes restoring N-ary PTB shape', k1: 'O(N) 1-Best backtrace extracts optimal tree' }[BP.m];
+  $('#bp-mem').textContent = BP.m === 'k1' ? '9 1-Best Nodes' : 'O(N^3) Compact DAG';
+  $('#bp-rec').textContent = BP.m === 'dec' ? 'Native Flat PTB' : 'Packed Splits Stored';
+  $('#bp-say').textContent = msg;
+  $('#run-bp1').innerHTML = `<b>Forest Size</b>: O(N^3) shared DAG holds all Catalan ambiguities compactly.`;
+  $('#run-bp2').innerHTML = `<b>De-Binarization</b>: removes @-dummies preserving exact N-ary PTB yields.`;
+}
+seg1('[data-bpm]', 'data-bpm', k => { BP.m = k; drawBackpointers(); });
+$('#bp-shw').addEventListener('change', e => { BP.shw = e.target.checked; drawBackpointers(); });
+fig($('#bp-fsp-cv'), drawBackpointers); fig($('#bp-dcn-cv'), drawBackpointers);
+
+/* ======================= SEC 5: NEURAL FENCEPOST SPAN PARSING ======================= */
+const NS = { i: 1, j: 3 };
+function drawNeural() {
+  const C = COL(), i = Math.min(NS.i, NS.j - 1), j = Math.max(NS.j, i + 1);
+  const words = ['Book', 'the', 'flight', 'through', 'Houston'];
+  const spanStr = words.slice(i, j).join(' ');
+  const goldLabels = { '1-3': 'NP (0.98)', '3-5': 'PP (0.97)', '0-3': 'VP (0.94)', '0-5': 'S (0.99)', '1-5': 'NP (0.89)' };
+  const topLb = goldLabels[`${i}-${j}`] || 'Phi Empty (0.00)';
+  const f1 = frame($('#ns-fnp-cv'), [0, 10], [0, 10], { l: 18, r: 18, t: 22, b: 18 });
+  txt(f1, `Fencepost Diff v[${i},${j}] = [h_${j} - h_${i}] over "${spanStr}"  ==>  ${topLb}`, f1.pw / 2 + 12, f1.h / 2, topLb.includes('Phi') ? C.muted : C.a, 'center', 'middle', '700 9px ' + css('--f-mono'));
+  const f2 = frame($('#ns-spd-cv'), [-0.5, 2.5], [60, 100], { l: 44, r: 12, t: 12, b: 22 });
+  axes(f2, '', 'PTB WSJ F1 (%)', { nox: true, ny: 3 });
+  [[73.0, 'PCFG', C.muted], [88.2, 'Lex-Collins', C.lda], [96.0, 'Benepar', C.a]].forEach(([v, l, c], idx) => {
+    bar(f2, f2.X(idx) - 18, f2.Y(v), 36, Math.max(2, f2.Y(60) - f2.Y(v)), c);
+    txt(f2, l, f2.X(idx), f2.h - 6, C.muted, 'center', 'bottom', '7.5px ' + css('--f-mono'));
+  });
+  $('#ns-i-o').textContent = i; $('#ns-j-o').textContent = j;
+  $('#ns-sp').textContent = `[${i},${j}] "${spanStr}"`;
+  $('#ns-lb').textContent = topLb;
+  $('#ns-say').textContent = `Span difference [h_${j} - h_${i}] inspects exact boundaries of "${spanStr}", scoring ${topLb} cleanly without explicit rules!`;
+  $('#run-ns1').innerHTML = `<b>Span Vector</b>: [h_${j} - h_${i}] -> ${topLb}.`;
+  $('#run-ns2').innerHTML = `<b>WSJ Benchmark</b>: Neural span CKY climbs cleanly up near ~96.0% F1.`;
+}
+$('#ns-i').addEventListener('input', e => { NS.i = +e.target.value; drawNeural(); });
+$('#ns-j').addEventListener('input', e => { NS.j = +e.target.value; drawNeural(); });
+fig($('#ns-fnp-cv'), drawNeural); fig($('#ns-spd-cv'), drawNeural);
+
+/* ======================= SEC 6: STRUCTURAL HINGE LOSS ======================= */
+const SL = { d: 1.0, aug: true };
+function drawStructLoss() {
+  const C = COL(), gap = 0.65, hinge = Math.max(0, SL.d - gap);
+  const f1 = frame($('#sl-mrg-cv'), [0, 10], [0, 10], { l: 18, r: 18, t: 22, b: 18 });
+  txt(f1, `Margin Loss: max(0, (s(T^)+Delta=${SL.d.toFixed(1)}) - s(T*)) = ${hinge.toFixed(2)}`, f1.pw / 2 + 12, f1.h / 2, hinge > 0 ? C.qda : C.a, 'center', 'middle', '700 9.5px ' + css('--f-mono'));
+  const f2 = frame($('#sl-ben-cv'), [-0.5, 1.5], [90, 97], { l: 44, r: 12, t: 12, b: 22 });
+  axes(f2, '', 'F1 (%)', { nox: true, ny: 3 });
+  const scA = SL.aug ? 96.0 : 94.3;
+  bar(f2, f2.X(0) - 20, f2.Y(94.3), 40, Math.max(2, f2.Y(90) - f2.Y(94.3)), C.lda);
+  bar(f2, f2.X(1) - 20, f2.Y(scA), 40, Math.max(2, f2.Y(90) - f2.Y(scA)), C.a);
+  txt(f2, 'Mixed Attn (94.3)', f2.X(0), f2.h - 6, C.muted, 'center', 'bottom', '7.5px ' + css('--f-mono'));
+  txt(f2, 'Factored (96.0)', f2.X(1), f2.h - 6, C.a, 'center', 'bottom', '7.5px ' + css('--f-mono'));
+  $('#sl-d-o').textContent = SL.d.toFixed(1);
+  $('#sl-hng').textContent = hinge.toFixed(2);
+  $('#sl-f1').textContent = `${scA.toFixed(1)}% WSJ`;
+  $('#sl-say').textContent = hinge > 0 ? `Violator runner-up tree penetrates Delta=${SL.d.toFixed(1)} margin; hinge updates parameters by ${hinge.toFixed(2)}!` : `True tree beats runner-up by wide gap -> Hinge penalty hits clean 0.00!`;
+  $('#run-sl1').innerHTML = `<b>Hinge Margin</b>: ${hinge.toFixed(2)} violation penalty at Delta=${SL.d.toFixed(1)}.`;
+  $('#run-sl2').innerHTML = `<b>Factored Attention</b>: ${scA.toFixed(1)}% WSJ PARSEVAL score.`;
+}
+$('#sl-d').addEventListener('input', e => { SL.d = +e.target.value; drawStructLoss(); });
+$('#sl-aug').addEventListener('change', e => { SL.aug = e.target.checked; drawStructLoss(); });
+fig($('#sl-mrg-cv'), drawStructLoss); fig($('#sl-ben-cv'), drawStructLoss);
+
+/* ======================= SEC 7: PARSEVAL METRICS ======================= */
+const EV = { c: 'clean', pun: true };
+function drawEval() {
+  const C = COL(), specs = {
+    clean: [100.0, 100.0, 'All 4 constituents (S, NP, PP, VP) match identically!'],
+    pp:    [75.0,  75.0,  '1 PP shifted low -> misses (S_low) & adds spurious (NP_low)!'],
+    bin:   [80.0,  88.9,  'Forgot to strip @VP_V_NP -> +1 False Positive Bracket drops LP!']
+  }[EV.c];
+  const f1 = frame($('#ev-prs-cv'), [0, 10], [0, 10], { l: 18, r: 18, t: 22, b: 18 });
+  txt(f1, `PARSEVAL Result: LP=${specs[0].toFixed(1)}%, F1=${specs[1].toFixed(1)}% (${EV.pun ? 'Punct stripped' : 'Punct kept!'})`, f1.pw / 2 + 12, f1.h / 2, specs[1] > 95 ? C.a : C.qda, 'center', 'middle', '700 9px ' + css('--f-mono'));
+  const f2 = frame($('#ev-crv-cv'), [-0.5, 2.5], [60, 102], { l: 44, r: 12, t: 12, b: 22 });
+  axes(f2, '', 'F1 (%)', { nox: true, ny: 3 });
+  bar(f2, f2.X(0) - 18, f2.Y(specs[0]), 36, Math.max(2, f2.Y(60) - f2.Y(specs[0])), C.lda);
+  bar(f2, f2.X(1) - 18, f2.Y(specs[1]), 36, Math.max(2, f2.Y(60) - f2.Y(specs[1])), C.a);
+  txt(f2, 'LP', f2.X(0), f2.h - 6, C.muted, 'center', 'bottom', '8px ' + css('--f-mono'));
+  txt(f2, 'PARSEVAL F1', f2.X(1), f2.h - 6, C.a, 'center', 'bottom', '8px ' + css('--f-mono'));
+  $('#ev-lp').textContent = `${specs[0].toFixed(1)}%`;
+  $('#ev-f1').textContent = `${specs[1].toFixed(1)}%`;
+  $('#ev-say').textContent = specs[2];
+  $('#run-ev1').innerHTML = `<b>Span Overlap</b>: LP=${specs[0].toFixed(1)}%, F1=${specs[1].toFixed(1)}%.`;
+  $('#run-ev2').innerHTML = `<b>Bracket Audit</b>: ${specs[2]}`;
+}
+seg1('[data-evc]', 'data-evc', k => { EV.c = k; drawEval(); });
+$('#ev-pun').addEventListener('change', e => { EV.pun = e.target.checked; drawEval(); });
+fig($('#ev-prs-cv'), drawEval); fig($('#ev-crv-cv'), drawEval);
+
+/* ======================= SEC 8: FAILURES & CUBIC SCALING ======================= */
+const LM = { n: 40, prn: true };
+function drawLimits() {
+  const C = COL(), raw = comb3(LM.n + 1), eff = Math.round(raw * (LM.prn ? 0.1 : 1.0)), ms = (eff / 2000).toFixed(2);
+  const f1 = frame($('#lm-cub-cv'), [5, 165], [0, 6.5], { l: 48, r: 14, t: 18, b: 26 });
+  axes(f1, 'sentence length N', 'log10 ops', { ny: 3 });
+  const ns = [10, 20, 40, 80, 120, 160];
+  poly(f1, ns, ns.map(n => Math.log10(comb3(n + 1))), C.qda, 2.3);
+  poly(f1, ns, ns.map(n => Math.log10(Math.max(10, comb3(n + 1) * 0.1))), C.a, 2.3);
+  dot(f1, f1.X(LM.n), f1.Y(Math.log10(Math.max(10, eff))), 5.5, C.a, C.ink);
+  const f2 = frame($('#lm-dom-cv'), [-0.5, 2.5], [60, 100], { l: 44, r: 12, t: 12, b: 22 });
+  axes(f2, '', 'Domain F1 (%)', { nox: true, ny: 3 });
+  [[96.0, 'WSJ News', C.a], [88.5, 'Genia Bio', C.lda], [81.2, 'Uncased ASR', C.qda]].forEach(([v, l, c], i) => {
+    bar(f2, f2.X(i) - 18, f2.Y(v), 36, Math.max(2, f2.Y(60) - f2.Y(v)), c);
+    txt(f2, l, f2.X(i), f2.h - 6, C.muted, 'center', 'bottom', '7.5px ' + css('--f-mono'));
+  });
+  $('#lm-n-o').textContent = LM.n;
+  $('#lm-trp').textContent = eff.toLocaleString();
+  $('#lm-ms').textContent = `~${ms} ms`;
+  $('#lm-say').textContent = `At N=${LM.n} words: unpruned CKY visits ${raw.toLocaleString()} triples; endpoint span filtering shrinks work down to ${eff.toLocaleString()} (~${ms} ms)!`;
+  $('#run-lm1').innerHTML = `<b>Active Split Ops</b>: ${eff.toLocaleString()} triples (at N=${LM.n}).`;
+  $('#run-lm2').innerHTML = `<b>Estimated CPU Time</b>: ~${ms} ms (${LM.prn ? '90% span pruned' : 'full cubic scan!'}).`;
+}
+$('#lm-n').addEventListener('input', e => { LM.n = +e.target.value; drawLimits(); });
+$('#lm-prn').addEventListener('change', e => { LM.prn = e.target.checked; drawLimits(); });
+fig($('#lm-cub-cv'), drawLimits); fig($('#lm-dom-cv'), drawLimits);
+
+/* ======================= SEC 9: LIVE CKY EXECUTOR WORKBENCH ======================= */
+const PJ = { l: 5, t: 'high' };
+const CKY_STEPS = [
+  [1, 'T[0,1]={V,N}, T[1,2]={Det}, T[2,3]={Nom}, T[3,4]={P}, T[4,5]={NP}', 'Lexical Pre-Terminals', '5 terminal diagonals ready'],
+  [2, 'T[1,3]={NP ("the flight")}, T[3,5]={PP ("through Houston")}', 'Det+Nom -> NP; P+NP -> PP', 'NP & PP constituents merged'],
+  [3, 'T[0,3]={S, VP, X1 ("book the flight")}', 'Verb+NP -> VP, S, X1 (k=1)', 'Width-3 Verb+Object ready'],
+  [4, 'T[1,5]={NP ("the flight through Houston")}', 'NP+PP -> NP (k=3 Low)', 'Width-4 Modified NP formed'],
+  [5, 'T[0,5]={S_high (k=3), S_low (k=1)}', 'X1+PP (High) & V+NP (Low)', 'GOAL S ACCEPTED (2 Trees)!']
+];
+function drawProject() {
+  const C = COL(), cur = CKY_STEPS[PJ.l - 1];
+  const f1 = frame($('#pj-cky-cv'), [0, 10], [0, 10], { l: 20, r: 20, t: 24, b: 22 });
+  txt(f1, `Live CKY Step l=${PJ.l}/5 | Extracting ${PJ.t === 'high' ? 'k=3 High VP' : 'k=1 Low NP'}`, f1.pw / 2 + 12, 16, C.a, 'center', 'middle', '700 10px ' + css('--f-mono'));
+  boxW(f1, f1.X(0.5), f1.Y(6.8), f1.pw * 0.95 - f1.X(0.5), 34, hexA(C.a, 0.16), C.a);
+  txt(f1, cur[1], f1.X(5), f1.Y(5.8), C.ink, 'center', 'middle', '700 8px ' + css('--f-mono'));
+  const ext = PJ.l < 5 ? 'Pending root T[0,5] completion...' : (PJ.t === 'high' ? '(S (VP book (NP the flight) (PP through Houston))) [High VP!]' : '(S (VP book (NP (NP the flight) (PP through Houston)))) [Low NP!]');
+  boxW(f1, f1.X(0.5), f1.Y(3.6), f1.pw * 0.95 - f1.X(0.5), 34, hexA(PJ.l === 5 ? C.lda : C.soft, 0.2), PJ.l === 5 ? C.lda : C.line);
+  txt(f1, ext, f1.X(5), f1.Y(2.6), PJ.l === 5 ? C.lda : C.muted, 'center', 'middle', '700 8px ' + css('--f-mono'));
+
+  const f2 = frame($('#pj-sp-cv'), [0.5, 5.5], [0, 10], { l: 44, r: 12, t: 12, b: 22 });
+  axes(f2, 'width l', 'splits', { ny: 3 });
+  [[1, 5], [2, 4], [3, 6], [4, 6], [5, 4]].forEach(([w, s]) => bar(f2, f2.X(w) - 14, f2.Y(s), 28, Math.max(2, f2.Y(0) - f2.Y(s)), w <= PJ.l ? C.a : C.muted));
+
+  const f3 = frame($('#pj-acc-cv'), [-0.5, 2.5], [60, 100], { l: 44, r: 12, t: 12, b: 22 });
+  axes(f3, '', 'F1 %', { nox: true, ny: 3 });
+  [[73.0, 'PCFG', C.muted], [90.1, 'Split-Merge', C.lda], [96.0, 'Benepar', C.a]].forEach(([v, lb, c], idx) => {
+    bar(f3, f3.X(idx) - 18, f3.Y(v), 36, Math.max(2, f3.Y(60) - f3.Y(v)), c);
+    txt(f3, lb, f3.X(idx), f3.h - 6, C.muted, 'center', 'bottom', '7.5px ' + css('--f-mono'));
+  });
+
+  $('#pj-l-o').textContent = PJ.l;
+  $('#pj-fnd').textContent = PJ.l === 5 ? 'YES (S Found!)' : `In Progress (l=${PJ.l})`;
+  $('#pj-trs').textContent = PJ.l === 5 ? '2 Valid Trees!' : 'Filling Chart...';
+  $('#pj-say').textContent = cur[3] + ' -> ' + ext;
+  $('#run-pj1').innerHTML = `<b>Step l=${PJ.l} Active</b>: ${cur[2]}.`;
+  $('#run-pj2').innerHTML = `<b>Goal Status</b>: ${PJ.l === 5 ? 'S in T[0,5] confirmed cleanly!' : 'Advance diagonally to width 5'}.`;
+
+  $('#pj-tbl tbody').innerHTML = CKY_STEPS.map(r => `<tr class="${r[0] === PJ.l ? 'win' : ''}"><td><b>l=${r[0]}</b></td><td class="mono">${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td></tr>`).join('');
+}
+seg1('[data-pjt]', 'data-pjt', k => { PJ.t = k; drawProject(); });
+$('#pj-l').addEventListener('input', e => { PJ.l = +e.target.value; drawProject(); });
+$('#pj-step').addEventListener('click', () => { PJ.l = PJ.l >= 5 ? 1 : PJ.l + 1; $('#pj-l').value = PJ.l; drawProject(); });
+fig($('#pj-cky-cv'), drawProject); fig($('#pj-sp-cv'), drawProject); fig($('#pj-acc-cv'), drawProject);
+
+
+{
+  const pr = document.createElement('div'); pr.id = 'progress'; document.body.appendChild(pr);
+  const upd = () => { const m = document.documentElement.scrollHeight - innerHeight; pr.style.width = (m > 0 ? Math.min(100, scrollY / m * 100) : 0) + '%'; };
+  addEventListener('scroll', upd, { passive: true }); addEventListener('resize', upd, { passive: true }); upd();
+}
+const secs = $$('section.chap'), links = $$('#navlinks a');
+if ('IntersectionObserver' in window) {
+  const io = new IntersectionObserver(ents => { ents.forEach(en => { if (en.isIntersecting) { links.forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + en.target.id)); const on = links.find(a => a.classList.contains('on')); if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } }); }, { rootMargin: '-45% 0px -50% 0px' });
+  secs.forEach(s => io.observe(s));
+}
+document.addEventListener('keydown', e => {
+  if (e.target.closest('input, textarea, select, [contenteditable]') || e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key.toLowerCase(); if (k !== 'j' && k !== 'k') return;
+  const all = [$('#top'), ...secs], y = window.scrollY + 70;
+  let i = all.findIndex(s => s.offsetTop > y) - 1; if (i < -1) i = all.length - 1; if (i < 0) i = 0;
+  const target = k === 'j' ? all[Math.min(all.length - 1, i + 1)] : all[Math.max(0, (all[i].offsetTop >= y - 80 ? i - 1 : i))];
+  target.scrollIntoView();
+});
+redrawAll();
+
+})();
+</script>
+<!-- LXJS -->
+<script>
+(() => {
+  const pills = [...document.querySelectorAll('.lx a')];
+  if (!pills.length || !('IntersectionObserver' in window)) return;
+  const byId = new Map(pills.map(a => [a.getAttribute('href').slice(1), a]));
+  const io = new IntersectionObserver(es => {
+    es.forEach(e => { if (e.isIntersecting) { pills.forEach(p => p.classList.toggle('on', p === byId.get(e.target.id))); } });
+  }, { rootMargin: '-45% 0px -50% 0px' });
+  byId.forEach((_, id) => { const s = document.getElementById(id); if (s) io.observe(s); });
+})();
+</script>
+<!-- /LXJS -->
+</body>
+</html>

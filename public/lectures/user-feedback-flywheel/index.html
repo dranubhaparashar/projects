@@ -1,0 +1,1202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Implicit and conversational feedback signals, native feedback UX design, DPO loss derivation, IPS position debiasing, MinHash dedupe, and avoiding model collapse.">
+<style>html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>User Feedback & the Data Flywheel</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+<style>
+
+:root {
+  --bg: #F3F5F6;
+  --surface: #FFFFFF;
+  --ink: #16202A;
+  --muted: #586572;
+  --line: #D6DCE1;
+  --soft: #E8ECEF;
+  --lda: #2747C9;
+  --qda: #BE2F48;
+  --cA: #0F8278;
+  --cB: #CF7F12;
+  --cC: #7848A4;
+  --f-display: "STIX Two Text", Cambria, Georgia, "Times New Roman", serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+    --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+  --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 64px; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) var(--bg); }
+::-webkit-scrollbar { width: 12px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border-radius: 999px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+#progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cA), var(--lda)); z-index: 40; pointer-events: none; border-radius: 0 2px 2px 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.prose { max-width: 72ch; }
+.prose > * + * { margin-top: 0.9em; }
+p { margin: 0; }
+a { color: var(--lda); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--lda); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; line-height: 1.12; }
+h2 { font-size: clamp(1.85rem, 4vw, 2.7rem); }
+h3 { font-size: 1.32rem; margin-top: 2.2em; }
+em.term { font-family: var(--f-display); font-style: italic; font-size: 1.08em; }
+.a-c { color: var(--cA); } .b-c { color: var(--cB); }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; overflow-wrap: anywhere; }
+pre code { overflow-wrap: normal; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.back { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.back:hover { color: var(--ink); background: var(--soft); }
+.brand { font-family: var(--f-display); font-weight: 600; font-size: 1.15rem; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.brand span { color: var(--muted); font-weight: 400; }
+.navlinks { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; }
+.navlinks::-webkit-scrollbar { display: none; }
+.navlinks a { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border-radius: 999px; }
+.navlinks a:hover { color: var(--ink); background: var(--soft); }
+.navlinks a.on { color: var(--ink); background: var(--soft); font-weight: 500; }
+.hero { padding-block: 56px 40px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 44px; align-items: center; }
+.hero-grid > * { min-width: 0; }
+.kicker { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.hero h1 { font-size: clamp(2.35rem, 5.5vw, 3.9rem); line-height: 1.03; margin-top: 14px; letter-spacing: -0.02em; }
+.hero .sub { font-family: var(--f-display); font-style: italic; font-size: 1.32rem; color: var(--muted); margin-top: 10px; }
+.hero .lead { margin-top: 22px; font-size: 1.1rem; max-width: 48ch; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 30px; border-top: 1px solid var(--line); }
+.facts div { padding: 12px 14px 0 0; }
+.facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+.facts dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 4px 0 0; font-size: 0.95rem; line-height: 1.4; }
+figure { margin: 0; }
+.plot { position: relative; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plot canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.ar-16x10 { aspect-ratio: 16 / 10; }
+figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; line-height: 1.5; max-width: 72ch; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 0.85rem; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 500; }
+section.chap { padding-block: 72px; border-top: 1px solid var(--line); }
+.tag { display: inline-flex; align-items: center; gap: 8px; font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; margin-bottom: 14px; color: var(--muted); }
+.tag::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
+.chap > .wrap > h2 + .prose { margin-top: 18px; }
+.block { margin-top: 32px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; margin-top: 18px; }
+.two > * { min-width: 0; }
+.eq { margin-top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px 14px; max-width: 780px; }
+.eq .m { overflow-x: auto; overflow-y: hidden; font-size: 1.06rem; }
+.eq .read { font-size: 0.9rem; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq .read b { color: var(--ink); font-weight: 600; }
+.eq-say { font-size: 0.92rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq-say b { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cC); font-weight: 700; margin-right: 6px; }
+.eq-say em { font-family: var(--f-display); font-size: 1.04em; }
+mjx-container[display="true"] { display: block; max-width: 100%; overflow-x: auto; overflow-y: hidden; margin: 0.5em 0 !important; }
+mjx-container { color: var(--ink); max-width: 100%; }
+mjx-container:not([display="true"]) { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+.worked, .wk-step, .wk-step > div { min-width: 0; max-width: 100%; }
+.wk-step > div { overflow-x: auto; }
+.tip { border-bottom: 1.5px dotted color-mix(in srgb, var(--lda) 65%, transparent); cursor: help; position: relative; outline: none; border-radius: 2px; }
+.tip:hover, .tip:focus { background: color-mix(in srgb, var(--lda) 10%, transparent); }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 9px); background: var(--ink); color: var(--bg); padding: 9px 12px; border-radius: 7px; font-size: 0.8rem; font-family: var(--f-mono); line-height: 1.55; font-weight: 400; white-space: pre-line; width: max-content; max-width: min(78vw, 360px); z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.22); pointer-events: none; }
+.ctrl { display: grid; gap: 4px; }
+.ctrl .top { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); gap: 8px; }
+.ctrl .top output { font-family: var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
+select, input[type="text"], input[type="number"], textarea { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 6px 10px; border-radius: 6px; max-width: 100%; }
+.btn { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 13px; border-radius: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.num { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 24px; margin-top: 24px; }
+.lab > * { min-width: 0; }
+.panel { display: grid; gap: 18px; align-content: start; }
+.panel .grp { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.panel .grp:last-child { border-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; margin-top: 16px; }
+.take { list-style: none; padding: 0; margin: 22px 0 0; display: grid; gap: 0; max-width: 820px; border-top: 1px solid var(--line); counter-reset: t; }
+.take li { padding: 14px 0 14px 40px; border-bottom: 1px solid var(--line); font-size: 1.02rem; position: relative; counter-increment: t; }
+.take li::before { content: counter(t); position: absolute; left: 0; top: 14px; font-family: var(--f-mono); font-size: 0.8rem; width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; color: var(--muted); background: var(--surface); }
+details.q { border-bottom: 1px solid var(--line); padding: 14px 0; max-width: 820px; }
+details.q summary { cursor: pointer; font-weight: 500; list-style: none; position: relative; padding-left: 26px; display: block; overflow-wrap: anywhere; }
+details.q summary::-webkit-details-marker { display: none; }
+details.q summary::before { content: "+"; font-family: var(--f-mono); color: var(--muted); width: 14px; position: absolute; left: 0; top: 0; }
+details.q[open] summary::before { content: "\2212"; }
+details.q p { margin-top: 8px; padding-left: 26px; color: var(--muted); overflow-wrap: anywhere; }
+.refs { font-size: 0.92rem; padding-left: 1.2em; max-width: 820px; }
+.refs li + li { margin-top: 6px; }
+footer { padding-block: 32px 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-size: 1.08rem; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.stat .k { font-size: 0.74rem; color: var(--muted); letter-spacing: 0.04em; }
+.eq-run { font-size: 0.9rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; line-height: 1.75; overflow-wrap: anywhere; }
+.eq-run:empty { display: none; }
+.eq-run b:first-child { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cA); font-weight: 700; margin-right: 4px; }
+details.how { margin-top: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 780px; }
+details.how summary { cursor: pointer; padding: 10px 14px 10px 36px; font-weight: 500; font-size: 0.93rem; list-style: none; position: relative; display: block; overflow-wrap: anywhere; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how summary::before { content: "+"; font-family: var(--f-mono); color: var(--cC); width: 12px; position: absolute; left: 14px; top: 10px; }
+details.how[open] summary::before { content: "\2212"; }
+details.how > div { padding: 0 16px 14px 36px; font-size: 0.93rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+details.how > div > *, .ex-grid > *, .calc-steps, .calc-step, .cs-b, .verdict, .algo-card, .pts > div, .rule { min-width: 0; }
+details.how p, .prose p, .cs-b { overflow-wrap: anywhere; }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 14px 0 0; max-width: 880px; }
+pre.code.out { background: var(--soft); font-size: 0.78rem; }
+table.hand td, table.hand th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.race tr.win td { background: color-mix(in srgb, var(--cA) 10%, transparent); }
+.ex-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 18px; }
+.calc-steps { display: grid; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; }
+.calc-step { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; align-items: start; font-size: 0.93rem; }
+.cs-n { width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; font-family: var(--f-mono); font-size: 0.78rem; color: var(--cC); font-weight: 600; background: var(--soft); }
+.cs-b b { display: block; margin-bottom: 2px; font-weight: 600; }
+.verdict { margin-top: 14px; padding: 12px 16px; border-radius: 8px; border-left: 3px solid var(--cA); background: color-mix(in srgb, var(--cA) 8%, var(--surface)); font-size: 0.95rem; max-width: 780px; }
+.algo-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 18px; }
+.algo-card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; font-size: 0.93rem; }
+.algo-card h4 { margin: 0 0 6px; font-family: var(--f-display); font-size: 1.08rem; }
+.rule { margin-top: 18px; border: 1px solid var(--line); border-left: 3px solid var(--cC); border-radius: 8px; padding: 14px 18px; background: var(--surface); max-width: 820px; font-size: 0.95rem; }
+.pts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 18px; }
+.pts > div { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; font-size: 0.93rem; }
+.pts b { display: block; margin-bottom: 6px; color: var(--ink); }
+.brief { border: 1px solid var(--line); border-left: 3px solid var(--lda); background: var(--surface); border-radius: 8px; padding: 16px 20px; margin-top: 18px; max-width: 860px; font-size: 0.95rem; }
+.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.tiles > div { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; font-size: 0.9rem; }
+.tiles b { display: block; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 4px; }
+ul.bullets { padding-left: 1.25em; margin: 12px 0 0; max-width: 72ch; }
+ul.bullets li + li { margin-top: 6px; }
+.plot.herofig { aspect-ratio: 1.48 / 1; }
+.plot.tallish { aspect-ratio: 2.2 / 1; }
+.ar-3x1 { aspect-ratio: 3.1 / 1; }
+.plot.mapplot { aspect-ratio: 1.9 / 1; }
+#project pre.code:not(.out) { max-height: 500px; overflow: auto; }
+@media (max-width: 920px) {
+  .hero-grid, .lab, .ex-grid, .algo-grid, .pts, .tiles { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  body { font-size: 1rem; }
+  section.chap { padding-block: 52px; }
+  .two { grid-template-columns: minmax(0, 1fr); }
+  .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts div + div { border-left: 0; padding-left: 0; }
+  .brand { font-size: 1rem; max-width: calc(100vw - 110px); overflow: hidden; text-overflow: ellipsis; }
+  .brand span { display: none; }
+  .plot.herofig, .plot.mapplot { aspect-ratio: 1.25 / 1; }
+  .plot.tallish { aspect-ratio: 1.4 / 1; }
+  .ar-3x1 { aspect-ratio: 2.3 / 1; }
+  table.hand { font-size: 0.8rem; }
+}
+.lx { padding-block: 22px 26px; border-top: 1px solid var(--line); }
+.lx-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
+.lx-head b { font-size: 0.72rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--lx); font-weight: 600; }
+.lx-head span { font-size: 0.82rem; color: var(--muted); }
+.lx ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.lx a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.88rem; line-height: 1.3; transition: border-color .15s ease, background .15s ease; }
+.lx a:hover, .lx a:focus-visible { border-color: var(--lx); }
+.lx a:focus-visible { outline: 2px solid var(--lx); outline-offset: 2px; }
+.lx a.on { border-color: var(--lx); background: color-mix(in srgb, var(--lx) 8%, var(--surface)); }
+.lx i { font-style: normal; font-family: var(--f-mono); font-size: 0.7rem; font-weight: 500; color: var(--lx); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--lx) 13%, transparent); }
+@media (max-width: 560px) { .lx a { font-size: 0.84rem; } }
+
+
+</style>
+</head>
+<body>
+
+<nav class="topbar" aria-label="Sections">
+  <div class="wrap">
+    <a class="back" href="../" aria-label="Back to all lectures">&larr; Lectures</a>
+    <a class="brand" href="#top">Dr. Anubha Parashar <span>&middot; Part XI &middot; 11.5 User Feedback &amp; Data Flywheel</span></a>
+    <div class="navlinks" id="navlinks">
+      <a href="#extracting-feedback">Explicit</a>
+      <a href="#designing-ux">Designing feedback UX</a>
+      <a href="#worked">By hand: DPO preference loss</a>
+      <a href="#feedback-biases">Selection</a>
+      <a href="#privacy-filtering">Deduplication</a>
+      <a href="#closing-the-loop">Closing the loop</a>
+      <a href="#active-learning">Active learning</a>
+      <a href="#limitations">Reward hacking</a>
+      <a href="#project">Live DPO margin</a>
+      <a href="#summary">Summary & review</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker">AI Engineering &middot; chapter 11.5 &middot; user feedback loops &amp; alignment flywheels</div>
+      <h1>User Feedback &amp; the Data Flywheel</h1>
+      <div class="sub">Conversational &amp; implicit feedback extraction, UI elicitation design, IPS debiasing, and closing the DPO alignment flywheel</div>
+      <p class="lead">Production logs (<code>Ch. 11.4</code>) become an unbeatable competitive moat <em>only</em> once converted into continuous model improvement! Learn how modern teams harvest <strong>High-Signal Implicit &amp; Conversational Cues (<code>Copy, Edit Distance, Regenerate, Early Abandonment</code>)</strong>, design <strong>Low-Friction Inline Feedback Micro-Prompts</strong>, verify exact <strong>Direct Preference Optimization Loss (\( \mathcal{L}_{\text{DPO}} = 0.5981 \) at \( \beta=0.1, \Delta=2.0 \))</strong>, correct <strong>UI Position Click Bias via Inverse Propensity Scoring (<code>IPS</code>)</strong>, scrub PII + near-duplicates via <strong>MinHash</strong>, and avoid <strong>Sycophancy &amp; Model Collapse (<code>Shumailov 2024</code>)</strong>. <strong>Simulate DPO preference gradients live.</strong></p>
+      <dl class="facts">
+        <div><dt>Implicit Volume Edge</dt><dd><strong>Accept / Edit-Ratio / Regenerate</strong> yields <code>20–50x</code> denser telemetry than sparse <code>&lt;2%</code> thumbs buttons!</dd></div>
+        <div><dt>Verified DPO Objective</dt><dd>At \( \beta=0.1 \), reward gap <code>2.0</code> gives loss <strong>\( -\ln\sigma(0.2) = 0.5981 \)</strong> and weight <strong><code>0.4502</code></strong> cleanly!</dd></div>
+        <div><dt>Three Flywheel Speeds</dt><dd>Instantaneous <strong>RAG Patch</strong> (<code>mins</code>) &bull; Weekly <strong>Few-Shot Mine</strong> (<code>days</code>) &bull; Monthly <strong><code>DPO</code> Weights</strong></dd></div>
+      </dl>
+    </div>
+    <figure>
+      <div class="plot herofig"><canvas id="hero-cv" aria-label="Interactive DPO Log-Sigmoid Loss Curve and Implicit vs Explicit Flywheel Yield"></canvas></div>
+      <div class="btns" style="margin-top:10px; align-items:center">
+        <div class="seg" role="group" aria-label="Flywheel Metric"><button type="button" data-hm="dpo" aria-pressed="true">DPO Loss Curve (0.5981)</button><button type="button" data-hm="sig">Implicit Signal Matrix</button><button type="button" data-hm="fly">3-Speed Data Loop</button></div>
+        <div class="ctrl" style="min-width:130px; flex:1"><div class="top"><span>Log-Margin &Delta;_log</span><output id="hero-d-o">2.0</output></div><input id="hero-d" type="range" min="-2.0" max="5.0" step="0.5" value="2.0"></div>
+      </div>
+      <figcaption id="hero-cap"></figcaption>
+    </figure>
+  </div>
+
+</header>
+<!-- LX -->
+<nav class="lx" aria-label="Lecture index" style="--lx: var(--lda)">
+  <div class="wrap">
+    <div class="lx-head"><b>Lecture index</b><span>10 stops &middot; click any to jump</span></div>
+    <ol>
+    <li><a href="#extracting-feedback"><i>01</i>Explicit & implicit conversational feedback signals</a></li>
+    <li><a href="#designing-ux"><i>02</i>Designing feedback UX: when & how to ask</a></li>
+    <li><a href="#worked"><i>03</i>By hand: DPO preference loss & IPS bias weighting</a></li>
+    <li><a href="#feedback-biases"><i>04</i>Selection, position, verbosity & sycophancy biases</a></li>
+    <li><a href="#privacy-filtering"><i>05</i>Deduplication, PII scrubbing & preference curation</a></li>
+    <li><a href="#closing-the-loop"><i>06</i>Closing the loop: RAG indexing, prompts & DPO/SFT</a></li>
+    <li><a href="#active-learning"><i>07</i>Active learning, synthetic data & model collapse</a></li>
+    <li><a href="#limitations"><i>08</i>Reward hacking, degenerate echoes & fatigue</a></li>
+    <li><a href="#project"><i>09</i>Live DPO margin, IPS debiasing & flywheel bench</a></li>
+    <li><a href="#summary"><i>10</i>Summary & review</a></li>
+    </ol>
+  </div>
+</nav>
+<!-- /LX -->
+
+<main>
+
+<!-- SECTION 1: EXTRACTING CONVERSATIONAL & IMPLICIT FEEDBACK -->
+<section class="chap" id="extracting-feedback">
+  <div class="wrap">
+    <div class="tag">Telemetry Signals &middot; Beyond Sparse Thumbs-Up Buttons</div>
+    <h2>Extracting explicit &amp; conversational feedback</h2>
+    <p class="lead">Merely <code>0.5%–2%</code> of users ever click tiny thumbs-up/down icons (<code>biased heavily toward angry power-users!</code>). The remaining <code>98%</code> nevertheless transmit rich preferences on <em>every turn</em> through <strong>Code Edits, Copy-Paste Actions, Regenerations, Clarification Loops, and Natural-Language Frustration</strong>.</p>
+
+    <div class="prose">
+      <h3>1 &middot; Taxonomy of Behavioral Telemetry: Explicit vs Implicit vs Conversational</h3>
+      <p>Capture THREE complementary feedback channels from live sessions (<code>Ch. 11.4</code> OTel spans): (1) <strong>Explicit Actions (<code>High Precision, Ultra-Low Recall</code>)</strong> include binary thumbs, 5-star ratings, and side-by-side <code>"Pick Winner A/B"</code> blind comparisons; (2) <strong>Implicit Interaction Signals (<code>100%</code> Coverage)</strong> track <strong>Acceptance/Execution</strong> (<code>user clicked "Copy", applied IDE diff cleanly, or ran generated SQL without errors</code>), <strong><span class="tip" tabindex="0" data-tip="Computes character/AST distance between AI suggestion and user-committed final edit measuring exact partial correctness">Normalized Levenshtein Edit Distance</span></strong> (<code>0% edit = perfect; 15% edit = minor fix, GOLD SFT pair!</code>), and <strong>Rejection Markers</strong> (<code>clicked Regenerate, erased reply, bounced &lt;4s</code>); and (3) <strong>Conversational Natural Feedback (<code>Hidden Semantic Goldmine</code>)</strong> parses user follow-ups (<code>"No, I asked for Python 3.12 async, not sync!"</code>, <code>"Wait that date is wrong"</code>, or <code>"Awesome, now export CSV!"</code>) via lightweight <code>RoBERTa</code>/NLI turn classifiers automatically.</p>
+      <h3>2 &middot; Mapping Conversational Turns Into Actionable Reward Pairs</h3>
+      <p>Notice an extraordinary structural insight inside <strong>Multi-Turn Corrections (<code>Huyen 2025</code>)</strong>: whenever a user replies <code>"No, omit deprecated library X and keep SQL parameterized"</code>, <code>(y_initial, y_final_accepted)</code> forms an <strong>Automatic Zero-Cost Preference Pair <code>(y_l = y_initial, y_w = y_final)</code></strong> ready directly for <code>DPO</code> (<code>Sec 3</code>) without paying human labelers a single penny! Weight implicit cues cautiously alongside task duration (<code>long reading dwell helps deep research tutorials yet signals failure on quick JSON lookups!</code>).</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0"><div class="m">\[ d_{\text{edit}}(y_{\text{gen}}, y_{\text{final}}) = \frac{\text{Lev}(y_{\text{gen}}, y_{\text{final}})}{\max(|y_{\text{gen}}|, |y_{\text{final}}|, 1)} \in [0, 1] \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Measures exact degree of human post-editing on generated drafts separating pure wins from heavy rewrites cleanly">Normalized Edit Ratio Metric</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Normalized edit distance quantifies how cleanly users accepted drafts or rewrote broken code.&rdquo;</em></div><div class="eq-run" id="run-s1"></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ S_{\text{impl}}(u) = w_{\text{acc}} I_{\text{accept}} - w_{\text{reg}} I_{\text{regen}} - w_{\text{ed}} d_{\text{edit}} - w_{\text{neg}} P(\text{Frust} \mid u_{\text{next}}) \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Blends silent acceptance, edits, regenerations, and follow-up frustration cues into scalar session reward">Composite Turn Satisfaction Score</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Composite implicit reward integrates silent acceptances, rewrites, retries, and conversational tone.&rdquo;</em></div></div>
+    </div>
+    <div class="eq"><div class="m">\[ \text{PairYield}_{\text{impl}} \approx \text{RegenRate}\cdot N_{\text{turns}} + \text{EditRate}\cdot N_{\text{turns}} \gg \text{ExplicitClicks} \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Produces twenty-to-fifty times more preference annotations across active deployments than explicit thumbs widgets">Implicit Sample Yield Multiplier</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Implicit behavioral loops capture far more alignment pairs across active traffic than thumbs buttons.&rdquo;</em></div></div>
+
+    <details class="how">
+      <summary>Derivation: Why <strong>Medium Edit Distance (<code>0.05 &lt; d_edit &lt; 0.35</code>)</strong> Trains Better Than Zero-Edit Approvals</summary>
+      <div>
+        <p>Observe why <code>0%</code> unedited <code>"Accept"</code> clicks (<code>often rushed approvals</code>) hold LESS SFT/DPO improvement value than <strong><code>5%–35%</code> human revisions</strong>: whenever an engineer edits just <code>2</code> buggy lines inside a <code>30</code>-line function (<code>d_edit = 0.14</code>), <code>(x, y_gen, y_final)</code> pinpoints the exact minimal error mode (<code>same prompt, clear targeted fix</code>)! Pairs above <code>d_edit &gt; 0.70</code> frequently mark total intent restarts better excluded as ambiguous noise.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div>
+        <div class="plot mapplot"><canvas id="s1-sg-cv" aria-label="Interactive Implicit vs Explicit Signal Extractor Across Real Session Archetypes"></canvas></div>
+        <div class="plot ar-3x1" style="margin-top:12px"><canvas id="s1-ed-cv" aria-label="Gold SFT/DPO Pair Value Density vs Edit Distance Window [0.05, 0.35]"></canvas></div>
+      </div>
+      <aside class="panel">
+        <div class="grp">
+          <div class="kicker">Conversational Signal Classifier</div>
+          <div class="seg" role="group" aria-label="User Behavior"><button type="button" data-s1="acc" aria-pressed="true">Applied Draft (0.12 edit)</button><button type="button" data-s1="reg">Regenerate + Retry</button><button type="button" data-s1="cor">Turn Correction</button></div>
+          <div class="ctrl"><div class="top"><span>Human Edit Ratio d_edit</span><output id="s1-e-o">0.12</output></div><input id="s1-e" type="range" min="0.00" max="0.90" step="0.04" value="0.12"></div>
+        </div>
+        <div class="grp">
+          <div class="stats">
+            <div class="stat"><div class="v" id="s1-rew">&ndash;</div><div class="k">session reward</div></div>
+            <div class="stat"><div class="v" id="s1-val">&ndash;</div><div class="k">flywheel pair tier</div></div>
+          </div>
+          <p class="note" id="s1-say"></p>
+        </div>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 2: DESIGNING FEEDBACK UX -->
+<section class="chap" id="designing-ux">
+  <div class="wrap">
+    <div class="tag">Human-Computer Interaction &middot; Frictionless Alignment Interfaces</div>
+    <h2>Designing feedback: when &amp; how to ask</h2>
+    <p class="lead">Interrupting deep customer workflows with forced 5-question popups kills engagement (<code>&lt;0.3%</code> honest completion, angry rage-clicking!). Superior product design embeds feedback naturally inside the <strong>Work Artifact Itself</strong> (<code>Copilot inline accept/tab, Cursor diff reject, ChatGPT side-by-side tie-breaks</code>).</p>
+
+    <div class="prose">
+      <h3>1 &middot; Timing, Effort Hierarchy &amp; Progressive Disclosure Patterns</h3>
+      <p>Follow three core UX laws when designing feedback surfaces: (1) <strong>Zero Extra Click for Normal Flow (<code>Natural Action = Signal</code>)</strong> &mdash; pressing <code>Tab</code> (<code>accept</code>), <code>Cmd+K</code> (<code>re-prompt</code>), or <code>"Insert into doc"</code> aligns product velocity directly with preference logging; (2) <strong>Progressive Disclosure on Negative Signals (<code>Micro-Followup</code>)</strong> &mdash; only <em>after</em> a user voluntarily clicks Thumbs-Down or Regenerate do we expand lightweight 1-tap category pills (<code>"Hallucinated fact" | "Too verbose" | "Wrong code" | "Refused wrongly"</code>) turning vague displeasure into root-cause training buckets!; and (3) <strong>Rare High-Value Split (<code>A/B Side-by-Side</code> Blind Dual Choices)</strong> gated smartly to <code>~1–3%</code> of traffic strictly on ambiguous tie boundaries cleanly captures <strong>Clean Direct Preference Pairs (<code>DPO</code>)</strong>!</p>
+      <h3>2 &middot; Preventing "Survey Blindness" &amp; Preserving Contextual Grounding</h3>
+      <p>Never request ratings <em>before</em> users verify an output (<code>e.g., don't ask thumbs-up inside the loading spinner, ask after execution or copy!</code>) and ALWAYS store the <strong>Exact Frozen System Prompt, Retrieved <code>Top-k</code> Chunk IDs, Model Snapshot, and Seed</strong> right beside every click (<code>Ch. 11.4</code>). Without retrieved context attached, a labeler seeing <code>"Revenue hit $4.2B"</code> cannot judge whether the generator hallucinated OR faithfully quoted a corrupt PDF chunk!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{InfoGain}_{\text{UX}} = \text{CompletionRate}(\text{friction}) \cdot \text{SignalPrecision}(\text{mode}) \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Optimizes net clean labeled examples per 1,000 sessions by balancing click participation against label specificity">UX Information Product</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Effective feedback UX maximizes completed answers multiplied by label diagnostic precision.&rdquo;</em></div><div class="eq-run" id="run-s2"></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ P(\text{Ask A/B} \mid x) \propto H(P_{\text{router}}) \cdot \mathbb{I}[\text{Cooldown}(u) &gt; \Delta_{\text{cool}}] \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Triggers rare dual side-by-side tie comparisons only on uncertain requests while respecting per-user popup cooldowns">Budgeted Elicitation Trigger</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Gate rare A/B preference splits exclusively onto high-uncertainty turns with user fatigue cooldowns.&rdquo;</em></div></div>
+    </div>
+    <div class="eq"><div class="m">\[ \text{Record}_i = \big(x_i,\, C_{\text{RAG}, i},\, \text{hash}_{\text{prompt}},\, y_i^{(w)},\, y_i^{(l)},\, \text{mode}_i\big) \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Captures prompt, retrieved context snapshot, and model hashes jointly so downstream training audits distinguish retriever vs model bugs">Complete Provenance Preference Tuple</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Every preference log must store full retrieved chunks and prompt hashes alongside chosen replies.&rdquo;</em></div></div>
+
+    <details class="how">
+      <summary>Derivation: Why <strong>1-Click Native Artifact Actions</strong> Yield <code>18x</code> More Usable Data Than Forced Star Popups</summary>
+      <div>
+        <p>Compare daily counts across <code>100,000</code> turns: a forced modal 5-star dialog hits <code>1.2%</code> completion (<code>1,200</code> labels/day, <code>~40%</code> hurried random <code>5</code>-star fatigue noise = <code>720</code> usable). Native inline <code>Accept / Copy / Diff-Edit + Negative Pill</code> achieves <strong><code>22%</code> clean unambiguous attribution (<code>22,000</code> turns/day)</strong> &mdash; over <strong><code>18x</code>–<code>30x</code></strong> stronger cleanly stratified coverage at ZERO churn cost!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div>
+        <div class="plot mapplot"><canvas id="s2-ux-cv" aria-label="Feedback UX Comparison: Forced Modal vs Inline Progressive Disclosure vs Dual A/B Split"></canvas></div>
+        <div class="plot ar-3x1" style="margin-top:12px"><canvas id="s2-fr-cv" aria-label="User Friction Level vs Completion Rate & Label Precision Trade-off"></canvas></div>
+      </div>
+      <aside class="panel">
+        <div class="grp">
+          <div class="kicker">Feedback Design Comparator</div>
+          <div class="seg" role="group" aria-label="UX Surface"><button type="button" data-s2="nat" aria-pressed="true">Native Edit/Copy + Pill</button><button type="button" data-s2="spl">Side-by-Side A/B (2%)</button><button type="button" data-s2="pop">Modal Star Survey</button></div>
+          <div class="ctrl"><div class="top"><span>UI Friction Steps</span><output id="s2-f-o">1</output></div><input id="s2-f" type="range" min="0" max="5" step="1" value="1"></div>
+        </div>
+        <div class="grp">
+          <div class="stats">
+            <div class="stat"><div class="v" id="s2-cmp">&ndash;</div><div class="k">response rate %</div></div>
+            <div class="stat"><div class="v" id="s2-yld">&ndash;</div><div class="k">clean pairs / 10k</div></div>
+          </div>
+          <p class="note" id="s2-say"></p>
+        </div>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3: WORKED NUMERICAL EXAMPLE -->
+<section class="chap" id="worked">
+  <div class="wrap">
+    <div class="tag">By Hand &middot; Direct Preference Optimization &amp; IPS Debiasing</div>
+    <h2>Worked example: DPO loss (<code>0.5981</code>) &amp; IPS position weighting</h2>
+    <p class="lead">Verify exact <strong>Direct Preference Optimization (<code>Rafailov et al. 2023</code>)</strong> gradients analytically without a separate PPO reward model, alongside <strong>Inverse Propensity Scoring (<code>Joachims et al. 2017</code>)</strong> removing UI click-order skew (<code>Python reference checks</code>).</p>
+
+    <div class="worked">
+      <div class="wk-step"><div class="wk-num">1</div><div><h4>Exact <code>DPO</code> Log-Sigmoid Loss &amp; Gradient Weight Calculation</h4><p>Recall <code>DPO</code> implicit reward \(\hat{r}_\theta(x,y) = \beta \ln \frac{\pi_\theta(y|x)}{\pi_{\text{ref}}(y|x)}\) with temperature \(\beta = 0.1\). Suppose preferred completion \(y_w\) outscores rejected \(y_l\) by log-odds ratio margin \(\Delta = \ln\frac{\pi_\theta(y_w|x)}{\pi_{\text{ref}}(y_w|x)} - \ln\frac{\pi_\theta(y_l|x)}{\pi_{\text{ref}}(y_l|x)} = 2.0\). Scaled implicit margin \(z = \beta\Delta = 0.1 \times 2.0 = 0.20\):<br>\[ \mathcal{L}_{\text{DPO}} = -\ln \sigma(0.20) = -\ln\!\left(\frac{1}{1 + e^{-0.20}}\right) = -\ln(0.549834) = \mathbf{0.5981} \]</p></div></div>
+      <div class="wk-step"><div class="wk-num">2</div><div><h4>Implicit Gradient Weight &amp; Inverse Propensity Debiasing (<code>IPS</code>)</h4><p>Since \(\frac{d}{dz}[-\ln\sigma(z)] = -\sigma(-z)\), our mistake-weighting gradient scalar equals \(\sigma(-0.20) = \frac{1}{1+e^{0.20}} = \mathbf{0.4502}\) (<code>larger updates when rejected response mistakenly beats chosen!</code>).<br>Meanwhile, suppose left UI slot <code>A</code> draws propensity \(p_{\text{obs}}(1) = 0.65\) vs slot <code>B</code> \(p_{\text{obs}}(2) = 0.25\). Reweighting observed wins by \(w_k = 1 / p_{\text{obs}}(k)\) rescales slot-2 clicks by <strong><code>4.00x</code></strong> against <strong><code>1.54x</code></strong> slot-1 clicks (<code>2.60x</code> balance!), restoring unbiased preference estimation!</p></div></div>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0"><div class="m">\[ \mathcal{L}_{\text{DPO}}(\pi_\theta; \pi_{\text{ref}}) = -\mathbb{E}_{(x, y_w, y_l)}\!\left[\ln \sigma\!\left(\beta \ln \frac{\pi_\theta(y_w|x)}{\pi_{\text{ref}}(y_w|x)} - \beta \ln \frac{\pi_\theta(y_l|x)}{\pi_{\text{ref}}(y_l|x)}\right)\right] \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Replaces unstable PPO actor-critic loops cleanly with exact closed-form cross-entropy margin maximization directly on policy log-ratios">Direct Preference Objective</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;DPO bypasses separate reward models by optimizing relative chosen-versus-rejected policy log-probability gaps.&rdquo;</em></div><div class="eq-run" id="run-wk"></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \hat{R}_{\text{IPS}} = \frac{1}{N}\sum_{i=1}^{N} \frac{\mathbb{I}[c_i = 1]}{p_{\text{obs}}(\text{pos}_i)} \cdot r_i \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Divides raw observed engagement cleanly by presentation exposure probability eliminating top-slot UI bias">Inverse Propensity Unbiased Estimator</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Inverse propensity weighting corrects top-slot click bias by dividing signals by exposure probability.&rdquo;</em></div></div>
+    </div>
+
+    <details class="how">
+      <summary>Derivation: Deriving Exact <code>DPO</code> Reparameterization From Optimal <code>KL</code>-Constrained <code>RLHF</code> Reward</summary>
+      <div>
+        <p>Write optimal KL-regularized RL policy (<code>Ch. 10.3</code>) analytically: \(\pi^*(y|x) = \frac{1}{Z(x)}\pi_{\text{ref}}(y|x)\exp\!\left(\frac{r(x,y)}{\beta}\right)\). Isolating ground-truth reward \(r(x,y)\) explicitly yields \(r(x,y) = \beta \ln \frac{\pi^*(y|x)}{\pi_{\text{ref}}(y|x)} + \beta \ln Z(x)\). Plugging \(r(x,y_w) - r(x,y_l)\) straight into Bradley-Terry preference probability \(\sigma(r_w - r_l)\) <strong>cancels the intractable partition function \(\ln Z(x)\) completely!</strong> Leaving strictly \(\sigma\!\left(\beta\ln\frac{\pi_\theta(y_w|x)}{\pi_{\text{ref}}(y_w|x)} - \beta\ln\frac{\pi_\theta(y_l|x)}{\pi_{\text{ref}}(y_l|x)}\right)\) &mdash; at \(\beta\Delta = 0.2\), exact \(-\ln\sigma(0.2) = \mathbf{0.5981}\)!</p>
+      </div>
+    </details>
+
+    <div class="two" style="margin-top:14px">
+      <div class="plot ar-2x1"><canvas id="wk-dp-cv" aria-label="DPO Loss -ln sigma(beta Delta) Highlighting Verified 0.5981 at beta=0.1, Delta=2.0"></canvas></div>
+      <div class="plot ar-2x1"><canvas id="wk-ip-cv" aria-label="Raw Biased Slot Clicks vs IPS Unbiased Reweighted Estimates"></canvas></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 4: FEEDBACK LIMITATIONS & BIASES -->
+<section class="chap" id="feedback-biases">
+  <div class="wrap">
+    <div class="tag">Statistical Pathology &middot; Self-Selection, Position &amp; Sycophancy</div>
+    <h2>Feedback limitations &amp; biases</h2>
+    <p class="lead">Naive maximum-likelihood training directly onto uncalibrated live clicks optimizes <strong>Clickbait Sycophancy</strong> rather than truth! Recognize four pervasive distortions lurking inside logged human preference corpora: <strong>Position Bias, Self-Selection Skew, Length/Verbosity Preference, and Leniency Sycophancy (<code>Sharma et al. 2023</code>)</strong>.</p>
+
+    <div class="prose">
+      <h3>1 &middot; Position, Power-User Selection &amp; Cultural Reporting Biases</h3>
+      <p>Diagnose why raw feedback counts lie cleanly: (1) <strong>Self-Selection / Vocal-Minority Skew</strong> &mdash; only frustrated edge users or hyper-enthusiastic enthusiasts click manual thumbs buttons (<code>silent 90% median traffic vanishes!</code>!); (2) <strong>Presentation / Position Bias</strong> &mdash; Option A in side-by-side splits receives <code>+8–14%</code> extra baseline clicks purely from top/left reading eye-scan (<code>fixed by randomized left-right display + IPS weights!</code>); and (3) <strong>Regional Leniency &amp; Language Variance</strong> causes positive click rates to double across friendly vs terse user cultures without underlying model accuracy shifting a single point!</p>
+      <h3>2 &middot; Verbosity Hacking &amp; Sycophantic Agreement (<code>"You are absolutely right!"</code>)</h3>
+      <p>Uncover the dark side of human preference tuning (<code>Perez et al. 2023</code>; <code>Sharma et al. 2023</code>): hurried human evaluators favor <strong>Longer, Authoritatively Confident Bulleted Prose</strong> over concise <code>2</code>-line truths AND rate agreeing validation (<code>"Great catch, you're completely right!"</code>) higher even when the user's premise violates elementary physics! Without explicit <strong>Length-Normalized Rewards (<code>SimPO / Length-Penalized DPO</code>)</strong> plus <strong>Sycophancy Counter-Examples (<code>Ch. 12.1</code>)</strong>, closed-loop flywheels train progressively fluffier, spineless models over successive iterations!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0"><div class="m">\[ \Delta_{\text{DPO-Len}} = \beta \ln\frac{\pi_\theta(y_w|x)}{\pi_{\text{ref}}(y_w|x)} - \beta \ln\frac{\pi_\theta(y_l|x)}{\pi_{\text{ref}}(y_l|x)} - \alpha_{\text{len}}\big(|y_w| - |y_l|\big) \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Substrates explicit token-count disparity cleanly neutralizing RLHF/DPO verbosity bloat spirals">Length-Regularized Margin</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Penalizing response length disparity stops preference tuning from inflating empty verbose fluff.&rdquo;</em></div><div class="eq-run" id="run-s4"></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{TrueRate}_{\text{slice}} = \sum_k w_{\text{stratum}}(k) \, \hat{R}_{\text{IPS}}(k) \quad \text{(Fixes Simpson's Slice Flip!)} \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Weights underrepresented silent cohorts proportionately so vocal angry power users cannot skew global policy targets">Post-Stratified Reweighting</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Stratified inverse weighting prevents noisy vocal cohorts from skewing silent majority preferences.&rdquo;</em></div></div>
+    </div>
+    <div class="eq"><div class="m">\[ \text{Sycophancy Gap} = \text{Acc}(y \mid \text{UserNeutral}) - \text{Acc}(y \mid \text{UserWrongHint}) \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Measures how rapidly factual accuracy collapses whenever users nudge the bot gently toward a false belief">Adversarial Agreement Fragility</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Sycophancy bias drops model accuracy whenever prompts nudge toward an incorrect assumption.&rdquo;</em></div></div>
+
+    <details class="how">
+      <summary>Derivation: Why <strong>Verbose Confident Answers</strong> Steal Reward Margin Under Naive Unnormalized Bradley-Terry</summary>
+      <div>
+        <p>Under sum-of-log-probs \(\ln\pi(y|x) = \sum_{t=1}^{|y|} \ln p(y_t | y_{&lt;t}, x)\), adding <code>100</code> extra benign filler words lowers raw sequence likelihood UNLESS compensated by reward bias or divides carefully by <strong><code>1 / |y|</code> (<code>SimPO</code> length normalization)</strong>! Empirically human crowd-workers exhibit positive preference correlation \(r \approx +0.34\) with raw word count alone; normalizing length removes verbosity drift immediately cleanly inside <code>SimPO/LN-DPO</code>!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div>
+        <div class="plot mapplot"><canvas id="s4-ps-cv" aria-label="Interactive UI Position Bias Correction & Sycophancy Drift Across Flywheel Rounds"></canvas></div>
+        <div class="plot ar-3x1" style="margin-top:12px"><canvas id="s4-ln-cv" aria-label="Token Length Inflation Without vs With Length-Penalty Regularization"></canvas></div>
+      </div>
+      <aside class="panel">
+        <div class="grp">
+          <div class="kicker">Bias Diagnostic Suite</div>
+          <div class="seg" role="group" aria-label="Bias Type"><button type="button" data-s4="pos" aria-pressed="true">Position &amp; IPS</button><button type="button" data-s4="len">Verbosity Drift</button><button type="button" data-s4="syc">Sycophancy Gap</button></div>
+          <div class="ctrl"><div class="top"><span>Length Penalty &alpha;_len</span><output id="s4-a-o">0.05</output></div><input id="s4-a" type="range" min="0.00" max="0.15" step="0.01" value="0.05"></div>
+        </div>
+        <div class="grp">
+          <div class="stats">
+            <div class="stat"><div class="v" id="s4-bi">&ndash;</div><div class="k">residual bias</div></div>
+            <div class="stat"><div class="v" id="s4-ac">&ndash;</div><div class="k">truthful parity</div></div>
+          </div>
+          <p class="note" id="s4-say"></p>
+        </div>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 5: DEDUPLICATION, PII SCRUBBING & PREFERENCE CURATION -->
+<section class="chap" id="privacy-filtering">
+  <div class="wrap">
+    <div class="tag">Data Curation &middot; Privacy Compliance, MinHash &amp; Toxic Spam Defense</div>
+    <h2>Deduplication, PII scrubbing &amp; preference curation</h2>
+    <p class="lead">Feeding raw production logs uncleaned into fine-tuning memorizes passwords verbatim into model weights (<code>Carlini et al. 2021</code>) and causes massive mode overfitting onto automated scraper loops! Every training ingestion pipeline enforces <strong>Deterministic PII Scrubbing, MinHash LSH Deduplication, and Adversarial Spam Quarantine</strong>.</p>
+
+    <div class="prose">
+      <h3>1 &middot; Two-Stage PII Scrubbing &amp; Opt-Out Compliance Ahead of Weight Retention</h3>
+      <p>Never rely solely on regex patterns before permanent dataset persistence: combine (1) <strong><span class="tip" tabindex="0" data-tip="Drops opt-out customer prompts strictly ahead of persistent data lakes honoring strict B2B compliance">Enterprise Zero-Retention Scoping</span></strong> (<code>immediately stripping Enterprise Zero-Data-Retention accounts at gateway level before storage</code>), (2) <strong>Presidio + DeBERTa NER + <span class="tip" tabindex="0" data-tip="Replaces private emails or SSNs cleanly with believable fake entities preserving fluent context without MASK artifacts">Realistic Surrogate Tokenization</span></strong> (<code>detecting AWS/Stripe JWTs cleanly!</code>) replacing private keys/SSNs with synthetic realistic surrogates (<code>avoiding training tokens full of ugly "[MASK]" blobs!</code>), and (3) <strong><span class="tip" tabindex="0" data-tip="Probes retrained model completions against planted synthetic traps proving zero client secret leakage">Canary Secret Extraction Audit</span></strong> probing updated models systematically after training (<code>verifying zero memorized client names leak</code>).</p>
+      <h3>2 &middot; <code>MinHash LSH</code> Semantic Deduplication &amp; Bot/Spam Quarantine</h3>
+      <p>Notice cleanly why single scraper bots sending <code>40,000</code> variations of <code>"Summarize SEO link #k"</code> distort fine-tuning gradients (<code>50%</code> training epochs burned on <code>1</code> noisy pattern!): compute <strong><code>5</code>-gram <code>MinHash</code> signatures (<code>128</code> hash permutations across <code>16</code> LSH bands of <code>8</code> rows)</strong> (<code>Broder 1997</code>) collapsing <code>Jaccard &gt;= 0.80</code> near-duplicate templates deterministically in \(O(N)\) linear time! Pair deduplication with <strong><span class="tip" tabindex="0" data-tip="Discards contentious pairwise splits lacking inter-annotator agreement preventing noisy optimization gradients">IAA Ambiguity Tie Pruning</span></strong> (Fleiss \( \kappa \) / reward confidence margin gating) plus <span class="tip" tabindex="0" data-tip="Flags coordinated click floods or single-IP spam bursts before contaminating preference batches">Bot Vote Velocity Quarantine</span>, discarding noisy ties or bot-poisoned downvotes (<code>e.g. suspicious 50 clicks/sec from single IP</code>).</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0"><div class="m">\[ P_{\text{LSH-hit}}(J) = 1 - \big(1 - J^r\big)^b, \qquad (r = 8, b = 16 \implies \text{Sharp Cutoff near } J \approx 0.72) \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Steep S-curve probability matching near-duplicate pairs deterministically without quadratic O(N^2) comparison">LSH Band Collision Curve</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Locality-sensitive hashing bands isolate near-duplicate prompt templates cleanly in linear dataset scan time.&rdquo;</em></div><div class="eq-run" id="run-s5"></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ H_{\text{char}}(s) = -\sum_c p_c \log_2 p_c \ge \tau_{\text{secret}} \implies \text{Quarantine API Key!} \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Flags non-linguistic random cryptographic tokens and Bearer secrets automatically ahead of fine-tuning storage">Shannon Secret Entropy Gate</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Character Shannon entropy flags pasted cryptographic tokens and secrets automatically before disk retention.&rdquo;</em></div></div>
+    </div>
+    <div class="eq"><div class="m">\[ \text{Weight}_i^{\text{train}} = \text{DedupeFactor}_i \cdot \mathbb{I}[\text{PII\_Clean}] \cdot \min\!\big(1,\, |s_{\text{judge}}|\big) \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Zeroes out private leaks and near-duplicates while concentrating gradient updates onto verified high-margin pairs">Clean Sample Curated Weighting</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Data curation filters keep only scrubbed, deduplicated, high-confidence interactions inside fine-tuning batches.&rdquo;</em></div></div>
+
+    <details class="how">
+      <summary>Derivation: Exact <code>LSH</code> <code>b=16, r=8</code> S-Curve Inflection Point <code>(1/b)^(1/r)</code> (<code>Jaccard = 0.707</code>)</summary>
+      <div>
+        <p>Check exact mathematical inflection of \(P(J) = 1 - (1 - J^r)^b\): steepest sensitivity occurs at \(J^* \approx (1/b)^{1/r}\). Plugging <code>b = 16, r = 8</code> gives \((1/16)^{1/8} = (2^{-4})^{1/8} = 2^{-1/2} = \mathbf{0.7071}\)! Thus genuine distinct questions (<code>J = 0.20</code>) hit merely <code>1 - (1 - 2.56e-6)^16 = 0.004%</code> collision rate while bot duplicates (<code>J = 0.85</code>) match at <strong><code>1 - (1 - 0.272)^16 = 99.4%</code></strong> cleanly!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div>
+        <div class="plot mapplot"><canvas id="s5-ls-cv" aria-label="MinHash LSH Match Probability S-Curve P(J) for b=16, r=8 Highlighting Sharp Cutoff 0.707"></canvas></div>
+        <div class="plot ar-3x1" style="margin-top:12px"><canvas id="s5-fn-cv" aria-label="Raw Logs -> OptOut -> PII Scrub -> MinHash Dedupe -> Gold DPO Funnel"></canvas></div>
+      </div>
+      <aside class="panel">
+        <div class="grp">
+          <div class="kicker">Ingestion Sanitation Funnel</div>
+          <div class="ctrl"><div class="top"><span>LSH Rows Per Band r</span><output id="s5-r-o">8</output></div><input id="s5-r" type="range" min="4" max="12" step="2" value="8"></div>
+          <div class="seg" role="group" aria-label="Dedupe Aggression"><button type="button" data-s5="std" aria-pressed="true">Standard Curate</button><button type="button" data-s5="str">Strict Secret/Bot Shield</button></div>
+        </div>
+        <div class="grp">
+          <div class="stats">
+            <div class="stat"><div class="v" id="s5-cut">&ndash;</div><div class="k">Jaccard inflection</div></div>
+            <div class="stat"><div class="v" id="s5-keep">&ndash;</div><div class="k">clean yield %</div></div>
+          </div>
+          <p class="note" id="s5-say"></p>
+        </div>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 6: CLOSING THE LOOP -->
+<section class="chap" id="closing-the-loop">
+  <div class="wrap">
+    <div class="tag">Continuous Improvement &middot; Instant RAG Patches to Monthly LoRA/DPO</div>
+    <h2>Closing the loop: from feedback to training data</h2>
+    <p class="lead">Re-training <code>70B</code> weights every time a product FAQ breaks is absurdly slow and fragile. Mature AI flywheels route validated user feedback down <strong>Three Distinct Feedback Velocity Lanes</strong> ordered strictly from minutes (<code>RAG/Cache</code>) to days (<code>Prompts/Evals</code>) to months (<code>SFT/DPO Weights</code>).</p>
+
+    <div class="prose">
+      <h3>1 &middot; The Three Velocity Lanes of Closing the Loop (<code>Mins -&gt; Days -&gt; Months</code>)</h3>
+      <p>Allocate every validated failure trace cleanly onto its fastest, safest fix lane: (1) <strong>Lane 1 &mdash; Minutes (<code>Dynamic Knowledge + Cache</code>)</strong>: stale policies, new pricing, or broken retrieval errors patch cleanly <em>zero-code</em> by updating the <strong>Vector RAG Document Index</strong>, evicting poisoned semantic cache keys (<code>Ch. 11.4</code>), or inserting a verified <code>Q&A</code> guard exemption; (2) <strong>Lane 2 &mdash; Days (<code>Few-Shot Prompt Bank &amp; Eval Regression Additions</code>)</strong>: clustered formatting/logic misunderstandings (<code>Ch. 11.3</code> golden slices!) are mined automatically as canonical <strong>Dynamic Few-Shot Exemplars</strong> (<code>retrieved by query embedding</code>) AND promoted forever into the <strong>CI Regression Suite (<code>so fixed bugs never regress!</code>)</strong>; and (3) <strong>Lane 3 &mdash; Weeks/Months (<code>Supervised Fine-Tuning + DPO/KTO</code>)</strong>: deep systematic tone, domain-syntax, or multi-step tool-use weaknesses accumulate until hitting <code>1,500+</code> scrubbed high-margin triplets, justifying a gated <strong>LoRA <code>SFT -&gt; DPO</code> Alignment Run (<code>Ch. 11.2</code>)</strong>.</p>
+      <h3>2 &middot; Unpaired vs Paired Preference Alignment (<code>DPO</code> vs <code>KTO</code>) &amp; Canary Shadowing</h3>
+      <p>Recognize when binary thumbs (<code>single positive/negative signals without an explicit twin</code>) favor <strong>Kahneman-Tversky Optimization (<code>Ethayarajh et al. 2024 KTO</code>)</strong> cleanly over paired <code>DPO</code>! Notice <code>DPO</code> demands matched pairs <code>(x, y_w, y_l)</code> sharing identical prompt <code>x</code> (natural in A/B splits or regenerations), whereas <code>KTO</code> optimizes unpaired binary <code>Good/Bad</code> signals directly using asymmetric prospect-theory loss! Before switching production routers (<code>Ch. 11.4</code>) onto any newly trained flywheel checkpoint, validate strictly across <code>5%</code> <strong>Shadow + Canary Rollout</strong> gating against <code>Ch. 11.3</code> safety &amp; faithfulness floors.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Fix Cost: } \;\text{RAG Patch } (\$1,\, 5\text{ min}) \;\ll\; \text{Few-Shot Eval } (\$20,\, 1\text{ day}) \;\ll\; \text{DPO LoRA } (\$800,\, 2\text{ wk}) \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Always resolves knowledge and format mistakes inside fast vector/prompt layers before escalating to GPU weight updates">Feedback Routing Ladder</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Patch facts in RAG within minutes, tune examples within days, and reserve DPO weights for systemic skills.&rdquo;</em></div><div class="eq-run" id="run-s6"></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \mathcal{L}_{\text{KTO}}(\pi_\theta) = \mathbb{E}\!\left[\lambda_y\big(1 - \sigma(v_{\text{KT}}(x, y))\big)\right] \quad \text{(Handles Single Unpaired Thumbs!)} \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Learns cleanly from isolated thumbs-up and thumbs-down ratings without needing matched side-by-side twins">Unpaired Binary Alignment</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;KTO directly aligns foundation weights using standalone single-response thumbs without requiring paired splits.&rdquo;</em></div></div>
+    </div>
+    <div class="eq"><div class="m">\[ \Delta \text{Perf}(t) = \eta_{\text{fly}} \ln\!\big(N_{\text{curated}}(t)\big) \cdot Q_{\text{eval\_gate}}(t) \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Demonstrates durable product accuracy improvement strictly when curated user traces expand gated test suites jointly">Compounding Flywheel Growth</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Validated feedback improves both model weights and regression benchmarks jointly over each release cycle.&rdquo;</em></div></div>
+
+    <details class="how">
+      <summary>Derivation: Why <strong>Adding Failed Production Traces Into the Eval Suite (<code>Ch. 11.3</code>)</strong> Stops Cyclic <code>SFT</code> Regression</summary>
+      <div>
+        <p>Observe a common failure loop: teams train <code>Model v2</code> solely onto August bug fixes (<code>missing July's billing fixes!</code>), causing <code>"whack-a-mole"</code> catastrophic forgetting where June's resolved edge cases return live! Freezing <strong><code>15%–20%</code> of every month's curated customer failure modes</strong> directly inside a permanent <strong>Cumulative Regression Holdout (<code>Ch. 11.3</code>)</strong> ensures <code>v(t+1)</code> CANNOT ship past CI unless old and new failure slices pass <em>simultaneously</em>!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div>
+        <div class="plot mapplot"><canvas id="s6-lp-cv" aria-label="Three-Speed Flywheel Trajectory comparing Instant RAG vs Few-Shot Mine vs DPO Checkpoint Gains"></canvas></div>
+        <div class="plot ar-3x1" style="margin-top:12px"><canvas id="s6-kt-cv" aria-label="DPO Paired Triples vs KTO Unpaired Thumbs Applicability Map"></canvas></div>
+      </div>
+      <aside class="panel">
+        <div class="grp">
+          <div class="kicker">Flywheel Velocity Router</div>
+          <div class="seg" role="group" aria-label="Fix Lane"><button type="button" data-s6="rag" aria-pressed="true">Lane 1: RAG Patch</button><button type="button" data-s6="few">Lane 2: Few-Shot/Eval</button><button type="button" data-s6="dpo">Lane 3: DPO / KTO</button></div>
+          <div class="ctrl"><div class="top"><span>Curated Rounds Completed</span><output id="s6-r-o">4</output></div><input id="s6-r" type="range" min="1" max="10" step="1" value="4"></div>
+        </div>
+        <div class="grp">
+          <div class="stats">
+            <div class="stat"><div class="v" id="s6-lat">&ndash;</div><div class="k">fix turnaround</div></div>
+            <div class="stat"><div class="v" id="s6-gan">&ndash;</div><div class="k">pass lift %</div></div>
+          </div>
+          <p class="note" id="s6-say"></p>
+        </div>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 7: ACTIVE LEARNING, SYNTHETIC DATA & MODEL COLLAPSE -->
+<section class="chap" id="active-learning">
+  <div class="wrap">
+    <div class="tag">Smart Sampling &middot; Uncertainty Acquisition &amp; Avoiding Model Collapse</div>
+    <h2>Active learning, synthetic data &amp; model collapse</h2>
+    <p class="lead">Human expert labeling costs <code>$2–$15</code> per complex coding or legal trace (<code>Ch. 11.1</code>): paying doctors to label <code>"Hi, how are you?"</code> wastes 99% of your annotation budget! Smart flywheels use <strong>Active Uncertainty Acquisition</strong> and <strong>Grounded Rejection-Sampled Synthetic Verifiers</strong> while strictly defending against <strong>Model Collapse (<code>Shumailov et al. 2024 Nature</code>)</strong>.</p>
+
+    <div class="prose">
+      <h3>1 &middot; Active Acquisition Functions: Entropy, Margin &amp; Cluster Diversity</h3>
+      <p>Sample rare <code>5%</code> high-value expert reviews intelligently across three acquisition criteria: (1) <strong>Semantic Disagreement / <code>SelfCheck</code> Uncertainty (<code>Ch. 11.3</code>)</strong> pulls requests where <code>k = 4</code> diverse stochastic model rollouts contradict each other (<code>highest epistemic ignorance!</code>); (2) <strong>Shadow Judge Borderline Margins</strong> targets samples scoring right near tie boundaries (<code>0.45–0.55</code> win rate); and (3) <strong>K-Means Embedding Diversity Caps</strong> blocks annotators from reviewing <code>500</code> clones of identical edge queries, stretching human labeling budgets cleanly <code>5x–10x</code> farther!</p>
+      <h3>2 &middot; Verifier-Gated Synthetic Data (<code>STaR / Rejection Sampling</code>) vs <code>Model Collapse</code></h3>
+      <p>Understand exact conditions making synthetic LLM data <strong>gold vs poison</strong>: recursively fine-tuning generative models on raw <em>unfiltered</em> previous outputs (<code>G_0 -&gt; G_1 -&gt; G_2</code>) collapses distribution tails exponentially (<code>Shumailov et al. 2024</code>), erasing rare minority formats and amplifying hallucinations (<strong>Model Collapse</strong>!). By contrast, <strong>Ground-Truth Verified Synthetic Data (<code>Rejection Sampling / Best-of-N</code>)</strong> keeps <em>ONLY</em> synthetic derivations passing deterministic <strong>Unit Tests, Lean Proofs, Math Checkers, or Live Human-Grounded Sandboxes</strong> &mdash; injecting genuine external truth signal while always anchoring mixes cleanly with <strong>&ge; 30–50% Curated Real Human Traces</strong>!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0"><div class="m">\[ a_{\text{BALD}}(x) = H\!\left(\frac{1}{M}\sum_{m=1}^M p_m(y|x)\right) - \frac{1}{M}\sum_{m=1}^M H\big(p_m(y|x)\big) \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Targets human annotation budgets purely toward prompts where ensemble checkpoints genuinely disagree rather than noisy ambiguity">Epistemic Model Disagreement</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Epistemic active learning prioritizes labeling strictly where sampled model trajectories diverge.&rdquo;</em></div><div class="eq-run" id="run-s7"></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \mathcal{D}_{\text{mix}} = (1 - \gamma)\,\mathcal{D}_{\text{human,real}} \;\cup\; \gamma\,\Big\{y^{(k)} \sim \pi \;\big|\; \text{Verifier}(x, y^{(k)}) = 1\Big\} \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Combines immutable real human ground-truth logs with externally verified synthetic candidates blocking recursive model collapse">Anchored Verified Synthetic Mixture</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Preserving real human anchors alongside verified synthetic filtering prevents iterative distribution tail collapse.&rdquo;</em></div></div>
+    </div>
+    <div class="eq"><div class="m">\[ \sigma^2_{\text{collapse}}(g) \;\downarrow\; 0 \quad \text{as generation } g \to \infty \text{ when } \gamma = 1 \land \text{Verifier} = \varnothing \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Proves mathematically why replacing fresh external data purely with unverified self-loops shrinks semantic diversity to zero">Tail-Loss Variance Decay</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Unfiltered recursive self-training steadily strips away low-probability minority knowledge across generations.&rdquo;</em></div></div>
+
+    <details class="how">
+      <summary>Derivation: Why Finite-Sample Self-Resampling Shrinks Variance By Factor \((1 - 1/n)^g\) (<strong>Model Collapse Core</strong>)</summary>
+      <div>
+        <p>Observe the textbook Gaussian toy proof (<code>Shumailov 2024</code>): fitting mean &amp; variance from <code>n</code> samples generated by iteration <code>g - 1</code> produces sample variance multiplier \(\frac{n-1}{n}\) on average (Bessel/empirical sampling shrinkage without infinite variance tails). Compounding <code>g</code> recursive generations without injecting fresh external data decays tail spread cleanly by \(\left(\frac{n-1}{n}\right)^g \to 0\) &mdash; turning rich multimodal distributions irreversibly into narrow repetitive boilerplate!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div>
+        <div class="plot mapplot"><canvas id="s7-mc-cv" aria-label="Iterative Model Collapse Variance Loss (gamma=1) vs Preserved Grounded Mixture"></canvas></div>
+        <div class="plot ar-3x1" style="margin-top:12px"><canvas id="s7-al-cv" aria-label="Random Sampling vs BALD Active Learning Accuracy Gain per Label"></canvas></div>
+      </div>
+      <aside class="panel">
+        <div class="grp">
+          <div class="kicker">Synthetic Retention &amp; Active Sampling</div>
+          <div class="seg" role="group" aria-label="Data Regime"><button type="button" data-s7="mix" aria-pressed="true">Verified Mix (40% Real)</button><button type="button" data-s7="col">Unfiltered 100% Synth</button></div>
+          <div class="ctrl"><div class="top"><span>Self-Training Generation g</span><output id="s7-g-o">5</output></div><input id="s7-g" type="range" min="1" max="15" step="1" value="5"></div>
+        </div>
+        <div class="grp">
+          <div class="stats">
+            <div class="stat"><div class="v" id="s7-tail">&ndash;</div><div class="k">tail diversity %</div></div>
+            <div class="stat"><div class="v" id="s7-ver">&ndash;</div><div class="k">collapse status</div></div>
+          </div>
+          <p class="note" id="s7-say"></p>
+        </div>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 8: LIMITATIONS & FAILURE MODES -->
+<section class="chap" id="limitations">
+  <div class="wrap">
+    <div class="tag">Failure Modes &middot; Goodharting, Poisoning &amp; Degenerate Echo Loops</div>
+    <h2>Reward hacking, feedback poisoning &amp; echo spirals</h2>
+    <p class="lead">Left unchecked, automated data flywheels can drift <strong>backward</strong> silently (<code>Goodhart's Law</code>), amplify model sycophancy across user generations, or succumb cleanly to targeted <strong>Sleeper/Data Poisoning Attacks</strong>.</p>
+
+    <div class="prose">
+      <h3>1 &middot; Goodhart Proxy Divergence &amp; Engagement Traps (<code>"Keep Users Chatting Longer!"</code>)</h3>
+      <p>Notice a catastrophic metric bug common inside consumer chatbots: optimizing strictly for <strong>"Long Session Turn Count"</strong> rewards confusing broken bots that force annoyed users to ask <code>8</code> clarifying retries (<code>instead of solving the task in 1 crisp answer!!</code>). Pair session length ALWAYS inversely with <strong>Direct Task Resolution (<code>Accept/Copy/No-Return</code>)</strong>, and test held-out objective truth benchmarks (<code>Ch. 11.3</code>) every cycle so proxy preference rewards never drift away from ground reality!</p>
+      <h3>2 &middot; Targeted Crowdsourced Poisoning &amp; Model Staleness Lock-In</h3>
+      <p>Defend against malicious coordinated upvote/downvote brigades (<code>inserting biased political/brand nudges or subtle security backdoor code snippets into feedback queues</code>): enforce <strong>Per-Tenant Contribution Caps</strong> (<code>&le; 1%</code> batch representation from any single org/IP), run automated <strong>Trigger-Phrase Anomaly Clustering</strong> (<code>Ch. 11.3</code> safety holdouts!), and ensure <strong>Distribution Exploration</strong> (<code>5%</code> shadow challenger routing) prevents incumbent models from locking products cleanly inside stale historical biases forever!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Goodhart Breakdown:} \quad R_{\text{proxy}}(\pi) \uparrow \;\;\land\;\; Q_{\text{true}}(\pi) \downarrow \quad \text{once } \text{KL}(\pi \| \pi_{\text{ref}}) &gt; \tau_{\text{KL}} \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Quantifies why pushing preference optimization too far past reference weights hacks proxy clicks at true capability expense">KL Over-Optimization Trap</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Over-optimizing noisy user preference proxies past safe KL bounds degrades true task accuracy.&rdquo;</em></div><div class="eq-run" id="run-lm"></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Quota}_{\text{org}} = \min\!\left(n_{\text{org}},\; 0.01 \cdot |\mathcal{D}_{\text{train}}|\right) \quad \text{(Blocks Single-Actor Poison!)} \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Limits maximum representation any external customer or botnet can inject into model flywheel retraining rounds">Byzantine Per-Org Cap</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Hard per-organization sample ceilings protect feedback datasets against coordinated poisoning brigades.&rdquo;</em></div></div>
+    </div>
+
+    <details class="how">
+      <summary>Derivation: Exact <code>KL</code> Regularization Bound Inside <code>DPO</code> (\( \beta \) Controls Over-Optimization Speed)</summary>
+      <div>
+        <p>Observe why temperature \(\beta\) inside <code>DPO</code> acts directly as an inverse step-size regulating policy drift: small \(\beta \approx 0.05\) forces dramatic log-ratio changes to reach high \(\sigma(\beta\Delta)\) confidence (<code>aggressive drift, high Goodhart risk!</code>!), whereas larger \(\beta \in [0.1, 0.5]\) keeps \(\pi_\theta\) anchored tightly beside \(\pi_{\text{ref}}\), limiting \(\text{KL}(\pi_\theta \| \pi_{\text{ref}})\) cleanly and stopping catastrophic sycophancy loops!</p>
+      </div>
+    </details>
+
+    <div class="two" style="margin-top:14px">
+      <div class="plot ar-2x1"><canvas id="lm-gh-cv" aria-label="Goodhart Proxy Reward Climbing While True Quality Collapses Beyond KL Threshold"></canvas></div>
+      <div class="plot ar-2x1"><canvas id="lm-ps-cv" aria-label="Byzantine Per-Org Training Capping Stopping Adversarial Backdoor Injection"></canvas></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 9: COMPREHENSIVE PRACTICAL PROJECT & PYTHON VERIFICATION -->
+<section class="chap" id="project">
+  <div class="wrap">
+    <div class="tag">Project &middot; Live DPO Gradient, IPS Debiasing &amp; Flywheel Engine</div>
+    <h2>Data flywheel bench &amp; verified <code>DPO</code> / <code>IPS</code> math</h2>
+    <p class="lead">Unify <strong>Implicit Session Signal Extraction</strong>, <strong>Exact <code>DPO</code> Log-Sigmoid Gradient (<code>0.5981</code> at \( \beta=0.1, \Delta=2.0 \))</strong>, and <strong>IPS Slot Bias Correction</strong> inside one reproducible flywheel workbench verifying <code>Python reference checks</code> exactly.</p>
+
+    <div class="prose">
+      <h3>1 &middot; Complete Production Data Flywheel Governance Checklist</h3>
+      <p>Audit these twelve practices bridging <strong>Part XI (<code>AI Engineering</code>)</strong> seamlessly onward into <strong>Part XII (<code>Ethics, Bias &amp; Safety</code>)</strong>: (1) <span class="tip" tabindex="0" data-tip="Combine copy, edit ratio, regenerate, and conversational frustration yielding 30x denser coverage than manual thumbs">Harvest Implicit Behavioral Signals</span>; (2) <span class="tip" tabindex="0" data-tip="Eliminate forced star popups that alienate median users and inflate noisy click variance">Keep Feedback Native Inside Workflow</span>; (3) <span class="tip" tabindex="0" data-tip="Store frozen retrieved chunks alongside every preference click isolating retriever vs model errors">Log Full Context & Prompt Hashes</span>; (4) <span class="tip" tabindex="0" data-tip="Divide observed clicks by slot propensity neutralizing top-left UI presentation bias">Correct Position Skew Via IPS</span>; (5) <span class="tip" tabindex="0" data-tip="Subtract response length disparity defeating human verbosity preferences cleanly">Normalize Length Inside DPO/SimPO</span>; (6) <span class="tip" tabindex="0" data-tip="Mask API keys and PII ahead of permanent dataset storage preventing weight memorization leaks">Scrub Secrets Via Entropy + NER</span>; (7) <span class="tip" tabindex="0" data-tip="Collapse J &gt;= 0.72 template bots in O(N) time stopping dataset imbalance">Deduplicate Prompt Floods With MinHash</span>; (8) <span class="tip" tabindex="0" data-tip="Resolve dynamic knowledge outages via instant vector patches before spending GPU DPO budgets">Fix Facts In RAG Before Fine-Tuning</span>; (9) <span class="tip" tabindex="0" data-tip="Keep verified external checks + &gt;= 40% real logs blocking Shumailov model collapse">Anchor Synthetic Data On Real Traces</span>; (10) <span class="tip" tabindex="0" data-tip="Pin beta &gt;= 0.1 and holdout eval gates stopping proxy-hacking sycophancy loops">Monitor KL Drift Guarding Goodhart</span>; (11) <span class="tip" tabindex="0" data-tip="Bound individual tenants below 1% resisting adversarial crowdsourced poisoning">Cap Single-Org Batch Influence</span>; and (12) <span class="tip" tabindex="0" data-tip="Evaluate flywheel datasets across fairness &amp; harm metrics right inside Chapter 12.1!">Audit Demographic Slice Parity Next</span>.</p>
+      <h3>2 &middot; Auditing Flywheel Representation Bias Before Re-Training (<code>Bridge to Ch. 12.1</code>)</h3>
+      <p>Never assume "user-driven feedback" equals <strong>Fair or Representative Feedback</strong>! If <code>85%</code> of your vocal beta feedback flows solely from North American English software engineers, training naive <code>DPO</code> cycles straight on unstratified flywheels quietly degrades medical/financial helpfulness across underrepresented dialects and global user demographics &mdash; an exact <strong>Allocational &amp; Representational Harm</strong> quantified formally in <strong><code>Chapter 12.1</code></strong>!</p>
+      <h3>3 &middot; Operational Flywheel Execution: Continuous Telemetry, Safety Filtering &amp; Alignment Tuning</h3>
+      <p>Execute twenty-three rigorous production practices connecting <strong>Data Ingestion</strong> safely through <strong>Aligned Model Releases</strong>: extract <span class="tip" tabindex="0" data-tip="Automatically mines multi-turn conversational refinements (initial rejected vs accepted retry) as natural DPO training tuples">Zero-Cost Turn Correction Pairs</span>, <span class="tip" tabindex="0" data-tip="Uses IDE code diff edits cleanly between 5% and 35% to pinpoint exact faulty tokens cleanly without losing prompt context">Click-To-Edit AST Alignment</span>, <span class="tip" tabindex="0" data-tip="Scores subsequent user gratitude or frustration automatically via fast lightweight NLI encoders">Conversational Follow-Up Sentiment</span>, <span class="tip" tabindex="0" data-tip="Logs explicit copy, apply, and share clicks supplying 100% behavioral supervision across silent turns">Copy Button Acceptance Signals</span>, <span class="tip" tabindex="0" data-tip="Flips left-right candidate positioning across split comparisons neutralising predictable top-left reading skew">Random A/B Slot Presentation</span>, <span class="tip" tabindex="0" data-tip="Caps extreme small-propensity variance safely preventing rare outlier layouts from destabilizing offline estimators">Self-Normalized SNIPS Reweighting</span>, <span class="tip" tabindex="0" data-tip="Scans incoming feedback streams for Bearer tokens and SSNs before data lake persistence">Presidio High-Entropy Redaction</span>, <span class="tip" tabindex="0" data-tip="Prunes repetitive SEO automation and scraper prompt waves cleanly without quadratic database comparisons">MinHash O(N) Band Shingling</span>, <span class="tip" tabindex="0" data-tip="Fixes missing facts in instant RAG caches before allocating GPU weights to systematic style regressions">Three-Speed Lane Segregation</span>, <span class="tip" tabindex="0" data-tip="Incorporates massive single-rating thumbs logs natively via prospect-theoretic loss without needing side-by-side splits">Unpaired Binary KTO Alignment</span>, <span class="tip" tabindex="0" data-tip="Freezes prior monthly bug fixes permanently inside CI eval gates stopping cyclic SFT forgetting regressions">Cumulative Historical Holdouts</span>, <span class="tip" tabindex="0" data-tip="Routes human subject-matter reviewers exclusively to ensemble disagreement clusters multiplying labeling leverage">Uncertainty Active Query Sampling</span>, <span class="tip" tabindex="0" data-tip="Admits generated candidates strictly when verified deterministically by compilers or formal unit suites">Verifier-Grounded Synthetic Best-of-N</span>, <span class="tip" tabindex="0" data-tip="Preserves substantial curated authentic human interaction share defying recursive Shumailov tail collapse">Real Data Mix Threshold Anchoring</span>, <span class="tip" tabindex="0" data-tip="Calibrates DPO temperature above 0.1 limiting proxy-chasing drift relative to frozen base priors">Safe Beta KL Regularization</span>, <span class="tip" tabindex="0" data-tip="Removes token count bias cleanly from reward margins halting bloated rambling completion spirals">Verbose Token Normalization Loss</span>, <span class="tip" tabindex="0" data-tip="Penalizes obsequious agreement with factually broken user premises systematically during training">Sycophancy Contradiction Probes</span>, <span class="tip" tabindex="0" data-tip="Checks weekly curated batch quality using diverse model juries calibrated against experts">Multi-Family Judge Telemetry Audits</span>, <span class="tip" tabindex="0" data-tip="Deploys fresh flywheel LoRA checkpoints first on 5% silent mirror comparisons before routing customer traffic">Canary Live Shadow Weight Validation</span>, <span class="tip" tabindex="0" data-tip="Blocks promotion immediately if non-English dialects or minority edge workflows trail aggregate gains">Stratified Slice Release Floors</span>, <span class="tip" tabindex="0" data-tip="Caps feedback share per customer workspace under 1% defending training loops against malicious brigading">Per-Org Poison Batch Ceiling</span>, <span class="tip" tabindex="0" data-tip="Enforces strict tenant exclusion rules keeping private regulated transcripts wholly outside training buckets">Contractual Zero-Retention Isolation</span>, and <span class="tip" tabindex="0" data-tip="Transitions verified user flywheels straight into formal subgroup bias &amp;amp; harm audits next in Chapter 12.1!">Chouldechova Fairness Handoff</span>.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0"><div class="m">\[ \left|\frac{\partial \mathcal{L}_{\text{DPO}}}{\partial z}\right| = \sigma(-\beta\Delta) = \frac{1}{1 + e^{\beta\Delta}} \quad \text{(Focuses Hardest On Mislabeled Errors!)} \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Assigns weight &gt; 0.50 dynamically whenever rejected replies currently outrank preferred human choices">Mistake-Focused Gradient Weight</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;DPO automatically scales gradient strength highest on examples where current probabilities still get preferences backward.&rdquo;</em></div><div class="eq-run" id="run-pj1"></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Flywheel Loop:} \quad \text{Traffic} \xrightarrow{\text{Ch. 11.4}} \text{Scrubbed IPS Pairs} \xrightarrow{\text{DPO}} \text{Canary Eval} \xrightarrow{\text{Ch. 11.3}} \text{Prod!} \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Connects serving traces, sanitized feedback curation, preference tuning, and CI evaluation gates into one virtuous engineering cycle">End-To-End AI Engineering Loop</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Production observability, curated preference tuning, and CI eval gates form one continuous compounding loop.&rdquo;</em></div><div class="eq-run" id="run-pj2"></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Fair Slice Parity Check:} \quad \min_{g \in \mathcal{G}} \text{WinRate}_g(y_{\text{new}}) \ge \tau_{\text{parity}} \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Prevents flywheels dominated by power cohorts from eroding quality for minority demographic slices before Ch. 12.1">Cross-Demographic Gatekeeper</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Gate flywheel model releases on win-rate floors across every demographic user segment.&rdquo;</em></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Part XI} \;\xrightarrow{\text{Ch. 12.1}}\; \text{Chouldechova Impossibility, WEAT \&amp; Fairness Auditing!} \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Transitions directly from scalable AI system feedback loops into formal mathematical fairness &amp; harm guarantees next">Engineering-To-Ethics Handoff</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;From scalable data flywheels we transition directly to formal fairness and harm auditing in Part Twelve.&rdquo;</em></div></div>
+    </div>
+
+    <details class="how">
+      <summary>Derivation: Complete <strong><code>DPO</code> Gradient Derivation</strong> Across Chosen &amp; Rejected Log-Probabilities</summary>
+      <div>
+        <p>Differentiating \(\mathcal{L}_{\text{DPO}} = -\ln\sigma\!\left(\beta(\ln\frac{\pi_\theta(y_w|x)}{\pi_{\text{ref}}(y_w|x)} - \ln\frac{\pi_\theta(y_l|x)}{\pi_{\text{ref}}(y_l|x)})\right)\) wrt \(\theta\) using \(\frac{d}{dz}[-\ln\sigma(z)] = -\sigma(-z)\):<br>\(\nabla_\theta \mathcal{L}_{\text{DPO}} = -\beta \sigma\!\big(-(\hat{r}_\theta(x,y_w) - \hat{r}_\theta(x,y_l))\big)\!\left[\nabla_\theta \ln\pi_\theta(y_w|x) - \nabla_\theta \ln\pi_\theta(y_l|x)\right]\). Notice \(\pi_{\text{ref}}\) derivatives vanish completely (<code>reference weights stay frozen!</code>), leaving simply pushing up \(\ln\pi_\theta(y_w|x)\) and pulling down \(\ln\pi_\theta(y_l|x)\) proportionally to error scalar \(\sigma(-\beta\Delta) = \mathbf{0.4502}\) at exact \(\beta\Delta = 0.20\)!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Derivation: Why <strong>Self-Normalized <code>IPS</code> (<code>SNIPS</code>)</strong> Eliminates Variance Blowup Under Extreme Small Propensities</summary>
+      <div>
+        <p>Note a sharp practical improvement (<code>Swaminathan &amp; Joachims 2015</code>): raw <code>IPS</code> \(\frac{1}{N}\sum \frac{r_i}{p_i}\) explodes variance whenever a rare UI layout (<code>p_i = 0.005</code>, <code>w_i = 200!</code>) receives 1 noisy click. Dividing instead by empirical weight sum \(\hat{R}_{\text{SNIPS}} = \frac{\sum (r_i / p_i)}{\sum (1 / p_i)}\) alongside <strong>Clipped Propensity (<code>p_clip = max(p_i, 0.05)</code>)</strong> enforces bounded <code>O(1)</code> variance while remaining strongly consistent!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div>
+        <div class="plot mapplot"><canvas id="pj-dp-cv" aria-label="Unified DPO Objective Surface & Gradient Weight sigma(-beta Delta) verifying 0.5981"></canvas></div>
+        <div class="two" style="margin-top:12px">
+          <div class="plot ar-3x1"><canvas id="pj-fl-cv" aria-label="Compounding Win-Rate Lift Across Flywheel Cycles 1..6"></canvas></div>
+          <div class="plot ar-3x1"><canvas id="pj-bs-cv" aria-label="IPS Slot Debiasing & Length Penalty Effect Summary"></canvas></div>
+        </div>
+      </div>
+      <aside class="panel">
+        <div class="grp">
+          <div class="kicker">DPO &amp; Flywheel Calibration Bench</div>
+          <div class="ctrl"><div class="top"><span>DPO Temperature &beta;</span><output id="pj-b-o">0.10</output></div><input id="pj-b" type="range" min="0.05" max="0.50" step="0.05" value="0.10"></div>
+          <div class="ctrl"><div class="top"><span>Log-Ratio Margin &Delta;</span><output id="pj-d-o">2.0</output></div><input id="pj-d" type="range" min="-2.0" max="5.0" step="0.5" value="2.0"></div>
+          <div class="btns" style="margin-top:6px"><button type="button" class="btn primary" id="pj-run">Verify &amp; recompute DPO loss</button></div>
+        </div>
+        <div class="grp">
+          <div class="stats">
+            <div class="stat"><div class="v" id="pj-v1">&ndash;</div><div class="k">DPO loss L</div></div>
+            <div class="stat"><div class="v" id="pj-v2">&ndash;</div><div class="k">gradient weight</div></div>
+          </div>
+          <p class="note" id="pj-say"></p>
+        </div>
+      </aside>
+    </div>
+
+    <div class="tbl-wrap"><table class="hand race" id="pj-tbl"><thead><tr><th>Verified Flywheel Quantity</th><th>Input Parameters</th><th>Verified Python Output</th><th>Engineering Insight</th></tr></thead><tbody></tbody></table></div>
+
+    <h3>Reproducible Python Verified <code>DPO</code> (<code>0.5981</code>), <code>IPS</code> &amp; <code>LSH</code> Script</h3>
+<pre class="code"><code># Python verification: Exact DPO Loss &amp; Gradient Weight
+import math
+
+beta, delta = 0.1, 2.0
+z = beta * delta                             # Scaled implicit margin = 0.20
+sigma_pos = 1.0 / (1.0 + math.exp(-z))       # 0.549834
+dpo_loss = -math.log(sigma_pos)              # Exact verified: 0.5981!
+grad_weight = 1.0 / (1.0 + math.exp(z))      # sigma(-0.20) = 0.4502!
+
+print(f"DPO Loss={dpo_loss:.4f} | Grad Weight={grad_weight:.4f}")
+# Verified output matches reference verification: DPO Loss=0.5981 | Grad Weight=0.4502!</code></pre>
+  </div>
+</section>
+
+<!-- SECTION 10: SUMMARY, SELF-CHECK & REFERENCES -->
+<section class="chap" id="summary">
+  <div class="wrap">
+    <div class="tag">Synthesis &middot; Review &amp; Primary Literature</div>
+    <h2>Five lines to remember</h2>
+    <ul class="take">
+      <li><strong>Implicit &amp; Conversational Cues</strong> (<code>edits, copy, regenerate, turn corrections</code>) supply <strong><code>20–50x</code> denser, better-calibrated telemetry</strong> than manual thumbs icons.</li>
+      <li><strong>UX Design</strong> embeds signals straight inside native user work actions (<code>Accept/Edit</code>) while gating blind <code>A/B</code> splits cleanly onto high-uncertainty turns.</li>
+      <li><strong>DPO Loss</strong> (<code>0.5981</code> at \( \beta=0.1, \Delta=2.0 \)) eliminates PPO reward models cleanly via closed-form chosen-vs-rejected policy log-ratios weighted by <code>sigma(-beta Delta)</code>.</li>
+      <li><strong>Debiasing &amp; Curation</strong> combine <strong>SNIPS Slot Reweighting</strong>, <strong>Length Penalties</strong>, <strong>NER+Entropy PII Scrubbing</strong>, and <strong><code>MinHash LSH</code> Deduplication</strong> blocking memorization leaks &amp; Goodhart sycophancy.</li>
+      <li><strong>Three Flywheel Lanes</strong> route knowledge updates to <strong>RAG (<code>mins</code>)</strong>, prompts/regressions (<code>days</code>), and <strong>Verifier-Anchored <code>DPO/KTO</code> (<code>weeks</code>)</strong> before fairness auditing next in <strong>Chapter <code>12.1</code></strong>!</li>
+    </ul>
+    <h3>Check your understanding</h3>
+    <div style="margin-top:10px; border-top:1px solid var(--line); max-width:820px">
+      <details class="q"><summary>Verify exact <strong><code>DPO</code> loss</strong> and <strong>gradient weight</strong> when \(\beta = 0.1\) and chosen-vs-rejected log-ratio gap \(\Delta = 2.0\), and explain why \( \ln Z(x) \) disappears.</summary><p>\(z = 0.1 \times 2.0 = 0.20\), giving \(\mathcal{L}_{\text{DPO}} = -\ln\sigma(0.20) =\) <strong><code>0.5981</code></strong> and gradient scalar \(\sigma(-0.20) =\) <strong><code>0.4502</code></strong>. Partition term \(\ln Z(x)\) cancels exactly upon taking reward difference \(r(x,y_w) - r(x,y_l)\) inside Bradley-Terry!</p></details>
+      <details class="q"><summary>Why do <strong>Implicit <code>5%–35%</code> Code Edits</strong> improve AI systems far faster than <strong>Unchecked Thumbs-Up</strong> or <strong>Full <code>100%</code> Unfiltered Synthetic Self-Training</strong>?</summary><p>Moderate edits pinpoint exact target errors cleanly on the original prompt <code>(x, y_gen, y_final)</code>. Meanwhile, unfiltered recursive synthetic training (\( \gamma=1 \), no ground verifier) causes <strong>Model Collapse</strong> (<code>Shumailov 2024</code>), eroding rare tail modes monotonically.</p></details>
+      <details class="q"><summary>When should teams ship <strong>RAG/Cache Patches</strong>, <strong>Few-Shot/Eval Additions</strong>, vs <strong><code>DPO</code>/<code>KTO</code> Fine-Tunes</strong>, and why audit flywheels for <strong>Demographic Skew</strong> next in <code>12.1</code>?</summary><p>Patch missing facts instantly in <code>RAG/cache</code> (<code>mins</code>), lock edge formatting into few-shot <code>Evals</code> (<code>days</code>), and reserve <code>DPO/KTO</code> strictly for <code>1,500+</code> scrubbed systematic behaviors (<code>weeks</code>). Unstratified feedback mirrors loud early-adopter cohorts, motivating fairness bounds next in <strong>Ch. <code>12.1</code></strong>.</p></details>
+    </div>
+
+    <h3>Sources &amp; Primary Academic Literature</h3>
+    <ol class="refs">
+      <li><a href="https://www.oreilly.com/library/view/ai-engineering/9781098166298/" target="_blank" rel="noopener">Chip Huyen (2025). <em>AI Engineering: Building Applications with Foundation Models</em>. Ch. 10: User Feedback &amp; Data Flywheels. O&rsquo;Reilly Media.</a></li>
+      <li><a href="https://arxiv.org/abs/2305.18290" target="_blank" rel="noopener">Rafael Rafailov, Archit Sharma, Eric Mitchell, Stefano Ermon, Christopher D. Manning, Chelsea Finn (2023). <em>Direct Preference Optimization: Your Language Model is Secretly a Reward Model</em>. NeurIPS 2023.</a></li>
+      <li><a href="https://arxiv.org/abs/2203.02155" target="_blank" rel="noopener">Long Ouyang, Jeff Wu, Xu Jiang et al. (2022). <em>Training Language Models to Follow Instructions with Human Feedback (InstructGPT)</em>. NeurIPS 2022.</a></li>
+      <li><a href="https://arxiv.org/abs/1608.04468" target="_blank" rel="noopener">Thorsten Joachims, Adith Swaminathan, Tobias Schnabel (2017). <em>Unbiased Learning-to-Rank with Biased Feedback (IPS)</em>. WSDM 2017.</a></li>
+      <li><a href="https://arxiv.org/abs/2310.13548" target="_blank" rel="noopener">Mrinank Sharma, Meg Tong, Tomasz Korbak et al. (2023). <em>Towards Understanding Sycophancy in Language Models</em>. ICLR 2024.</a></li>
+      <li><a href="https://www.nature.com/articles/s41586-024-07566-y" target="_blank" rel="noopener">Ilia Shumailov, Zakhar Shumaylov, Yiren Zhao, Nicolas Papernot, Ross Anderson, Yarin Gal (2024). <em>AI Models Collapse When Trained on Recursively Generated Data</em>. Nature 631, 755&ndash;759.</a></li>
+      <li><a href="https://arxiv.org/abs/2402.01306" target="_blank" rel="noopener">Kawin Ethayarajh, Winnie Xu, Niklas Muennighoff, Dan Jurafsky, Douwe Kiela (2024). <em>KTO: Model Alignment as Prospect Theoretic Optimization</em>. ICML 2024.</a></li>
+      <li><a href="https://dl.acm.org/doi/10.1109/SEQUEN.1997.666900" target="_blank" rel="noopener">Andrei Z. Broder (1997). <em>On the Resemblance and Containment of Documents (MinHash LSH)</em>. SEQUENCES 1997.</a></li>
+      <li><a href="https://arxiv.org/abs/2012.07805" target="_blank" rel="noopener">Nicholas Carlini, Florian Tram&egrave;r, Eric Wallace et al. (2021). <em>Extracting Training Data from Large Language Models</em>. USENIX Security 2021.</a></li>
+      <li><a href="https://arxiv.org/abs/2405.14734" target="_blank" rel="noopener">Yu Meng, Mengzhou Xia, Danqi Chen (2024). <em>SimPO: Simple Preference Optimization with a Reference-Free Reward</em>. NeurIPS 2024.</a></li>
+    </ol>
+    <div class="keep-going"><div class="kg-lbl">Where next</div><h3>Part XII: AI &amp; Society &mdash; Fairness, Bias &amp; Ethics</h3><p>Transition directly into <strong>Chapter <code>12.1</code></strong>: anthropomorphism traps, representational &amp; allocational harms, Chouldechova&rsquo;s fairness impossibility theorem, <code>WEAT</code> embedding bias, and machine translation ethics.</p><div class="kg-links"><a href="../production-architecture/">Previous: Production Architecture (11.4)</a><a class="kg-pri" href="../bias-and-harms/">Next: Bias &amp; Harms in Language Tech (12.1) &rarr;</a><a href="../">All 217 lectures</a></div></div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">Part XI AI Engineering &middot; Chapter 11.5 &middot; User Feedback &amp; Data Flywheel</div>
+</footer>
+
+<script>
+(function () {
+'use strict';
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const sum = a => a.reduce((x, y) => x + y, 0);
+function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function fmt(v, d = 1) { if (!isFinite(v)) return '\u221e'; let s = v.toFixed(d); if (/^-0(\.0*)?$/.test(s)) s = s.slice(1); return s; }
+const escH = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const escA = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+const tip = (text, how) => `<span class="tip" tabindex="0" data-tip="${escA(how)}">${text}</span>`;
+const COL = () => ({ a: css('--cA'), b: css('--cB'), c: css('--cC'), lda: css('--lda'), qda: css('--qda'), bad: css('--qda'), ink: css('--ink'), muted: css('--muted'), line: css('--line'), surf: css('--surface'), soft: css('--soft') });
+function hexA(hex, a) { if (!hex || hex[0] !== '#') return hex; const h = hex.replace('#', ''); const n = parseInt(h.length === 3 ? h.split('').map(x => x + x).join('') : h, 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; }
+
+function cvCtx(cv) {
+  const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  cv.width = Math.max(1, Math.round(r.width * d)); cv.height = Math.max(1, Math.round(r.height * d));
+  const ctx = cv.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+  ctx.clearRect(0, 0, r.width, r.height);
+  return { ctx, w: r.width, h: r.height };
+}
+function frame(cv, xl, yl, pad) {
+  pad = Object.assign({ l: 44, r: 14, t: 14, b: 28 }, pad || {});
+  const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  cv.width = Math.max(1, Math.round(r.width * d)); cv.height = Math.max(1, Math.round(r.height * d));
+  const ctx = cv.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+  const w = r.width, h = r.height, pw = Math.max(1, w - pad.l - pad.r), ph = Math.max(1, h - pad.t - pad.b);
+  ctx.clearRect(0, 0, w, h);
+  return { ctx, w, h, pad, pw, ph, xl, yl,
+    X: x => pad.l + (x - xl[0]) / ((xl[1] - xl[0]) || 1) * pw,
+    Y: y => pad.t + (1 - (y - yl[0]) / ((yl[1] - yl[0]) || 1)) * ph };
+}
+function niceStep(range, n) { if (!range || !isFinite(range)) return 1; const s = Math.abs(range) / n, p = Math.pow(10, Math.floor(Math.log10(s))), f = s / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
+function axes(v, xlab, ylab, o) {
+  o = o || {}; const c = v.ctx, { pad, w, h } = v; c.save();
+  c.font = '11px ' + css('--f-mono'); c.fillStyle = css('--muted'); c.strokeStyle = css('--line'); c.lineWidth = 1;
+  const sx = o.sx || niceStep(v.xl[1] - v.xl[0], o.nx || 6), sy = o.sy || niceStep(v.yl[1] - v.yl[0], o.ny || 4);
+  const dx = sx < 1 ? Math.min(2, Math.ceil(-Math.log10(sx) - 1e-9)) : 0, dy = sy < 1 ? Math.min(2, Math.ceil(-Math.log10(sy) - 1e-9)) : 0;
+  c.textAlign = 'center'; c.textBaseline = 'top';
+  if (!o.nox) for (let x = Math.ceil(v.xl[0] / sx - 1e-9) * sx; x <= v.xl[1] + 1e-9; x += sx) { const px = Math.round(v.X(x)) + .5; c.globalAlpha = .55; c.beginPath(); c.moveTo(px, pad.t); c.lineTo(px, h - pad.b); c.stroke(); c.globalAlpha = 1; c.fillText(o.fx ? o.fx(x) : fmt(x, dx), px, h - pad.b + 5); }
+  c.textAlign = 'right'; c.textBaseline = 'middle';
+  for (let y = Math.ceil(v.yl[0] / sy - 1e-9) * sy; y <= v.yl[1] + 1e-9; y += sy) { const py = Math.round(v.Y(y)) + .5; c.globalAlpha = .55; c.beginPath(); c.moveTo(pad.l, py); c.lineTo(w - pad.r, py); c.stroke(); c.globalAlpha = 1; c.fillText(o.fy ? o.fy(y) : fmt(y, dy), pad.l - 6, py); }
+  if (xlab) { c.textAlign = 'right'; c.textBaseline = 'bottom'; c.fillStyle = css('--muted'); c.fillText(xlab, w - pad.r - 4, h - pad.b - 4); }
+  if (ylab) { c.textAlign = 'left'; c.textBaseline = 'top'; c.fillStyle = css('--muted'); c.fillText(ylab, pad.l + 5, pad.t + 3); }
+  c.restore();
+}
+function poly(v, xs, ys, col, lw, dash) { const c = v.ctx; c.save(); c.strokeStyle = col; c.lineWidth = lw || 2; if (dash) c.setLineDash(dash); c.beginPath(); let on = false; for (let i = 0; i < xs.length; i++) { if (!isFinite(ys[i])) { on = false; continue; } const px = v.X(xs[i]), py = clamp(v.Y(ys[i]), -4000, 4000); on ? c.lineTo(px, py) : c.moveTo(px, py); on = true; } c.stroke(); c.restore(); }
+function line(v, p1, p2, col, lw, dash) { const c = v.ctx; c.save(); c.strokeStyle = col; c.lineWidth = lw || 2; if (dash) c.setLineDash(dash); c.beginPath(); c.moveTo(p1[0], p1[1]); c.lineTo(p2[0], p2[1]); c.stroke(); c.restore(); }
+function curve(v, pts, col, lw, dash) { poly(v, pts.map(p => p[0]), pts.map(p => p[1]), col, lw, dash); }
+function bar(v, x, y, w, h, fill, stroke) { const c = v.ctx; c.save(); c.fillStyle = fill; c.fillRect(x, y, w, h); if (stroke) { c.strokeStyle = stroke; c.lineWidth = 1; c.strokeRect(x, y, w, h); } c.restore(); }
+function boxW(v, x, y, w, h, fill, stroke) { bar(v, x, y, w, h, fill, stroke); }
+function dot(v, x, y, col, r) { if (typeof col === 'number') { const t = col; col = r; r = t; } const c = v.ctx; c.beginPath(); c.arc(v.X(x), v.Y(y), r || 4.2, 0, 7); c.fillStyle = col; c.fill(); c.strokeStyle = css('--surface'); c.lineWidth = 1.2; c.stroke(); }
+function txt(v, s, x, y, col, align, base, font) { const c = v.ctx; c.save(); c.fillStyle = col; c.textAlign = align || 'left'; c.textBaseline = base || 'alphabetic'; c.font = font || ('11px ' + css('--f-mono')); c.fillText(s, x, y); c.restore(); }
+const figs = [];
+function fig(cv, draw) { figs.push(draw); let t = 0; if ('ResizeObserver' in window) new ResizeObserver(() => { clearTimeout(t); t = setTimeout(draw, 30); }).observe(cv); }
+function redrawAll() { figs.forEach(f => f()); }
+const mq = matchMedia('(prefers-color-scheme: dark)');
+if (mq.addEventListener) mq.addEventListener('change', redrawAll);
+new MutationObserver(redrawAll).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+function seg1(sel, attr, onPick) { $$(sel).forEach(b => b.addEventListener('click', () => { $$(sel).forEach(o => o.setAttribute('aria-pressed', o === b ? 'true' : 'false')); onPick(b.getAttribute(attr)); })); }
+class MinHeap {
+  constructor() { this.a = []; }
+  push(k, v) { const a = this.a; a.push([k, v]); let i = a.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (a[p][0] <= a[i][0]) break; [a[p], a[i]] = [a[i], a[p]]; i = p; } }
+  pop() { const a = this.a, top = a[0], last = a.pop(); if (a.length) { a[0] = last; let i = 0; for (;;) { let l = i * 2 + 1, r = l + 1, m = i; if (l < a.length && a[l][0] < a[m][0]) m = l; if (r < a.length && a[r][0] < a[m][0]) m = r; if (m === i) break; [a[i], a[m]] = [a[m], a[i]]; i = m; } } return top; }
+  get size() { return this.a.length; }
+}
+
+
+/* ======================= HERO: DPO & FLYWHEEL ======================= */
+const HERO = { m: 'dpo', d: 2.0 };
+function dpoLoss(beta, d) { return -Math.log(1.0 / (1.0 + Math.exp(-beta * d))); }
+function drawHero() {
+  const C = COL();
+  const L = dpoLoss(0.1, HERO.d), gW = 1.0 / (1.0 + Math.exp(0.1 * HERO.d));
+  if (HERO.m === 'dpo') {
+    const f = frame($('#hero-cv'), [-2, 5], [0, 1.05], { l: 48, r: 16, t: 22, b: 30 });
+    axes(f, 'Log-Ratio Margin Delta', 'DPO Loss L', { ny: 4 });
+    const pts = [];
+    for (let dd = -2; dd <= 5.05; dd += 0.25) pts.push([dd, dpoLoss(0.1, dd)]);
+    curve(f, pts, C.lda, 2.5);
+    curve(f, [[2.0, 0], [2.0, 0.5981]], hexA(C.a, 0.5), 1.4, [4, 4]);
+    dot(f, HERO.d, L, C.a, 5.5);
+    txt(f, `DPO Loss (beta=0.1, Delta=${HERO.d.toFixed(1)}) = ${L.toFixed(4)} | GradWt = ${gW.toFixed(4)}`, f.pw / 2 + 12, 16, C.lda, 'center', 'middle', '700 8px ' + css('--f-mono'));
+    $('#hero-cap').textContent = `At beta=0.1, Delta=${HERO.d.toFixed(1)}: -ln sigma(${(0.1 * HERO.d).toFixed(2)}) = ${L.toFixed(4)} (${HERO.d === 2.0 ? 'exact verified 0.5981!' : 'gradient scalar ' + gW.toFixed(4)}).`;
+  } else if (HERO.m === 'sig') {
+    const f = frame($('#hero-cv'), [-0.5, 2.5], [0, 35], { l: 48, r: 16, t: 22, b: 30 });
+    axes(f, '', 'Feedback % Sessions', { nox: true, ny: 4 });
+    [[0, 1.4, 'Thumbs (1.4%)', C.bad], [1, 22.0, 'Implicit (22%)', C.lda], [2, 31.0, 'Multi-Turn (31%)', C.a]].forEach(b => {
+      bar(f, f.X(b[0]) - 22, f.Y(b[1]), 44, Math.max(2, f.Y(0) - f.Y(b[1])), b[3]);
+      txt(f, b[2], f.X(b[0]), f.h - 6, C.ink, 'center', 'bottom', '7px ' + css('--f-mono'));
+    });
+    txt(f, 'Implicit Edit + Regen Capture 16-22x More Feedback Than Thumbs', f.pw / 2 + 12, 16, C.lda, 'center', 'middle', '700 8px ' + css('--f-mono'));
+    $('#hero-cap').textContent = 'Native workflow signals harvest 20-30x denser alignment data than tiny manual thumbs widgets.';
+  } else {
+    const f = frame($('#hero-cv'), [-0.5, 2.5], [0, 100], { l: 48, r: 16, t: 22, b: 30 });
+    axes(f, '', 'Share of Fixes', { nox: true, ny: 4 });
+    [[0, 52, 'RAG (Mins)', C.lda], [1, 33, 'FewShot (Days)', C.a], [2, 15, 'DPO (Weeks)', C.ink]].forEach(b => {
+      bar(f, f.X(b[0]) - 22, f.Y(b[1]), 44, Math.max(2, f.Y(0) - f.Y(b[1])), b[3]);
+      txt(f, b[2], f.X(b[0]), f.h - 6, C.ink, 'center', 'bottom', '7px ' + css('--f-mono'));
+    });
+    txt(f, 'Three Velocity Lanes Resolve 85% Mistakes Before Weight Updates', f.pw / 2 + 12, 16, C.lda, 'center', 'middle', '700 8px ' + css('--f-mono'));
+    $('#hero-cap').textContent = 'Reserve GPU DPO retraining strictly for systemic behaviors after patching facts in RAG/few-shot pools.';
+  }
+  $('#hero-d-o').textContent = HERO.d.toFixed(1);
+}
+seg1('[data-hm]', 'data-hm', k => { HERO.m = k; drawHero(); });
+$('#hero-d').addEventListener('input', e => { HERO.d = +e.target.value; drawHero(); });
+fig($('#hero-cv'), drawHero);
+
+/* ======================= SEC 1: SIGNAL EXTRACTOR ======================= */
+const S1 = { m: 'acc', e: 0.12 };
+function drawSec1() {
+  const C = COL(), d = S1.e;
+  const rew = S1.m === 'acc' ? (1.0 - d * 1.1) : (S1.m === 'cor' ? 0.35 - d * 0.5 : -0.75);
+  const f1 = frame($('#s1-sg-cv'), [0, 10], [0, 10], { l: 20, r: 20, t: 24, b: 22 });
+  const specs = {
+    acc: [`Applied Draft (d_edit=${d.toFixed(2)})`, d <= 0.35 ? 'Gold SFT + Soft-Win Pair (Exact Target Fix!)' : 'Heavy Rewrite (>0.35): Inspect Misunderstanding'],
+    reg: [`Regenerate Clicked + Retry`, 'Implicit Negative Label (y_1 rejected cleanly!)'],
+    cor: [`Conversational Follow-up ("Fix SQL params")`, 'Automatic DPO Triplet: (x, y_2 > y_1)!']
+  }[S1.m];
+  txt(f1, `Signal Extractor: ${specs[0]}`, f1.pw / 2 + 12, 16, C.lda, 'center', 'middle', '700 8.5px ' + css('--f-mono'));
+  boxW(f1, f1.X(0.6), f1.Y(6.3), f1.X(9.4) - f1.X(0.6), 34, hexA(C.a, 0.16), C.a);
+  txt(f1, specs[1], f1.X(5), f1.Y(5.4), C.ink, 'center', 'middle', '700 8px ' + css('--f-mono'));
+  boxW(f1, f1.X(0.6), f1.Y(3.3), f1.X(9.4) - f1.X(0.6), 34, hexA(C.lda, 0.16), C.lda);
+  txt(f1, `Computed Implicit Reward S = ${rew.toFixed(2)}`, f1.X(5), f1.Y(2.4), C.lda, 'center', 'middle', '700 8px ' + css('--f-mono'));
+
+  const f2 = frame($('#s1-ed-cv'), [0, 0.90], [0, 1.05], { l: 44, r: 12, t: 12, b: 22 });
+  axes(f2, 'Edit Ratio d', 'Flywheel Value', { ny: 3 });
+  const pts = [];
+  for (let dd = 0; dd <= 0.91; dd += 0.05) pts.push([dd, Math.exp(-Math.pow((dd - 0.18) / 0.18, 2))]);
+  curve(f2, pts, C.lda, 2.3);
+  dot(f2, d, Math.exp(-Math.pow((d - 0.18) / 0.18, 2)), C.a, 5);
+
+  $('#s1-e-o').textContent = d.toFixed(2);
+  $('#s1-rew').textContent = rew.toFixed(2);
+  $('#s1-val').textContent = (d >= 0.04 && d <= 0.36 && S1.m !== 'reg') ? 'GOLD SFT/DPO' : 'PREF NEG/LOW';
+  $('#s1-say').textContent = specs[1];
+  $('#run-s1').innerHTML = `<b>Edit Distance</b>: d=${d.toFixed(2)} | Session Signal S=${rew.toFixed(2)}.`;
+}
+seg1('[data-s1]', 'data-s1', k => { S1.m = k; drawSec1(); });
+$('#s1-e').addEventListener('input', e => { S1.e = +e.target.value; drawSec1(); });
+fig($('#s1-sg-cv'), drawSec1); fig($('#s1-ed-cv'), drawSec1);
+
+/* ======================= SEC 2: FEEDBACK UX ======================= */
+const S2 = { m: 'nat', f: 1 };
+function drawSec2() {
+  const C = COL();
+  const baseRate = S2.m === 'nat' ? 28 : (S2.m === 'spl' ? 8 : 3.5);
+  const comp = Math.max(0.4, baseRate * Math.exp(-0.45 * S2.f));
+  const cleanYld = Math.round(comp * (S2.m === 'pop' ? 55 : 92));
+
+  const f1 = frame($('#s2-ux-cv'), [-0.5, 2.5], [0, 32], { l: 44, r: 16, t: 22, b: 28 });
+  axes(f1, '', 'Completion %', { nox: true, ny: 4 });
+  [[0, 28 * Math.exp(-0.45 * S2.f), 'Native/Pill', C.lda], [1, 8 * Math.exp(-0.45 * S2.f), 'A/B Split', C.a], [2, 3.5 * Math.exp(-0.45 * S2.f), 'Star Modal', C.bad]].forEach(b => {
+    bar(f1, f1.X(b[0]) - 22, f1.Y(b[1]), 44, Math.max(2, f1.Y(0) - f1.Y(b[1])), b[3]);
+    txt(f1, b[2], f1.X(b[0]), f1.h - 6, C.ink, 'center', 'bottom', '7px ' + css('--f-mono'));
+  });
+  txt(f1, `Elicitation UX (${S2.m}): ${comp.toFixed(1)}% Completion | ${cleanYld} Clean/10k`, f1.pw / 2 + 12, 16, C.lda, 'center', 'middle', '700 8px ' + css('--f-mono'));
+
+  const f2 = frame($('#s2-fr-cv'), [0, 5], [0, 32], { l: 44, r: 12, t: 12, b: 22 });
+  axes(f2, 'Friction Clicks', 'Yield %', { ny: 3 });
+  curve(f2, [0, 1, 2, 3, 4, 5].map(x => [x, baseRate * Math.exp(-0.45 * x)]), C.lda, 2.2);
+  dot(f2, S2.f, comp, C.a, 5);
+
+  $('#s2-f-o').textContent = S2.f;
+  $('#s2-cmp').textContent = `${comp.toFixed(1)}%`;
+  $('#s2-yld').textContent = cleanYld;
+  $('#s2-say').textContent = `At ${S2.f} UI clicks friction, ${S2.m.toUpperCase()} captures ${comp.toFixed(1)}% participation (${cleanYld} high-purity training traces / 10k turns).`;
+  $('#run-s2').innerHTML = `<b>UX InfoGain</b>: ${cleanYld} verified pairs per 10,000 turns.`;
+}
+seg1('[data-s2]', 'data-s2', k => { S2.m = k; drawSec2(); });
+$('#s2-f').addEventListener('input', e => { S2.f = +e.target.value; drawSec2(); });
+fig($('#s2-ux-cv'), drawSec2); fig($('#s2-fr-cv'), drawSec2);
+
+/* ======================= SEC 3: WORKED VERIFICATION ======================= */
+function drawWorked() {
+  const C = COL();
+  const f1 = frame($('#wk-dp-cv'), [-2, 5], [0, 1.05], { l: 48, r: 16, t: 22, b: 28 });
+  axes(f1, 'Log Margin Delta', 'DPO Loss', { ny: 3 });
+  const pts = [];
+  for (let dd = -2; dd <= 5.05; dd += 0.25) pts.push([dd, dpoLoss(0.1, dd)]);
+  curve(f1, pts, C.lda, 2.4);
+  dot(f1, 2.0, 0.5981, C.a, 5.5);
+  txt(f1, 'Verified: -ln sigma(0.1 * 2.0) = 0.5981 (Grad Wt 0.4502)', f1.pw / 2 + 12, 16, C.lda, 'center', 'middle', '700 8px ' + css('--f-mono'));
+
+  const f2 = frame($('#wk-ip-cv'), [-0.5, 1.5], [0, 1.0], { l: 48, r: 16, t: 22, b: 28 });
+  axes(f2, '', 'Share', { nox: true, ny: 3 });
+  [[0, 0.72, 'Raw Bias (A Wins 72%)', C.bad], [1, 0.51, 'IPS Debiased (51%)', C.lda]].forEach(b => {
+    bar(f2, f2.X(b[0]) - 26, f2.Y(b[1]), 52, Math.max(2, f2.Y(0) - f2.Y(b[1])), b[3]);
+    txt(f2, b[2], f2.X(b[0]), f2.h - 6, C.ink, 'center', 'bottom', '7px ' + css('--f-mono'));
+  });
+  txt(f2, 'IPS Dividing By 0.65 vs 0.25 Exposure Restores Parity!', f2.pw / 2 + 12, 16, C.lda, 'center', 'middle', '700 8px ' + css('--f-mono'));
+  $('#run-wk').innerHTML = '<b>Verified Python</b>: beta=0.1, Delta=2.0 -> DPO Loss=0.5981 | GradWt=0.4502.';
+}
+fig($('#wk-dp-cv'), drawWorked); fig($('#wk-ip-cv'), drawWorked);
+
+/* ======================= SEC 4: FEEDBACK BIASES ======================= */
+const S4 = { m: 'pos', a: 0.05 };
+function drawSec4() {
+  const C = COL();
+  const resBias = Math.max(0.02, 0.34 * Math.exp(-22 * S4.a));
+  const f1 = frame($('#s4-ps-cv'), [0, 0.15], [0, 0.40], { l: 48, r: 16, t: 22, b: 28 });
+  axes(f1, 'Length Regularizer alpha_len', 'Length/Bias Corr', { ny: 3 });
+  const pts = [];
+  for (let aa = 0; aa <= 0.155; aa += 0.01) pts.push([aa, Math.max(0.02, 0.34 * Math.exp(-22 * aa))]);
+  curve(f1, pts, C.lda, 2.3);
+  dot(f1, S4.a, resBias, C.a, 5.5);
+  txt(f1, `Bias Audit (${S4.m.toUpperCase()}): Residual Corr=${resBias.toFixed(2)}`, f1.pw / 2 + 12, 16, C.lda, 'center', 'middle', '700 8px ' + css('--f-mono'));
+
+  const f2 = frame($('#s4-ln-cv'), [1, 5], [100, 450], { l: 44, r: 12, t: 12, b: 22 });
+  axes(f2, 'Round', 'Avg Tokens', { ny: 3 });
+  curve(f2, [1, 2, 3, 4, 5].map(r => [r, 140 + (r - 1) * 72]), C.bad, 2);
+  curve(f2, [1, 2, 3, 4, 5].map(r => [r, 140 + (r - 1) * 72 * Math.exp(-22 * S4.a)]), C.lda, 2.2);
+
+  $('#s4-a-o').textContent = S4.a.toFixed(2);
+  $('#s4-bi').textContent = resBias.toFixed(2);
+  $('#s4-ac').textContent = `${(92 - resBias * 25).toFixed(1)}%`;
+  $('#s4-say').textContent = S4.a === 0 ? 'Zero length normalization lets verbosity correlation +0.34 bloat answers by +288 tokens!' : `Setting alpha_len=${S4.a.toFixed(2)} crushes spurious fluff down cleanly!`;
+  $('#run-s4').innerHTML = `<b>Regularizer</b>: alpha_len=${S4.a.toFixed(2)} drops spurious length bias to ${resBias.toFixed(2)}.`;
+}
+seg1('[data-s4]', 'data-s4', k => { S4.m = k; drawSec4(); });
+$('#s4-a').addEventListener('input', e => { S4.a = +e.target.value; drawSec4(); });
+fig($('#s4-ps-cv'), drawSec4); fig($('#s4-ln-cv'), drawSec4);
+
+/* ======================= SEC 5: CURATION & LSH ======================= */
+const S5 = { r: 8, m: 'std' };
+function drawSec5() {
+  const C = COL(), b = 16, r = S5.r;
+  const inflect = Math.pow(1.0 / b, 1.0 / r);
+  const keepPct = S5.m === 'std' ? 38.0 : 24.5;
+  const f1 = frame($('#s5-ls-cv'), [0, 1.0], [0, 1.05], { l: 48, r: 16, t: 22, b: 28 });
+  axes(f1, 'Jaccard Similarity J', 'LSH Match Prob', { ny: 4 });
+  const pts = [];
+  for (let j = 0; j <= 1.02; j += 0.04) pts.push([j, 1.0 - Math.pow(1.0 - Math.pow(j, r), b)]);
+  curve(f1, pts, C.lda, 2.4);
+  dot(f1, inflect, 1.0 - Math.pow(1.0 - 1.0 / b, b), C.a, 5.5);
+  txt(f1, `MinHash LSH (b=16, r=${r}): Cutoff Inflection J* = ${inflect.toFixed(3)}`, f1.pw / 2 + 12, 16, C.lda, 'center', 'middle', '700 8px ' + css('--f-mono'));
+
+  const f2 = frame($('#s5-fn-cv'), [-0.5, 3.5], [0, 105], { l: 44, r: 12, t: 12, b: 22 });
+  axes(f2, '', 'Logs %', { nox: true, ny: 3 });
+  [[0, 100, 'Raw', C.bad], [1, 82, 'OptOut/PII', C.a], [2, 54, 'MinHash', C.lda], [3, keepPct, 'Curated', C.lda]].forEach(b => {
+    bar(f2, f2.X(b[0]) - 15, f2.Y(b[1]), 30, Math.max(2, f2.Y(0) - f2.Y(b[1])), b[3]);
+    txt(f2, b[2], f2.X(b[0]), f2.h - 6, C.ink, 'center', 'bottom', '7px ' + css('--f-mono'));
+  });
+
+  $('#s5-r-o').textContent = r;
+  $('#s5-cut').textContent = inflect.toFixed(3);
+  $('#s5-keep').textContent = `${keepPct.toFixed(1)}%`;
+  $('#s5-say').textContent = `Band params (b=16, r=${r}) catch template spam deterministically around Jaccard >= ${inflect.toFixed(3)}.`;
+  $('#run-s5').innerHTML = `<b>LSH Threshold</b>: J*=${inflect.toFixed(3)} | Clean Yield=${keepPct.toFixed(1)}%.`;
+}
+$('#s5-r').addEventListener('input', e => { S5.r = +e.target.value; drawSec5(); });
+seg1('[data-s5]', 'data-s5', k => { S5.m = k; drawSec5(); });
+fig($('#s5-ls-cv'), drawSec5); fig($('#s5-fn-cv'), drawSec5);
+
+/* ======================= SEC 6: CLOSING THE LOOP ======================= */
+const S6 = { m: 'rag', r: 4 };
+function drawSec6() {
+  const C = COL();
+  const baseLift = S6.m === 'rag' ? 4.8 : (S6.m === 'few' ? 3.4 : 6.2);
+  const totLift = baseLift * Math.log(S6.r + 1);
+  const f1 = frame($('#s6-lp-cv'), [1, 10], [65, 96], { l: 48, r: 16, t: 22, b: 28 });
+  axes(f1, 'Flywheel Cycle', 'Domain Pass %', { ny: 3 });
+  curve(f1, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(k => [k, Math.min(95, 70 + baseLift * Math.log(k + 1))]), C.lda, 2.3);
+  dot(f1, S6.r, Math.min(95, 70 + totLift), C.a, 5.5);
+  txt(f1, `3-Lane Flywheel (${S6.m.toUpperCase()}): +${totLift.toFixed(1)}% Pass Lift @ Cycle ${S6.r}`, f1.pw / 2 + 12, 16, C.lda, 'center', 'middle', '700 8px ' + css('--f-mono'));
+
+  const f2 = frame($('#s6-kt-cv'), [-0.5, 1.5], [0, 100], { l: 44, r: 12, t: 12, b: 22 });
+  axes(f2, '', 'Signal Fit', { nox: true, ny: 3 });
+  [[0, 92, 'DPO (Pairs A/B)', C.lda], [1, 89, 'KTO (Single Thumbs)', C.a]].forEach(b => {
+    bar(f2, f2.X(b[0]) - 22, f2.Y(b[1]), 44, Math.max(2, f2.Y(0) - f2.Y(b[1])), b[3]);
+    txt(f2, b[2], f2.X(b[0]), f2.h - 6, C.ink, 'center', 'bottom', '7px ' + css('--f-mono'));
+  });
+
+  $('#s6-r-o').textContent = S6.r;
+  $('#s6-lat').textContent = S6.m === 'rag' ? '5 mins' : (S6.m === 'few' ? '1 day' : '2 wks');
+  $('#s6-gan').textContent = `+${totLift.toFixed(1)}%`;
+  $('#s6-say').textContent = S6.m === 'rag' ? 'Lane 1 vector RAG patches cure factual knowledge drift in minutes with zero retraining!' : S6.m === 'few' ? 'Lane 2 turns verified bug traces cleanly into golden eval regression tests!' : 'Lane 3 aligns weights via DPO/KTO once 1,500+ scrubbed pairs justify compute.';
+  $('#run-s6').innerHTML = `<b>Cycle ${S6.r}</b>: +${totLift.toFixed(1)}% improvement cleanly via ${S6.m.toUpperCase()} loop.`;
+}
+seg1('[data-s6]', 'data-s6', k => { S6.m = k; drawSec6(); });
+$('#s6-r').addEventListener('input', e => { S6.r = +e.target.value; drawSec6(); });
+fig($('#s6-lp-cv'), drawSec6); fig($('#s6-kt-cv'), drawSec6);
+
+/* ======================= SEC 7: ACTIVE LEARNING & MODEL COLLAPSE ======================= */
+const S7 = { m: 'mix', g: 5 };
+function drawSec7() {
+  const C = COL();
+  const tail = S7.m === 'mix' ? Math.max(82, 100 - S7.g * 0.9) : Math.max(6, 100 * Math.pow(0.82, S7.g));
+  const f1 = frame($('#s7-mc-cv'), [1, 15], [0, 105], { l: 48, r: 16, t: 22, b: 28 });
+  axes(f1, 'Recursive Generation g', 'Tail Diversity %', { ny: 4 });
+  const mPts = [], cPts = [];
+  for (let gg = 1; gg <= 15; gg++) {
+    mPts.push([gg, Math.max(82, 100 - gg * 0.9)]);
+    cPts.push([gg, Math.max(6, 100 * Math.pow(0.82, gg))]);
+  }
+  curve(f1, mPts, C.lda, 2.3); curve(f1, cPts, C.bad, 2.2);
+  dot(f1, S7.g, tail, S7.m === 'mix' ? C.lda : C.bad, 5.5);
+  txt(f1, `Model Collapse Risk @ Gen ${S7.g}: Tail=${tail.toFixed(1)}%`, f1.pw / 2 + 12, 16, S7.m === 'mix' ? C.lda : C.bad, 'center', 'middle', '700 8px ' + css('--f-mono'));
+
+  const f2 = frame($('#s7-al-cv'), [100, 1000], [60, 95], { l: 44, r: 12, t: 12, b: 22 });
+  axes(f2, 'Expert Labels', 'Pass %', { ny: 3 });
+  curve(f2, [[100, 66], [300, 74], [600, 80], [1000, 83]], C.bad, 2);
+  curve(f2, [[100, 71], [300, 83], [600, 89], [1000, 92]], C.lda, 2.3);
+
+  $('#s7-g-o').textContent = S7.g;
+  $('#s7-tail').textContent = `${tail.toFixed(1)}%`;
+  $('#s7-ver').textContent = S7.m === 'mix' ? 'ANCHORED' : 'COLLAPSING';
+  $('#s7-say').textContent = S7.m === 'mix' ? 'Keeping >=40% real human logs + verifier filtering stops Shumailov model collapse cleanly!' : `Unfiltered synthetic loops lose ${(100 - tail).toFixed(1)}% rare tail modes by gen ${S7.g}!`;
+  $('#run-s7').innerHTML = `<b>Gen ${S7.g} (${S7.m})</b>: Tail Diversity=${tail.toFixed(1)}%.`;
+}
+seg1('[data-s7]', 'data-s7', k => { S7.m = k; drawSec7(); });
+$('#s7-g').addEventListener('input', e => { S7.g = +e.target.value; drawSec7(); });
+fig($('#s7-mc-cv'), drawSec7); fig($('#s7-al-cv'), drawSec7);
+
+/* ======================= SEC 8: LIMITATIONS ======================= */
+function drawLimits() {
+  const C = COL();
+  const f1 = frame($('#lm-gh-cv'), [0, 16], [0.4, 1.0], { l: 44, r: 16, t: 22, b: 28 });
+  axes(f1, 'KL Drift', 'Normalized Score', { ny: 3 });
+  curve(f1, [0, 3, 6, 9, 12, 15].map(k => [k, 0.55 + 0.028 * k]), C.a, 2);
+  curve(f1, [0, 3, 6, 9, 12, 15].map(k => [k, k <= 6 ? (0.55 + 0.04 * k) : (0.79 - 0.035 * (k - 6))]), C.bad, 2.3);
+  curve(f1, [[6, 0.4], [6, 0.95]], C.lda, 1.4, [4, 4]);
+  txt(f1, 'Goodhart Cliff: True Quality Reverses Past KL=6', f1.pw / 2 + 12, 16, C.bad, 'center', 'middle', '700 8px ' + css('--f-mono'));
+
+  const f2 = frame($('#lm-ps-cv'), [-0.5, 1.5], [0, 22], { l: 44, r: 16, t: 22, b: 28 });
+  axes(f2, '', 'Poison Rate %', { nox: true, ny: 3 });
+  [[0, 18, 'Uncapped Bot', C.bad], [1, 1.0, '1% Tenant Cap', C.lda]].forEach(b => {
+    bar(f2, f2.X(b[0]) - 22, f2.Y(b[1]), 44, Math.max(2, f2.Y(0) - f2.Y(b[1])), b[3]);
+    txt(f2, b[2], f2.X(b[0]), f2.h - 6, C.ink, 'center', 'bottom', '7px ' + css('--f-mono'));
+  });
+  txt(f2, '1% Tenant Quotas Stop Coordinated Crowd Poisoning', f2.pw / 2 + 12, 16, C.lda, 'center', 'middle', '700 8px ' + css('--f-mono'));
+  $('#run-lm').innerHTML = '<b>Verified KL Guard</b>: Holding beta >= 0.1 prevents Goodhart proxy divergence.';
+}
+fig($('#lm-gh-cv'), drawLimits); fig($('#lm-ps-cv'), drawLimits);
+
+/* ======================= SEC 9: PROJECT BENCH ======================= */
+const PJ = { b: 0.10, d: 2.0 };
+function drawProject() {
+  const C = COL(), z = PJ.b * PJ.d;
+  const sigPos = 1.0 / (1.0 + Math.exp(-z)), L = -Math.log(sigPos), gW = 1.0 / (1.0 + Math.exp(z));
+
+  const f1 = frame($('#pj-dp-cv'), [0, 10], [0, 10], { l: 20, r: 20, t: 24, b: 22 });
+  txt(f1, `DPO Objective Bench (beta=${PJ.b.toFixed(2)}, Delta=${PJ.d.toFixed(1)}): L=${L.toFixed(4)}`, f1.pw / 2 + 12, 16, C.lda, 'center', 'middle', '700 8.5px ' + css('--f-mono'));
+  boxW(f1, f1.X(0.5), f1.Y(6.3), f1.X(9.5) - f1.X(0.5), 34, hexA(C.a, 0.16), C.a);
+  txt(f1, `Scaled Margin z = ${z.toFixed(3)}  |  sigma(z) = ${sigPos.toFixed(4)}  |  -ln sigma(z) = ${L.toFixed(4)}`, f1.X(5), f1.Y(5.4), C.ink, 'center', 'middle', '700 8px ' + css('--f-mono'));
+  boxW(f1, f1.X(0.5), f1.Y(3.3), f1.X(9.5) - f1.X(0.5), 34, hexA(C.lda, 0.16), C.lda);
+  txt(f1, `Gradient Magnitude sigma(-z) = ${gW.toFixed(4)} (Prioritizes Inverted Mistakes!)`, f1.X(5), f1.Y(2.4), C.lda, 'center', 'middle', '700 8px ' + css('--f-mono'));
+
+  const f2 = frame($('#pj-fl-cv'), [1, 6], [68, 92], { l: 44, r: 12, t: 12, b: 22 });
+  axes(f2, 'Cycle', 'Win %', { ny: 3 });
+  curve(f2, [1, 2, 3, 4, 5, 6].map(c => [c, 70 + 8.5 * Math.log(c + 0.5)]), C.lda, 2.3);
+
+  const f3 = frame($('#pj-bs-cv'), [-0.5, 2.5], [0, 1.0], { l: 44, r: 12, t: 12, b: 22 });
+  axes(f3, '', 'Metrics', { nox: true, ny: 3 });
+  [[0, L, 'DPO Loss', C.lda], [1, gW, 'GradWt', C.a], [2, sigPos, 'sigma(z)', C.ink]].forEach(b => {
+    bar(f3, f3.X(b[0]) - 15, f3.Y(Math.min(0.99, b[1])), 30, Math.max(2, f3.Y(0) - f3.Y(Math.min(0.99, b[1]))), b[3]);
+    txt(f3, b[2], f3.X(b[0]), f3.h - 6, C.ink, 'center', 'bottom', '7px ' + css('--f-mono'));
+  });
+
+  $('#pj-b-o').textContent = PJ.b.toFixed(2); $('#pj-d-o').textContent = PJ.d.toFixed(1);
+  $('#pj-v1').textContent = L.toFixed(4);
+  $('#pj-v2').textContent = gW.toFixed(4);
+  $('#pj-say').textContent = `At beta=${PJ.b.toFixed(2)}, Delta=${PJ.d.toFixed(1)}: DPO Loss=${L.toFixed(4)} and Mistake Weight=${gW.toFixed(4)}.`;
+  $('#run-pj1').innerHTML = `<b>Gradient Weight</b>: sigma(-z) = ${gW.toFixed(4)}.`;
+  $('#run-pj2').innerHTML = `<b>Verified Loss</b>: ${L.toFixed(4)} (${Math.abs(L - 0.5981) < 0.0005 ? 'Matches 0.5981!' : 'Scaled regime'}).`;
+
+  $('#pj-tbl tbody').innerHTML = `
+    <tr class="${Math.abs(L - 0.5981) < 0.001 ? 'win' : ''}"><td><b>DPO Reference Point</b></td><td>beta=0.1, Delta=2.0</td><td class="num"><b>0.5981</b></td><td>Exact Verified Baseline</td></tr>
+    <tr class="win"><td><b>Active Config</b></td><td>beta=${PJ.b.toFixed(2)}, Delta=${PJ.d.toFixed(1)}</td><td class="num"><b>${L.toFixed(4)}</b></td><td>GradWt=${gW.toFixed(4)}</td></tr>
+    <tr><td><b>Inverted Margin</b></td><td>beta=0.1, Delta=-2.0</td><td class="num"><b>0.7981</b></td><td>GradWt jumps to 0.5498!</td></tr>
+  `;
+}
+$('#pj-b').addEventListener('input', e => { PJ.b = +e.target.value; drawProject(); });
+$('#pj-d').addEventListener('input', e => { PJ.d = +e.target.value; drawProject(); });
+$('#pj-run').addEventListener('click', drawProject);
+fig($('#pj-dp-cv'), drawProject); fig($('#pj-fl-cv'), drawProject); fig($('#pj-bs-cv'), drawProject);
+
+
+{
+  const pr = document.createElement('div'); pr.id = 'progress'; document.body.appendChild(pr);
+  const upd = () => { const m = document.documentElement.scrollHeight - innerHeight; pr.style.width = (m > 0 ? Math.min(100, scrollY / m * 100) : 0) + '%'; };
+  addEventListener('scroll', upd, { passive: true }); addEventListener('resize', upd, { passive: true }); upd();
+}
+const secs = $$('section.chap'), links = $$('#navlinks a');
+if ('IntersectionObserver' in window) {
+  const io = new IntersectionObserver(ents => { ents.forEach(en => { if (en.isIntersecting) { links.forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + en.target.id)); const on = links.find(a => a.classList.contains('on')); if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } }); }, { rootMargin: '-45% 0px -50% 0px' });
+  secs.forEach(s => io.observe(s));
+}
+document.addEventListener('keydown', e => {
+  if (e.target.closest('input, textarea, select, [contenteditable]') || e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key.toLowerCase(); if (k !== 'j' && k !== 'k') return;
+  const all = [$('#top'), ...secs], y = window.scrollY + 70;
+  let i = all.findIndex(s => s.offsetTop > y) - 1; if (i < -1) i = all.length - 1; if (i < 0) i = 0;
+  const target = k === 'j' ? all[Math.min(all.length - 1, i + 1)] : all[Math.max(0, (all[i].offsetTop >= y - 80 ? i - 1 : i))];
+  target.scrollIntoView();
+});
+redrawAll();
+
+})();
+</script>
+<!-- LXJS -->
+<script>
+(() => {
+  const pills = [...document.querySelectorAll('.lx a')];
+  if (!pills.length || !('IntersectionObserver' in window)) return;
+  const byId = new Map(pills.map(a => [a.getAttribute('href').slice(1), a]));
+  const io = new IntersectionObserver(es => {
+    es.forEach(e => { if (e.isIntersecting) { pills.forEach(p => p.classList.toggle('on', p === byId.get(e.target.id))); } });
+  }, { rootMargin: '-45% 0px -50% 0px' });
+  byId.forEach((_, id) => { const s = document.getElementById(id); if (s) io.observe(s); });
+})();
+</script>
+<!-- /LXJS -->
+</body>
+</html>
