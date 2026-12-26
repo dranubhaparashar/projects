@@ -27,6 +27,9 @@ import { chromium } from "playwright";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PUB = path.join(ROOT, "public");
+const VALID_BOOK_IDS = new Set(
+	[...fs.readFileSync(path.join(ROOT, "src/pages/lectures/_book.ts"), "utf-8").matchAll(/^\s*id:\s*"([^"]+)",/gm)].map((m) => m[1]),
+);
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); if (i < 0) return d; const v = args[i + 1]; args.splice(i, 2); return v; };
 const flag = (k) => { const i = args.indexOf(k); if (i < 0) return false; args.splice(i, 1); return true; };
@@ -212,7 +215,7 @@ for (const slug of slugs) {
 		const loadMs = Date.now() - t0;
 		const c = await pageChecks(page);
 		const v = { loadMs, mathjax: mjOk, mjx: c.mjx, mjxErrors: c.mjxErrors, rawTex: c.rawTex, badAnchors: c.badAnchors, dupIds: c.dupIds, controls: c.controls, overflow: c.scrollW > c.clientW + 1 ? { scrollW: c.scrollW, clientW: c.clientW, wide: c.wide } : null };
-		const badRel = c.relLinks.filter((h) => { const t = new URL(h, `${BASE}/lectures/${slug}/`).pathname; if (t === "/lectures/" || t === "/lectures") return false; const f = path.join(PUB, decodeURIComponent(t)); return !(fs.existsSync(f) && (fs.statSync(f).isFile() || fs.existsSync(path.join(f, "index.html")))); });
+		const badRel = c.relLinks.filter((h) => { const t = new URL(h, `${BASE}/lectures/${slug}/`).pathname; if (t === "/lectures/" || t === "/lectures") return false; const bm = t.match(/^\/lectures\/books\/([^/]+)\/?$/); if (bm) return !VALID_BOOK_IDS.has(bm[1]); const f = path.join(PUB, decodeURIComponent(t)); return !(fs.existsSync(f) && (fs.statSync(f).isFile() || fs.existsSync(path.join(f, "index.html")))); });
 		v.badRelLinks = badRel;
 		const bt = c.text.split("\n").filter((l) => BAD_TEXT.test(l)).slice(0, 10).concat(c.dyn);
 		v.badText = bt;
