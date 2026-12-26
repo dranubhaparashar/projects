@@ -5903,4 +5903,2523 @@ export const tracks: Track[] = [
 			},
 		],
 	},
+	{
+		part: 13,
+		id: "advanced-computer-vision",
+		name: "Advanced Computer Vision & Video Intelligence",
+		short: "CVV",
+		blurb:
+			"Patch-based vision transformers, end-to-end set detection, panoptic masks, visual foundation models, video motion, multi-view geometry, 3D radiance fields and medical imaging.",
+		lectures: [
+			{
+				num: "13.1",
+				title: "Vision Transformers: ViT, Swin and Modern Visual Architectures",
+				summary:
+					"Patch embeddings, 2D positional encodings, shifted-window local attention, hierarchical inductive biases, ConvNeXt hybrids and modern visual backbones.",
+				topics: [
+					"Patchification & linear projection",
+					"Shifted-window (Swin) self-attention",
+					"Hierarchical vs isotropic ViTs",
+					"ConvNeXt & hybrid scaling",
+				],
+				slug: "vision-transformers-vit-swin",
+			},
+			{
+				num: "13.2",
+				title: "Modern Object Detection: YOLO, DETR and Detection Transformers",
+				summary:
+					"One-stage grid anchors vs Hungarian bipartite set matching, GIoU/CIoU box regression, deformable attention and real-time RT-DETR pipelines.",
+				topics: [
+					"YOLO grids, FPN & anchor-free heads",
+					"DETR bipartite Hungarian matching",
+					"Deformable cross-attention & RT-DETR",
+					"Non-maximum suppression vs set prediction",
+				],
+				slug: "modern-object-detection",
+			},
+			{
+				num: "13.3",
+				title: "Semantic, Instance and Panoptic Segmentation",
+				summary:
+					"Per-pixel dense prediction, Mask R-CNN RoIAlign, mask classification with Mask2Former and unified panoptic quality evaluation.",
+				topics: [
+					"FCN, U-Net & DeepLab atrous pooling",
+					"Instance masks & RoIAlign interpolation",
+					"Panoptic quality (PQ = SQ x RQ)",
+					"Query-based MaskFormer & Mask2Former",
+				],
+				slug: "semantic-instance-panoptic-segmentation",
+			},
+			{
+				num: "13.4",
+				title: "Vision Foundation Models",
+				summary:
+					"Promptable segmentation with SAM, open-vocabulary dense features, visual prompt tuning and zero-shot spatial transfer.",
+				topics: [
+					"Segment Anything (SAM) prompt architecture",
+					"Dense open-vocabulary visual features",
+					"DINOv2 emergent object discovery",
+					"Domain transfer & compute scaling",
+				],
+				slug: "vision-foundation-models",
+			},
+			{
+				num: "13.5",
+				title: "Self-Supervised Learning for Computer Vision",
+				summary:
+					"SimCLR, MoCo momentum queues, BYOL stop-gradient dynamics, DINO self-distillation and masked autoencoders (MAE) without labels.",
+				topics: [
+					"Contrastive InfoNCE & negative queues",
+					"Non-contrastive BYOL/SimSiam collapse avoidance",
+					"DINO centering & temperature sharpening",
+					"Masked Autoencoders (MAE) pixel reconstruction",
+				],
+				slug: "self-supervised-vision",
+			},
+			{
+				num: "13.6",
+				title: "Image Retrieval and Visual Similarity",
+				summary:
+					"From VLAD and BoVW to GeM pooling, asymmetrical similarity search, product quantisation and billion-scale visual indexing.",
+				topics: [
+					"Local invariants to deep global descriptors",
+					"Generalised Mean (GeM) & R-MAC pooling",
+					"Product quantisation & IVF-PQ indexing",
+					"Re-ranking, query expansion & geometric verification",
+				],
+				slug: "image-retrieval-visual-similarity",
+			},
+			{
+				num: "13.7",
+				title: "Metric Learning, Contrastive Loss and Triplet Loss",
+				summary:
+					"Hard negative mining, N-pair losses, hyperspherical margin geometry (CosFace, ArcFace) and class-representative proxies.",
+				topics: [
+					"Siamese contrastive & margin geometry",
+					"Triplet semi-hard mining & collapse modes",
+					"CosFace & ArcFace angular margins",
+					"Multi-similarity & proxy-anchor losses",
+				],
+				slug: "metric-learning-contrastive-triplet",
+			},
+			{
+				num: "13.8",
+				title: "Optical Flow and Motion Estimation",
+				summary:
+					"Brightness constancy, Horn–Schunck regularisation, Lucas–Kanade coarse-to-fine pyramids, PWC-Net cost volumes and RAFT all-pairs correlation updates.",
+				topics: [
+					"Aperture problem & Horn–Schunck PDE",
+					"Lucas–Kanade coarse-to-fine pyramids",
+					"PWC-Net warping & cost volumes",
+					"RAFT recurrent 4D correlation lookup",
+				],
+				slug: "optical-flow-motion-estimation",
+			},
+			{
+				num: "13.9",
+				title: "Single-Object and Multi-Object Tracking",
+				summary:
+					"Siamese template correlation, SORT/DeepSORT Kalman association, ByteTrack low-score recovery and IDF1/HOTA trajectory evaluation.",
+				topics: [
+					"Single-object Siamese & DCF trackers",
+					"Hungarian data association & Kalman state",
+					"ByteTrack & OC-SORT occlusion recovery",
+					"MOTA, IDF1 and HOTA decomposition",
+				],
+				slug: "object-tracking-mot",
+			},
+			{
+				num: "13.10",
+				title: "Person Re-Identification",
+				summary:
+					"Part-aligned body stripes, cross-camera viewpoint normalisation, re-ranking via k-reciprocal encoding and domain-generalised Re-ID.",
+				topics: [
+					"Part-based & PCB stripe descriptors",
+					"Cross-camera viewpoint & lighting invariance",
+					"k-Reciprocal Jaccard distance re-ranking",
+					"Cloth-changing & unsupervised Re-ID limits",
+				],
+				slug: "person-reidentification",
+			},
+			{
+				num: "13.11",
+				title: "Human Pose Estimation and Skeleton Extraction",
+				summary:
+					"Gaussian heatmap regression, top-down vs bottom-up Part Affinity Fields, ViTPose transformers and 2D-to-3D skeleton lifting.",
+				topics: [
+					"2D Gaussian heatmap regression & bias",
+					"Bottom-up Part Affinity Fields (PAF)",
+					"SimCC coordinate classification & ViTPose",
+					"3D kinematics, PCK & MPJPE evaluation",
+				],
+				slug: "human-pose-estimation",
+			},
+			{
+				num: "13.12",
+				title: "Gait Recognition and Biometric Recognition",
+				summary:
+					"Silhouette energy images, spatiotemporal 3D/set convolutions (GaitSet, GaitGL), biometric FAR/FRR operating curves and template spoofing robustness.",
+				topics: [
+					"Gait Energy Images vs silhouette sets",
+					"Spatial-temporal GaitPart & skeleton fusion",
+					"Verification EER, FAR, FRR & ROC curves",
+					"Covariate shifts: carrying, coats & viewing angle",
+				],
+				slug: "gait-biometric-recognition",
+			},
+			{
+				num: "13.13",
+				title: "Human Action and Activity Recognition",
+				summary:
+					"Two-stream spatial-optical fusion, inflated 3D ConvNets (I3D), SlowFast asymmetric pathways and temporal action localisation.",
+				topics: [
+					"Two-stream spatial & motion pathways",
+					"(2+1)D factorisation & I3D inflation",
+					"SlowFast dual frame-rate pathways",
+					"Untrimmed temporal action proposals",
+				],
+				slug: "human-action-recognition",
+			},
+			{
+				num: "13.14",
+				title: "Video Transformers and Temporal Representation Learning",
+				summary:
+					"Tubelet tokenisation, divided space-time attention (TimeSformer, ViViT), VideoMAE high masking ratios and long-range memory compression.",
+				topics: [
+					"Tubelet tokenisation & complexity explosion",
+					"Factorised space-time self-attention",
+					"VideoMAE 90% masking efficiency",
+					"Memory-bank long-video transformers",
+				],
+				slug: "video-transformers-temporal",
+			},
+			{
+				num: "13.15",
+				title: "Depth Estimation and Stereo Vision",
+				summary:
+					"Epipolar rectification, Semi-Global Matching cost volumes, monocular self-supervised photometric loss and scale-invariant metric depth.",
+				topics: [
+					"Epipolar geometry & stereo disparity",
+					"PSMNet 3D cost volume aggregation",
+					"Self-supervised monocular photometric loss",
+					"Scale-shift invariance & metric calibration",
+				],
+				slug: "depth-estimation-stereo-vision",
+			},
+			{
+				num: "13.16",
+				title: "3D Point Clouds and PointNet Architectures",
+				summary:
+					"Permutation-invariant symmetric aggregation, PointNet/PointNet++ hierarchical sampling, EdgeConv local graphs and sparse 3D voxel convolutions.",
+				topics: [
+					"Permutation invariance & symmetric sets",
+					"PointNet++ FPS grouping & T-Net alignment",
+					"DGCNN dynamic k-NN EdgeConv graphs",
+					"Minkowski sparse voxel & LiDAR detectors",
+				],
+				slug: "point-clouds-pointnet",
+			},
+			{
+				num: "13.17",
+				title: "Neural Radiance Fields",
+				summary:
+					"Continuous 5D density-colour fields, volumetric quadrature rendering, Fourier positional frequencies, hierarchical coarse-fine sampling and Instant-NGP hash grids.",
+				topics: [
+					"Volumetric radiative transfer quadrature",
+					"Spectral bias & Fourier feature encoding",
+					"Hierarchical importance sampling along rays",
+					"Instant-NGP multi-resolution hash grids",
+				],
+				slug: "neural-radiance-fields",
+			},
+			{
+				num: "13.18",
+				title: "3D Gaussian Splatting",
+				summary:
+					"Anisotropic 3D covariance ellispoids, EWA affine projection to 2D splats, spherical harmonics view-dependence and tile-based alpha-blending rasterisation.",
+				topics: [
+					"3D covariance parameterisation (R S S^T R^T)",
+					"Projective EWA Jacobians & 2D screen splats",
+					"Spherical harmonics view-dependent colour",
+					"Adaptive densification & real-time rasterisation",
+				],
+				slug: "gaussian-splatting-3d",
+			},
+			{
+				num: "13.19",
+				title: "OCR and Document Intelligence",
+				summary:
+					"Scene-text CTC/attention recognition, curved text localisation, layout-aware 2D positional transformers (LayoutLM) and table structure parsing.",
+				topics: [
+					"Text detection: DBNet differentiable binarisation",
+					"Recognition: CTC vs autoregressive vision decoders",
+					"Layout-aware 2D spatial embeddings",
+					"Document VQA & end-to-end OCR-free parsing",
+				],
+				slug: "ocr-document-intelligence",
+			},
+			{
+				num: "13.20",
+				title: "Medical Image Analysis",
+				summary:
+					"Hounsfield/MRI intensity normalisation, nnU-Net self-configuring segmentation, class-imbalanced Dice/Tversky losses, MIL whole-slide pathology and clinical calibration.",
+				topics: [
+					"DICOM physics, HU windows & NIfTI geometry",
+					"nnU-Net anisotropic patch & topology design",
+					"Dice, boundary & focal surface losses",
+					"Multiple-instance learning & FDA validation",
+				],
+				slug: "medical-image-analysis",
+			},
+		],
+	},
+	{
+		part: 14,
+		id: "multimodal-generative-ai",
+		name: "Multimodal AI & Advanced Generative Models",
+		short: "MMG",
+		blurb:
+			"Cross-modal contrastive pretraining, vision-language models, multimodal attention, score-based diffusion, rectified flow matching, controllable synthesis and evaluation.",
+		lectures: [
+			{
+				num: "14.1",
+				title: "Contrastive Language–Image Pretraining",
+				summary:
+					"Symmetric batch InfoNCE objectives, learnable softmax temperature bounds, dual-encoder scalability and zero-shot classifier synthesis.",
+				topics: [
+					"Symmetric image-text InfoNCE formulation",
+					"Logit temperature dynamics & gradient norms",
+					"Large-batch false negatives & SigLIP sigmoid",
+					"Modality gap geometry on the hypersphere",
+				],
+				slug: "contrastive-language-image-pretraining",
+			},
+			{
+				num: "14.2",
+				title: "CLIP and Visual-Language Representations",
+				summary:
+					"Prompt ensembling, linear probing vs zero-shot robustness, typographic vulnerabilities and data-curation scaling laws (DataComp).",
+				topics: [
+					"Prompt templates & zero-shot class prototypes",
+					"Effective robustness under distribution shift",
+					"Typographic & counting blindness modes",
+					"DataComp filtering & synthetic captioning",
+				],
+				slug: "clip-visual-language-representations",
+			},
+			{
+				num: "14.3",
+				title: "Vision-Language Models",
+				summary:
+					"Any-resolution patch tiling, visual-to-LLM connectors (Q-Former, Perceiver, MLP projectors), instruction tuning and multimodal hallucination.",
+				topics: [
+					"Visual projection: linear MLP vs Q-Former",
+					"Any-resolution dynamic tiling (AnyRes)",
+					"Multimodal pretraining & instruction recipes",
+					"Visual grounding vs language prior dominance",
+				],
+				slug: "vision-language-models",
+			},
+			{
+				num: "14.4",
+				title: "Visual Question Answering",
+				summary:
+					"Compositional bias in early VQA, bilinear pooling approximations, scene-graph grounding and open-ended chart/document reasoning.",
+				topics: [
+					"Prior shortcuts & VQA v2 balanced pairs",
+					"MCB/MLB factorised bilinear pooling",
+					"Region proposals, GQA & compositional splits",
+					"OCR-integrated & ChartVQA reasoning",
+				],
+				slug: "visual-question-answering",
+			},
+			{
+				num: "14.5",
+				title: "Multimodal Attention and Feature Fusion",
+				summary:
+					"Early, mid and late fusion taxonomies, cross-modal bottleneck tokens, gated cross-attention and asynchronous modality dropout.",
+				topics: [
+					"Early, intermediate & late fusion tradeoffs",
+					"Cross-attention KV routing & bottlenecks",
+					"Flamingo gated tanh cross-attention layers",
+					"Missing-modality robustness & temporal sync",
+				],
+				slug: "multimodal-attention-fusion",
+			},
+			{
+				num: "14.6",
+				title: "Advanced Diffusion Architectures",
+				summary:
+					"Latent diffusion (LDM), continuous-time SDE/ODE score perspectives (EDM), DiT scalable transformers and DDIM/DPM-Solver fast ODE integrators.",
+				topics: [
+					"Variational DDPM vs continuous EDM framework",
+					"Latent VAE perceptual compression tradeoff",
+					"Diffusion Transformers (DiT) adaLN-Zero conditioning",
+					"DPM-Solver++ high-order ODE integration",
+				],
+				slug: "advanced-diffusion-architectures",
+			},
+			{
+				num: "14.7",
+				title: "Text-to-Image Generation",
+				summary:
+					"Classifier-free guidance mechanics, T5/CLIP text conditioning, SDXL micro-conditioning, MMDiT dual-stream blocks and preference alignment.",
+				topics: [
+					"Classifier-free guidance & diversity-fidelity curve",
+					"Dual text encoders (CLIP + T5) & token limits",
+					"Multimodal DiT joint attention blocks",
+					"Diffusion-DPO & aesthetic reward tuning",
+				],
+				slug: "text-to-image-generation",
+			},
+			{
+				num: "14.8",
+				title: "Image Editing, Inpainting and Outpainting",
+				summary:
+					"RePaint conditioning loops, DDIM inversion & null-text optimisation, Prompt-to-Prompt cross-attention injection and mask-preserving blending.",
+				topics: [
+					"Latent mask conditioning & RePaint resampling",
+					"Exact DDIM inversion vs CFG drift",
+					"Null-text optimisation & InstructPix2Pix",
+					"Prompt-to-Prompt cross-attention map swapping",
+				],
+				slug: "image-editing-inpainting-outpainting",
+			},
+			{
+				num: "14.9",
+				title: "Image-to-Video and Text-to-Video Generation",
+				summary:
+					"3D spatiotemporal VAEs, factorised temporal attention, noise schedules under spatial correlation and motion consistency conditioning.",
+				topics: [
+					"3D causal video VAEs & spatial-temporal tokens",
+					"Temporal attention inflation & motion LoRAs",
+					"SNR shifting across high-resolution video grids",
+					"First-frame conditioning & physics failure modes",
+				],
+				slug: "video-generation-diffusion",
+			},
+			{
+				num: "14.10",
+				title: "Multimodal Reasoning",
+				summary:
+					"Visual chain-of-thought, programmatic tool sketching (ViperGPT/Set-of-Mark), grounded mathematical diagrams and spatial relation benchmarks.",
+				topics: [
+					"Visual scratchpads & Set-of-Mark overlay",
+					"Programmatic visual subroutines (ViperGPT)",
+					"MathVista geometric diagram reasoning",
+					"Spatial counting & mirror-reversal failures",
+				],
+				slug: "multimodal-reasoning",
+			},
+			{
+				num: "14.11",
+				title: "Audio–Visual Representation Learning",
+				summary:
+					"Sound source localisation via cross-modal correspondence, AV-HuBERT masked lip-speech prediction, contrastive sync networks and audiovisual separation.",
+				topics: [
+					"Audio-visual synchronisation & correspondence",
+					"Mix-and-separate spectrogram source separation",
+					"AV-HuBERT self-supervised speech-lip fusion",
+					"Binaural spatialisation & lip-sync bounds",
+				],
+				slug: "audio-visual-representation-learning",
+			},
+			{
+				num: "14.12",
+				title: "Normalising Flows",
+				summary:
+					"Exact change-of-variables log-determinants, affine coupling blocks (RealNVP), invertible 1x1 convolutions (Glow) and continuous neural ODE Jacobian traces.",
+				topics: [
+					"Change of variables & Jacobian log-determinants",
+					"NICE/RealNVP triangular affine coupling",
+					"Glow invertible convolutions & multi-scale",
+					"Continuous flows & Hutchinson trace estimator",
+				],
+				slug: "normalising-flows",
+			},
+			{
+				num: "14.13",
+				title: "Flow Matching and Rectified Flows",
+				summary:
+					"Conditional probability paths, simulation-free vector-field regression, optimal-transport straight couplings and progressive reflow straightening.",
+				topics: [
+					"Conditional flow matching (CFM) theorem",
+					"Linear interpolation vs variance-preserving paths",
+					"Rectified Flow ODE crossing & ReFlow",
+					"One-step consistency & shortcut models",
+				],
+				slug: "flow-matching-rectified-flows",
+			},
+			{
+				num: "14.14",
+				title: "Controllable Generative Models",
+				summary:
+					"Zero-conv ControlNet adapters, IP-Adapter decoupled image cross-attention, T2I-Adapters and multi-condition guidance composition.",
+				topics: [
+					"ControlNet zero-convolution gradient routing",
+					"IP-Adapter decoupled visual cross-attention",
+					"Multi-condition composition & spatial masking",
+					"Subject-driven DreamBooth & LoRA preservation",
+				],
+				slug: "controllable-generative-models",
+			},
+			{
+				num: "14.15",
+				title: "Multimodal Model Evaluation",
+				summary:
+					"Precision-Recall-Density-Coverage metrics, FID/FD-DINOv2 spectral sensitivity, CLIPScore/VQAScore and multimodal hallucination audits (POPE).",
+				topics: [
+					"FID biases vs DINOv2 Fréchet distance",
+					"Precision-recall manifolds & VQAScore",
+					"Object hallucination & POPE probing",
+					"Human preference Elo & safety red-teaming",
+				],
+				slug: "multimodal-model-evaluation",
+			},
+		],
+	},
+	{
+		part: 15,
+		id: "time-series-signal-ai",
+		name: "Time-Series AI, Signal Processing & Predictive Maintenance",
+		short: "TSM",
+		blurb:
+			"Classical decomposition, stationarity, ARIMA, Fourier/wavelet DSP filtering, deep sequence/TCN/transformer forecasters, conformal quantiles, RUL and sensor fusion.",
+		lectures: [
+			{
+				num: "15.1",
+				title: "Time-Series Decomposition",
+				summary:
+					"Additive vs multiplicative trend-seasonality-remainder splits, LOESS smoothing in STL, multi-seasonal MSTL and leakage-free causal estimation.",
+				topics: [
+					"Additive & Box-Cox multiplicative models",
+					"Iterative STL LOESS seasonal-trend inner/outer loops",
+					"Multiple seasonalities via MSTL & Fourier terms",
+					"Boundary distortion & causal leakage pitfalls",
+				],
+				slug: "time-series-decomposition",
+			},
+			{
+				num: "15.2",
+				title: "Stationarity, Autocorrelation and Statistical Time-Series Analysis",
+				summary:
+					"Strict vs weak covariance stationarity, Yule–Walker ACF/PACF signatures, unit-root ADF/KPSS diagnostics and Ljung–Box residual tests.",
+				topics: [
+					"Strict vs weak wide-sense stationarity",
+					"ACF & Yule–Walker PACF identification signatures",
+					"ADF unit-root vs KPSS stationarity dual tests",
+					"Spurious regression & fractional differencing",
+				],
+				slug: "stationarity-autocorrelation-time-series",
+			},
+			{
+				num: "15.3",
+				title: "ARIMA and Exponential Smoothing",
+				summary:
+					"Holt–Winters innovations state-space (ETS), Box–Jenkins ARMA(p,q) invertibility bounds, SARIMA lag polynomials and automated information criteria.",
+				topics: [
+					"ETS additive/multiplicative state-space forms",
+					"AR/MA characteristic root stationarity & invertibility",
+					"SARIMA multiplicative seasonal polynomials",
+					"Direct vs recursive multi-step error compounding",
+				],
+				slug: "arima-exponential-smoothing",
+			},
+			{
+				num: "15.4",
+				title: "Frequency-Domain Signal Analysis",
+				summary:
+					"Nyquist sampling aliasing, window leakage and tapers (Hann/Blackman), Welch periodograms, STFT spectrograms and Morlet continuous wavelets.",
+				topics: [
+					"Discrete Fourier spectra, leakage & windowing",
+					"Welch averaged periodogram variance reduction",
+					"STFT Heisenberg time-frequency resolution limit",
+					"Continuous & discrete wavelet scalograms",
+				],
+				slug: "frequency-domain-signal-analysis",
+			},
+			{
+				num: "15.5",
+				title: "Digital Signal Processing and Filtering",
+				summary:
+					"Linear time-invariant convolution, z-transform pole-zero stability, FIR linear-phase Savitzky–Golay/remez filters and Butterworth/Chebyshev IIR design.",
+				topics: [
+					"Z-transform unit-circle pole-zero stability",
+					"FIR linear phase vs Butterworth/Bessel IIR",
+					"Anti-aliasing decimation & matched filtering",
+					"Real-time causality vs zero-phase filtfilt",
+				],
+				slug: "digital-signal-processing-filtering",
+			},
+			{
+				num: "15.6",
+				title: "Multivariate Time-Series Forecasting",
+				summary:
+					"Vector autoregression (VAR), Granger causality, cointegration error correction, global-local cross-learning and hierarchical reconciliation (MinT).",
+				topics: [
+					"VAR(p) companion stability & impulse response",
+					"Granger predictability & Johansen cointegration",
+					"Global cross-series panels vs per-series overfit",
+					"MinT optimal hierarchical forecast reconciliation",
+				],
+				slug: "multivariate-time-series-forecasting",
+			},
+			{
+				num: "15.7",
+				title: "Deep Learning for Time Series",
+				summary:
+					"Autoregressive DeepAR likelihoods, N-BEATS basis expansion blocks, N-HiTS multi-rate interpolation and RevIN non-stationary normalisation.",
+				topics: [
+					"DeepAR parametric sequence likelihoods",
+					"N-BEATS residual doubly-residual basis stacking",
+					"RevIN reversible instance normalisation",
+					"Time-feature covariate leakage & DLinear baselines",
+				],
+				slug: "deep-learning-time-series",
+			},
+			{
+				num: "15.8",
+				title: "Temporal Convolutional Networks",
+				summary:
+					"Strictly causal 1D convolutions, exponentially dilated receptive fields, WaveNet gated residual activations and weight-normalised TCN latency.",
+				topics: [
+					"Causal zero-padding & zero future leakage",
+					"Exponential dilation factor r = 2^l receptive field",
+					"WaveNet gated residual & skip connections",
+					"Parallel training vs autoregressive inference cache",
+				],
+				slug: "temporal-convolutional-networks",
+			},
+			{
+				num: "15.9",
+				title: "Time-Series Transformers",
+				summary:
+					"Channel-independent patching (PatchTST), inverted variate attention (iTransformer), auto-correlation blocks and foundation forecasters (Chronos/TimesFM).",
+				topics: [
+					"PatchTST channel-independent sub-series patching",
+					"iTransformer inverted variate-token correlation",
+					"Quadratic horizon limits & Autoformer FFT correlation",
+					"Zero-shot tokenised time-series foundation models",
+				],
+				slug: "time-series-transformers",
+			},
+			{
+				num: "15.10",
+				title: "Probabilistic Forecasting",
+				summary:
+					"Pinball quantile regression, conformalised quantile intervals, CRPS proper scoring rules, copula trajectories and sharpness-calibration tradeoffs.",
+				topics: [
+					"Pinball loss & crossing quantile mitigation",
+					"Continuous Ranked Probability Score (CRPS)",
+					"Gaussian copulas & joint path simulation",
+					"EnbPI adaptive conformal prediction intervals",
+				],
+				slug: "probabilistic-forecasting",
+			},
+			{
+				num: "15.11",
+				title: "Change-Point Detection",
+				summary:
+					"CUSUM log-likelihood drift statistics, Bayesian online change-point detection (BOCPD), PELT exact dynamic pruning and MMD kernel shifts.",
+				topics: [
+					"CUSUM sequential Wald hypothesis ratio",
+					"Bayesian Online Change-Point run-length hazard",
+					"Exact linear-time PELT offline segmentation",
+					"Kernel MMD non-parametric mean/variance shifts",
+				],
+				slug: "change-point-detection",
+			},
+			{
+				num: "15.12",
+				title: "Anomaly Detection",
+				summary:
+					"Point, contextual and collective anomalies; forecast residual thresholds, reconstruction-based VAEs, Isolation Forests and biased point-adjustment pitfalls.",
+				topics: [
+					"Point vs contextual vs collective taxonomy",
+					"Residual scoring, SPOT extremes & Matrix Profile",
+					"Reconstruction error illusions on constant baselines",
+					"Point-adjustment (PA) inflation & VUS metrics",
+				],
+				slug: "time-series-anomaly-detection",
+			},
+			{
+				num: "15.13",
+				title: "Remaining Useful Life Estimation",
+				summary:
+					"Right-censored Wiener degradation paths, monotonic health indicators, piecewise linear RUL capping and asymmetric early/late PHM cost functions.",
+				topics: [
+					"Weiner diffusion & Gamma degradation physics",
+					"C-MAPSS turbofan run-to-failure censoring",
+					"Piecewise linear vs exponential RUL targets",
+					"Asymmetric PHM timeliness scoring & survival bounds",
+				],
+				slug: "remaining-useful-life-estimation",
+			},
+			{
+				num: "15.14",
+				title: "Predictive Maintenance and Fault Diagnosis",
+				summary:
+					"Bearing BPFO/BPFI envelope harmonics, vibration kurtosis/crest factor, operating-regime normalisation and maintenance optimisation under false-alarm costs.",
+				topics: [
+					"Rolling-element bearing kinematic fault frequencies",
+					"Spectral kurtosis & Hilbert envelope demodulation",
+					"Cross-machine domain shifts & operating load effects",
+					"Condition-based maintenance economic thresholding",
+				],
+				slug: "predictive-maintenance-fault-diagnosis",
+			},
+			{
+				num: "15.15",
+				title: "Multi-Sensor Fusion",
+				summary:
+					"Asynchronous timestamp alignment, Extended/Unscented Kalman covariance intersection, Dempster–Shafer conflict rules and attention-weighted sensor dropout.",
+				topics: [
+					"Clock skew alignment & measurement covariance",
+					"Extended/Unscented Kalman & Covariance Intersection",
+					"Gated cross-sensor attention reliability weights",
+					"Graceful degradation under sensor blackout/drift",
+				],
+				slug: "multi-sensor-fusion",
+			},
+		],
+	},
+	{
+		part: 16,
+		id: "graph-ml-knowledge-graphs",
+		name: "Graph Machine Learning & Knowledge Graphs",
+		short: "GML",
+		blurb:
+			"Spectral graph Laplacians, network topology, random-walk embeddings, GCN/GAT/MPNN expressiveness, graph transformers, temporal/heterogeneous graphs and GraphRAG.",
+		lectures: [
+			{
+				num: "16.1",
+				title: "Graph Theory for Machine Learning",
+				summary:
+					"Adjacency/incidence spectra, combinatorial vs normalised symmetric Laplacians, Cheeger conductance bounds and random-walk stationary distributions.",
+				topics: [
+					"Laplacian quadratic form & Fiedler eigenvector",
+					"Cheeger inequality & normalised spectral cuts",
+					"Random walk transition matrices & mixing times",
+					"Homophily, heterophily & signed graphs",
+				],
+				slug: "graph-theory-machine-learning",
+			},
+			{
+				num: "16.2",
+				title: "Network Science",
+				summary:
+					"Scale-free preferential attachment, Watts–Strogatz small-world clustering, centrality spectra, modularity optimisation and motif percolation.",
+				topics: [
+					"Scale-free degree distributions & Barabási–Albert",
+					"Clustering coefficients & small-world paths",
+					"Eigenvector, Katz & betweenness centrality",
+					"Louvain modularity & stochastic block models",
+				],
+				slug: "network-science",
+			},
+			{
+				num: "16.3",
+				title: "Graph Embeddings",
+				summary:
+					"Factorisation (GraRep/LINE), DeepWalk truncated walks, Node2Vec biased BFS/DFS search and hyperbolic Poincaré tree embeddings.",
+				topics: [
+					"Matrix factorisation & skip-gram equivalence",
+					"DeepWalk uniform vs Node2Vec p/q walk bias",
+					"Inductive limits of transductive look-up tables",
+					"Hyperbolic Poincaré disk exponential capacity",
+				],
+				slug: "graph-embeddings",
+			},
+			{
+				num: "16.4",
+				title: "Graph Convolutional Networks",
+				summary:
+					"First-order Chebyshev spectral truncation, renormalisation trick smoothing, GraphSAGE mini-batch neighbour sampling and over-smoothing decay.",
+				topics: [
+					"Chebyshev spectral filter to 1-hop GCN",
+					"Over-smoothing Dirichlet energy exponential decay",
+					"GraphSAGE sampling & neighbour explosion fixes",
+					"DropEdge, PairNorm & residual APPNP",
+				],
+				slug: "graph-convolutional-networks",
+			},
+			{
+				num: "16.5",
+				title: "Graph Attention Networks",
+				summary:
+					"Anisotropic masked self-attention, GATv2 dynamic ranking fix, multi-head edge attribution and attention entropy under noisy graphs.",
+				topics: [
+					"Masked edge-wise attention & LeakyReLU scoring",
+					"Static attention flaw fixed in GATv2",
+					"Inductive transfer across unseen topologies",
+					"Attention saturation & sparse Softmax variants",
+				],
+				slug: "graph-attention-networks",
+			},
+			{
+				num: "16.6",
+				title: "Message-Passing Neural Networks",
+				summary:
+					"Unified Gilmer aggregate-update schema, 1-WL colour-refinement equivalence, injective multiset sum aggregators (GIN) and over-squashing bottlenecks.",
+				topics: [
+					"General MPNN aggregate, update & readout functions",
+					"1-WL isomorphism upper bound & counterexamples",
+					"GIN injective multiset sum & PNA degree scalers",
+					"Ricci curvature & over-squashing Jacobian decay",
+				],
+				slug: "message-passing-neural-networks",
+			},
+			{
+				num: "16.7",
+				title: "Graph Transformers",
+				summary:
+					"Laplacian eigenvector & random-walk structural encodings, shortest-path bias (Graphormer), GraphGPS hybrid local-global blocks and subquadratic attention.",
+				topics: [
+					"Laplacian PE sign ambiguity & SignNet/BasisNet",
+					"RWSE random-walk & shortest-path attention biases",
+					"GraphGPS local MPNN + global Transformer design",
+					"Linear Performer/Exphormer sparse graph attention",
+				],
+				slug: "graph-transformers",
+			},
+			{
+				num: "16.8",
+				title: "Temporal Graph Learning",
+				summary:
+					"Continuous-time dynamic interaction streams, Temporal Graph Networks (TGN) memory modules, Bochner time encoding and temporal leakage evaluation.",
+				topics: [
+					"Discrete snapshots vs continuous event streams",
+					"Bochner random-Fourier time difference encodings",
+					"TGN recurrent node memory & stale-update fixes",
+					"Strict historical negative sampling protocols",
+				],
+				slug: "temporal-graph-learning",
+			},
+			{
+				num: "16.9",
+				title: "Heterogeneous Graphs",
+				summary:
+					"Multi-typed schemas, metapath-guided semantic aggregation (HAN), type-specific projections (HGT) and relation-aware R-GCN decomposition.",
+				topics: [
+					"Metapaths & schema-preserving typed message passing",
+					"Basis & block-diagonal regularisation in R-GCN",
+					"Heterogeneous Graph Transformer (HGT) attention",
+					"Scalable metapath sampling & cardinality skew",
+				],
+				slug: "heterogeneous-graphs",
+			},
+			{
+				num: "16.10",
+				title: "Knowledge Graph Embeddings",
+				summary:
+					"Translational (TransE), rotational complex (RotatE), bilinear (DistMult/ComplEx) scoring and logical rule symmetry/composition capabilities.",
+				topics: [
+					"TransE 1-to-N bottlenecks & RotatE Euler phases",
+					"DistMult symmetric vs ComplEx Hermitian antisymmetry",
+					"Symmetry, inversion & relation composition expressivity",
+					"Self-adversarial negative sampling calibration",
+				],
+				slug: "knowledge-graph-embeddings",
+			},
+			{
+				num: "16.11",
+				title: "Link Prediction",
+				summary:
+					"Structural heuristics (Adamic–Adar/Katz), SEAL local enclosing subgraphs, NBFNet Bellman–Ford paths and train-test data-leakage pitfalls.",
+				topics: [
+					"Pairwise overlap heuristics vs neural representations",
+					"Structural isomorphism flaw of decoupled node pooling",
+					"SEAL labelling trick & NBFNet path aggregation",
+					"Negative sampling fairness & filtered ranking metrics",
+				],
+				slug: "link-prediction",
+			},
+			{
+				num: "16.12",
+				title: "Graph-Based Reasoning",
+				summary:
+					"Multi-hop path grounding, neuro-symbolic logic tensor networks, sub-graph query answering (BetaE/Q2B) and algorithmic neural execution.",
+				topics: [
+					"Complex FOL queries via Box & Beta embeddings",
+					"Differentiable logical multi-hop path reasoning",
+					"CLRS algorithmic reasoning & step supervision",
+					"Length & degree out-of-distribution generalisation",
+				],
+				slug: "graph-based-reasoning",
+			},
+			{
+				num: "16.13",
+				title: "GraphRAG and Graph-Based Retrieval",
+				summary:
+					"Entity-relation knowledge extraction, hierarchical Leiden community summaries, hybrid dense+PPR traversal retrieval and provenance attribution.",
+				topics: [
+					"Chunk graph construction & entity canonicalisation",
+					"Leiden hierarchical community map-reduce summaries",
+					"Personalised PageRank (PPR) & HippoRAG spreading",
+					"Entity resolution errors, latency & index drift",
+				],
+				slug: "graphrag-retrieval",
+			},
+		],
+	},
+	{
+		part: 17,
+		id: "advanced-ai-mathematics",
+		name: "Advanced AI Mathematics & Optimisation",
+		short: "OPT",
+		blurb:
+			"Convex duality, KKT geometry, numerical linear algebra, tensor decompositions, spectral transforms, SDEs, optimal transport, information geometry and differentiable solvers.",
+		lectures: [
+			{
+				num: "17.1",
+				title: "Convex Analysis and Duality",
+				summary:
+					"Subdifferentials, Fenchel conjugates, Lagrangian strong duality under Slater conditions, KKT complementarity and mirror-descent Bregman projections.",
+				topics: [
+					"Convex sets, subgradients & supporting hyperplanes",
+					"Fenchel conjugate duality & Moreau envelopes",
+					"Slater qualification & KKT complementarity geometry",
+					"Proximal operators, ADMM & mirror descent",
+				],
+				slug: "convex-analysis-duality",
+			},
+			{
+				num: "17.2",
+				title: "Advanced Numerical Linear Algebra",
+				summary:
+					"Conditioning, Householder QR orthogonality, Krylov CG/GMRES/Lanczos methods, Hutchinson trace estimation and randomised range-finder SVD.",
+				topics: [
+					"Floating-point backward stability & Householder QR",
+					"Krylov subspaces, Lanczos tridiagonalisation & CG",
+					"Preconditioning spectra & Hutchinson trace probes",
+					"Randomised SVD & Nyström low-rank sketching",
+				],
+				slug: "advanced-numerical-linear-algebra",
+			},
+			{
+				num: "17.3",
+				title: "Matrix and Tensor Decompositions",
+				summary:
+					"Eckart–Young low-rank bounds, nuclear-norm convex relaxations, CP/PARAFAC rank ill-posedness, Tucker HOSVD and Tensor-Train MPO compression.",
+				topics: [
+					"Modes, matricisation & Kronecker/Khatri–Rao algebra",
+					"CP rank vs Tucker core multilinear SVD",
+					"Tensor-Train (MPS) exponential parameter reduction",
+					"Alternating least squares & ALS neural compression",
+				],
+				slug: "matrix-tensor-decompositions",
+			},
+			{
+				num: "17.4",
+				title: "Fourier and Spectral Analysis",
+				summary:
+					"Plancherel unitary energy, convolution theorems, Cooley–Tukey radix-2 FFT, Bochner positive-definite kernels and Fourier neural operators.",
+				topics: [
+					"Fourier transform pairs, Parseval & Plancherel",
+					"Cooley–Tukey O(N log N) butterfly decomposition",
+					"Bochner theorem & random Fourier features",
+					"Spectral differentiation & Gibbs ringing",
+				],
+				slug: "fourier-spectral-analysis",
+			},
+			{
+				num: "17.5",
+				title: "Stochastic Processes",
+				summary:
+					"Filtration martingales, Poisson point arrivals, Markov ergodicity, Gaussian process Bochner covariance and Karhunen–Loève eigenfunction expansions.",
+				topics: [
+					"Filtrations, stopping times & martingale optional stop",
+					"Continuous-time Markov generators & stationary laws",
+					"Poisson processes & compound point measures",
+					"Karhunen–Loève orthogonal series representation",
+				],
+				slug: "stochastic-processes",
+			},
+			{
+				num: "17.6",
+				title: "Stochastic Differential Equations",
+				summary:
+					"Brownian quadratic variation, Itô vs Stratonovich chain rules, Fokker–Planck PDE density evolution and reverse-time Anderson score SDEs.",
+				topics: [
+					"Itô isometry & the Itô–Doeblin stochastic lemma",
+					"Fokker–Planck forward PDE & probability flow ODE",
+					"Anderson time-reversal SDE for score diffusion",
+					"Euler–Maruyama & Milstein numerical discretisation",
+				],
+				slug: "stochastic-differential-equations",
+			},
+			{
+				num: "17.7",
+				title: "Optimal Transport and Wasserstein Distances",
+				summary:
+					"Monge pushforward vs Kantorovich LP relaxation, dual potentials, entropic Sinkhorn scaling, Brenier convex potentials and Wasserstein barycentres.",
+				topics: [
+					"Monge–Kantorovich dual & Earth Mover distance",
+					"Entropic regularisation & Sinkhorn matrix scaling",
+					"1-Wasserstein Lipschitz dual & Sinkhorn divergence",
+					"Sliced Wasserstein projections & domain alignment",
+				],
+				slug: "optimal-transport-wasserstein",
+			},
+			{
+				num: "17.8",
+				title: "Information Geometry",
+				summary:
+					"Statistical manifolds, Fisher–Rao Riemannian metric, exponential-family dual affine connections, dually flat Bregman divergences and natural gradient invariance.",
+				topics: [
+					"Fisher information matrix as Riemannian metric",
+					"Amari alpha-connections & dually flat e/m geodesics",
+					"KL divergence as canonical Bregman geometry",
+					"Parameterisation invariance & K-FAC approximations",
+				],
+				slug: "information-geometry",
+			},
+			{
+				num: "17.9",
+				title: "Differential Geometry and Manifold Learning",
+				summary:
+					"Smooth tangent bundles, Riemannian parallel transport, exponential/logarithmic maps on spheres/hyperboloids, Laplace–Beltrami heat kernels and Riemannian SGD.",
+				topics: [
+					"Charts, tangent spaces, geodesics & Levi-Civita",
+					"Exponential & logarithmic maps on SPD/Poincaré",
+					"Riemannian gradient descent & retraction steps",
+					"Geodesic distortion vs Euclidean flattening",
+				],
+				slug: "differential-geometry-manifolds",
+			},
+			{
+				num: "17.10",
+				title: "Combinatorial and Mixed-Integer Optimisation",
+				summary:
+					"Total unimodularity, LP cutting planes (Gomory/branch-and-bound), Lagrangian dual relaxation, submodular diminishing returns and neural MIP solvers.",
+				topics: [
+					"LP relaxations, integrality gaps & unimodularity",
+					"Branch-and-bound & Gomory/cover cutting planes",
+					"Nemhauser greedy (1 - 1/e) submodular bound",
+					"ReLU MIP encoding & neural branching policies",
+				],
+				slug: "combinatorial-mixed-integer-optimisation",
+			},
+			{
+				num: "17.11",
+				title: "Differentiable Optimisation",
+				summary:
+					"Implicit function theorem through fixed-point/KKT layers, OptNet QP backpropagation, unrolled equilibrium models (DEQ) and perturbed black-box solvers.",
+				topics: [
+					"Implicit differentiation of convex KKT systems",
+					"OptNet quadratic program Jacobian factoring",
+					"Deep Equilibrium (DEQ) & Anderson fixed points",
+					"Gumbel/perturbed black-box combinatorial gradients",
+				],
+				slug: "differentiable-optimisation",
+			},
+			{
+				num: "17.12",
+				title: "Multi-Objective Optimisation",
+				summary:
+					"Pareto frontier geometry, Tchebycheff non-convex scalarisation, MGDA Pareto-stationarity gradient balance and hypervolume indicators.",
+				topics: [
+					"Pareto dominance & non-convex front failure of weights",
+					"Augmented Tchebycheff scalarisation guarantees",
+					"MGDA & PCGrad Pareto multi-task conflict resolution",
+					"Hypervolume convergence & preference-conditioned heads",
+				],
+				slug: "multi-objective-optimisation",
+			},
+		],
+	},
+	{
+		part: 18,
+		id: "causal-statistical-intelligence",
+		name: "Advanced Causal Inference & Statistical Intelligence",
+		short: "CSI",
+		blurb:
+			"Pearl structural causal models, counterfactuals, constraint/score discovery, RCTs, sequential testing, propensity/IV/DiD/RDD designs, CATE, calibration and conformal prediction.",
+		lectures: [
+			{
+				num: "18.1",
+				title: "Structural Causal Models",
+				summary:
+					"Non-parametric structural equations, mutilated do-operator graphs, complete do-calculus rules, backdoor/frontdoor adjustment and identifiability.",
+				topics: [
+					"Structural assignments & intervention surgery",
+					"Backdoor, frontdoor & general ID algorithms",
+					"Pearl’s three rules of do-calculus",
+					"Positivity violations & collider selection bias",
+				],
+				slug: "structural-causal-models",
+			},
+			{
+				num: "18.2",
+				title: "Counterfactual Reasoning",
+				summary:
+					"Pearl’s abduction-action-prediction triad, cross-world independence bounds, probabilities of necessity/sufficiency and counterfactual fairness definitions.",
+				topics: [
+					"Abduction–action–prediction three-step solver",
+					"Bounds without monotonicity (Balke–Pearl)",
+					"PN, PS & PNS causal attribution probabilities",
+					"Path-specific & counterfactual fairness limits",
+				],
+				slug: "counterfactual-reasoning",
+			},
+			{
+				num: "18.3",
+				title: "Causal Discovery",
+				summary:
+					"Markov equivalence classes (CPDAGs), PC/FCI conditional-independence pruning, NOTEARS continuous acyclicity trace constraints and LiNGAM non-Gaussian asymmetry.",
+				topics: [
+					"Faithfulness assumptions & Markov equivalence (CPDAG)",
+					"PC algorithm & FCI latent confounder orientation",
+					"NOTEARS continuous DAG constraint optimization",
+					"Additive noise (ANM) & LiNGAM identifiability",
+				],
+				slug: "causal-discovery",
+			},
+			{
+				num: "18.4",
+				title: "Randomised Controlled Experiments",
+				summary:
+					"Neyman Fisher sharp nulls, Horvitz–Thompson stratification, CUPED pre-experiment variance reduction, interference (SUTVA) and cluster randomisation.",
+				topics: [
+					"Potential outcomes & randomisation inference",
+					"Variance reduction via CUPED linear covariates",
+					"Cluster randomisation & intracluster correlation",
+					"Network SUTVA spillover & switchback designs",
+				],
+				slug: "randomised-controlled-experiments",
+			},
+			{
+				num: "18.5",
+				title: "A/B Testing and Sequential Experimentation",
+				summary:
+					"Alpha-spending inflation under optional stopping, always-valid mSPRT mixture e-values, confidence sequences, Benjamini–Hochberg FDR and contextual multi-armed allocation.",
+				topics: [
+					"Peeking alpha inflation & Brownian boundary stops",
+					"Always-valid confidence sequences & e-processes",
+					"Group sequential O’Brien–Fleming spending bounds",
+					"False discovery control & Bayesian sample sizing",
+				],
+				slug: "ab-testing-sequential-experimentation",
+			},
+			{
+				num: "18.6",
+				title: "Propensity-Score Methods",
+				summary:
+					"Rosenbaum–Rubin balancing theorem, Inverse Probability Weighting (IPW), overlap trimming vs Stabilised/AIPW doubly robust estimators and balance diagnostics.",
+				topics: [
+					"Propensity score dimensionality reduction theorem",
+					"Horvitz–Thompson IPW vs Hájek stabilisation",
+					"Doubly robust AIPW orthogonal score estimator",
+					"Overlap extreme weights & Love balance plots",
+				],
+				slug: "propensity-score-methods",
+			},
+			{
+				num: "18.7",
+				title: "Instrumental Variables",
+				summary:
+					"Relevance, exclusion and monotonicity assumptions; Two-Stage Least Squares (2SLS), Local Average Treatment Effect (LATE) compliers and DeepIV weak-instrument hazards.",
+				topics: [
+					"Exclusion restriction & Wald ratio derivation",
+					"2SLS first-stage F-stat weak instrument bias",
+					"Imbens–Angrist LATE complier interpretation",
+					"DeepIV & GMM moment condition regularisation",
+				],
+				slug: "instrumental-variables",
+			},
+			{
+				num: "18.8",
+				title: "Difference-in-Differences",
+				summary:
+					"Parallel trends identification, Two-Way Fixed Effects (TWFE) staggered bias under heterogeneity, Callaway–Sant’Anna group-time ATT and Synthetic Control.",
+				topics: [
+					"Two-period DiD & parallel trends sensitivity",
+					"Goodman-Bacon staggered TWFE contamination",
+					"Callaway–Sant’Anna never-treated/not-yet cohorts",
+					"Abadie Synthetic Control simplex donor weights",
+				],
+				slug: "difference-in-differences",
+			},
+			{
+				num: "18.9",
+				title: "Regression Discontinuity",
+				summary:
+					"Sharp vs fuzzy running-variable cutoffs, local polynomial MSE-optimal bandwidths (CCT), McCrary density manipulation tests and covariate continuity placebo checks.",
+				topics: [
+					"Sharp & fuzzy cutoff Wald continuity limits",
+					"Local linear bandwidth bias-variance trade-off",
+					"McCrary density test against sorting manipulation",
+					"External validity near threshold vs global ATE",
+				],
+				slug: "regression-discontinuity",
+			},
+			{
+				num: "18.10",
+				title: "Treatment-Effect Estimation",
+				summary:
+					"CATE estimation via S/T/X/R-learners, Neyman orthogonality in Double/Debiased ML (DML), Causal Forests splitting criteria and Qini/AUTOC uplift curves.",
+				topics: [
+					"Meta-learners (S, T, X, DR) & regularisation bias",
+					"Chernozhukov Double ML Neyman orthogonality",
+					"Causal Forests honest estimation & variance",
+					"Qini curves, AUTOC & policy value evaluation",
+				],
+				slug: "treatment-effect-estimation",
+			},
+			{
+				num: "18.11",
+				title: "Uncertainty Calibration",
+				summary:
+					"Proper scoring rules (Brier/log-loss), reliability diagrams, ECE binning bias, temperature scaling, deep ensembles and epistemic-aleatoric mutual information breakdown.",
+				topics: [
+					"Brier decomposition: calibration vs sharpness",
+					"Temperature scaling, Platt & isotonic fixes",
+					"Deep ensemble & SNGP epistemic separation",
+					"Calibration collapse under covariate shift",
+				],
+				slug: "uncertainty-calibration",
+			},
+			{
+				num: "18.12",
+				title: "Conformal Prediction",
+				summary:
+					"Exchangeability finite-sample coverage guarantees, split/inductive conformal non-conformity scores, Adaptive Prediction Sets (APS) and Mondrian/weighted shift bounds.",
+				topics: [
+					"Exchangeability & finite-sample 1 - alpha theorem",
+					"Split conformal regression & CQR quantiles",
+					"APS classification sets & groupwise coverage",
+					"Tibshirani weighted conformal under covariate shift",
+				],
+				slug: "conformal-prediction",
+			},
+		],
+	},
+	{
+		part: 19,
+		id: "advanced-rl-embodied-ai",
+		name: "Advanced Reinforcement Learning & Embodied AI",
+		short: "EMB",
+		blurb:
+			"PPO/SAC/TD3 continuous control, distributional value critics, offline RL pessimism, imitation learning, HRL, Dreamer world models, MPC, VLA models, manipulation and autonomous navigation.",
+		lectures: [
+			{
+				num: "19.1",
+				title: "Proximal Policy Optimisation",
+				summary:
+					"TRPO monotonic KL bounds, clipped surrogate trust regions, Generalised Advantage Estimation (GAE) bias-variance lambda and implementation-level normalisations.",
+				topics: [
+					"Monotonic improvement & KL trust regions",
+					"PPO-Clip surrogate & gradient stop behavior",
+					"Generalised Advantage Estimation (GAE)",
+					"Observation scaling, orthogonal init & KL collapse",
+				],
+				slug: "proximal-policy-optimisation",
+			},
+			{
+				num: "19.2",
+				title: "Soft Actor-Critic",
+				summary:
+					"Maximum-entropy RL Bellman backup, reparameterised tanh-Gaussian squashing Jacobian corrections, twin critics and dual-variable temperature tuning.",
+				topics: [
+					"Maximum entropy objective & soft Bellman backup",
+					"Squashed Gaussian log-prob Jacobian correction",
+					"Dual-variable automatic temperature tuning",
+					"Continuous control sample efficiency & stability",
+				],
+				slug: "soft-actor-critic",
+			},
+			{
+				num: "19.3",
+				title: "TD3 and Continuous Control",
+				summary:
+					"Deterministic policy gradient theorem (DPG), clipped double Q-learning overestimation cure, target policy smoothing and delayed critic-actor updates.",
+				topics: [
+					"Silver Deterministic Policy Gradient theorem",
+					"Overestimation bias & clipped double critics",
+					"Target policy noise smoothing regularisation",
+					"Delayed actor schedules vs SAC stochasticity",
+				],
+				slug: "td3-continuous-control",
+			},
+			{
+				num: "19.4",
+				title: "Distributional Reinforcement Learning",
+				summary:
+					"Distributional Bellman contraction in Wasserstein vs Cramér metrics, C51 categorical projection, Quantile Regression DQN (QR-DQN) and IQN risk-sensitive policies.",
+				topics: [
+					"Return distribution Bellman operator contraction",
+					"C51 Kullback–Leibler categorical projection",
+					"Quantile Huber loss (QR-DQN) & IQN",
+					"CVaR risk-sensitive control objectives",
+				],
+				slug: "distributional-reinforcement-learning",
+			},
+			{
+				num: "19.5",
+				title: "Offline Reinforcement Learning",
+				summary:
+					"Distributional shift OOD action extrapolation error, Conservative Q-Learning (CQL), Implicit Q-Learning (IQL) expectiles and Decision Transformer sequence stitching.",
+				topics: [
+					"Bootstrapping extrapolation error on OOD actions",
+					"CQL conservative value lower bounds",
+					"Implicit Q-Learning (IQL) expectile value backup",
+					"Offline hyperparameter selection without rollouts",
+				],
+				slug: "offline-reinforcement-learning",
+			},
+			{
+				num: "19.6",
+				title: "Imitation Learning",
+				summary:
+					"Behavioural cloning compounding O(T^2) error proof, DAgger interactive expert querying, inverse RL MaxEnt duality and GAIL adversarial occupancy matching.",
+				topics: [
+					"Compounding quadratic error of behaviour cloning",
+					"DAgger online intervention recovery bound",
+					"Maximum Entropy IRL & GAIL occupancy divergence",
+					"Diffusion Policy multimodality in action chunks",
+				],
+				slug: "imitation-learning",
+			},
+			{
+				num: "19.7",
+				title: "Hierarchical Reinforcement Learning",
+				summary:
+					"Options framework Semi-MDP backups, goal-conditioned HER relabelling, non-stationary off-policy relabelling correction (HIRO) and skill discovery via MI bounds.",
+				topics: [
+					"Sutton Options framework & SMDP termination",
+					"Goal-conditioned Hindsight Experience Replay (HER)",
+					"HIRO high-level relabelling & DIAYN skills",
+					"Temporal abstraction vs suboptimality",
+				],
+				slug: "hierarchical-reinforcement-learning",
+			},
+			{
+				num: "19.8",
+				title: "World Models",
+				summary:
+					"Recurrent State-Space Models (RSSM) in Dreamer, latent imagination backprop through dynamics, symlog predictions and compounding rollout horizon limits.",
+				topics: [
+					"World model RSSM latent deterministic-stochastic state",
+					"Imagination policy gradients inside DreamerV3",
+					"Symlog transforms & KL balancing heuristics",
+					"Compound dynamics error & planning horizon limits",
+				],
+				slug: "world-models",
+			},
+			{
+				num: "19.9",
+				title: "Model-Predictive Control",
+				summary:
+					"Receding-horizon finite trajectory optimisation, iLQR Riccati differential dynamic programming, MPPI importance path integrals and TD-MPC latent terminal critics.",
+				topics: [
+					"Receding-horizon feedback stabilisation & terminal cost",
+					"Iterative LQR (iLQR) & DDP forward-backward sweeps",
+					"Model Predictive Path Integral (MPPI) sampling",
+					"TD-MPC learned dynamics + terminal Q-value",
+				],
+				slug: "model-predictive-control",
+			},
+			{
+				num: "19.10",
+				title: "Vision-Language-Action Models",
+				summary:
+					"Action token binning in RT-2/OpenVLA, continuous flow-matching action heads (pi0), cross-embodiment datasets (OXE) and semantic-to-kinematic grounding.",
+				topics: [
+					"Action discretisation bins vs diffusion/flow heads",
+					"Open X-Embodiment cross-robot tokenisation",
+					"VLM spatial grounding & control-loop latency",
+					"Instruction generalisation vs physical dexterity",
+				],
+				slug: "vision-language-action-models",
+			},
+			{
+				num: "19.11",
+				title: "Robotic Manipulation",
+				summary:
+					"SE(3) end-effector kinematics, force/impedance hybrid control, tactile skin feedback, antipodal SE(3) grasp quality and visuomotor bimanual policies.",
+				topics: [
+					"SE(3) manipulator kinematics & operational space",
+					"Admittance, impedance & contact stability",
+					"Equivariant SE(3) grasp & transporter nets",
+					"Action chunking with transformers (ACT)",
+				],
+				slug: "robotic-manipulation",
+			},
+			{
+				num: "19.12",
+				title: "Simulation-to-Reality Transfer",
+				summary:
+					"System identification vs domain randomisation, Rapid Motor Adaptation (RMA) teacher-student distillation, contact friction realism and zero-shot legged locomotion.",
+				topics: [
+					"Reality gap: actuator delays & contact Coulomb cones",
+					"Structured domain randomisation & system ID",
+					"Teacher-student privileged RMA adaptation",
+					"Safety filters & real-world fine-tuning",
+				],
+				slug: "sim-to-real-transfer",
+			},
+			{
+				num: "19.13",
+				title: "Autonomous Navigation",
+				summary:
+					"Occupancy-grid frontier exploration, ESDF distance fields, dynamic window/lattice trajectory rollout, Bird’s-Eye-View transformer perception and risk-aware planning.",
+				topics: [
+					"Metric topological & voxel ESDF mapping",
+					"Dynamic window approach & Frenet spline planners",
+					"BEV vision fusion for dynamic obstacle prediction",
+					"Visual-language navigation & failure recovery",
+				],
+				slug: "autonomous-navigation",
+			},
+			{
+				num: "19.14",
+				title: "Embodied AI Agents",
+				summary:
+					"Task-and-Motion Planning (TAMP), semantic memory graphs, SayCan grounded affordances, long-horizon closed-loop replanning and safety invariants.",
+				topics: [
+					"PDDL task planning coupled with feasibility checks",
+					"Affordance value functions & SayCan grounding",
+					"Long-horizon closed-loop failure replanning",
+					"Simulators, reproducibility & physical safety envelopes",
+				],
+				slug: "embodied-ai-agents",
+			},
+		],
+	},
+	{
+		part: 20,
+		id: "edge-ai-tinyml-iot",
+		name: "Edge AI, TinyML & Intelligent IoT",
+		short: "EDG",
+		blurb:
+			"MCU constraints, SRAM/flash arithmetic intensity, CMSIS-NN, structured/2:4 pruning, QAT integer-only inference, ONNX, TensorRT fusion, edge vision, federated learning and power profiling.",
+		lectures: [
+			{
+				num: "20.1",
+				title: "Embedded AI Architectures",
+				summary:
+					"Roofline compute-vs-bandwidth regimes, SRAM vs DRAM energy costs, systolic MAC arrays, NPU vector pipelines and memory-tiling loop nests.",
+				topics: [
+					"Roofline operational intensity ridge point",
+					"DRAM vs SRAM pJ/bit energy hierarchy",
+					"Systolic arrays, NPUs & SIMD MAC pipelines",
+					"Cache-aware weight/activation loop tiling",
+				],
+				slug: "embedded-ai-architectures",
+			},
+			{
+				num: "20.2",
+				title: "Machine Learning on Microcontrollers",
+				summary:
+					"Bare-metal Cortex-M fixed-point arithmetic, Q7/Q15 overflow saturation, static arena bump allocation, tree/kNN compression and interrupt-driven sampling.",
+				topics: [
+					"Cortex-M DSP SIMD & CMSIS-NN kernels",
+					"Static tensor arena zero-malloc lifetimes",
+					"Fixed-point Qm.n scaling & accumulator sizing",
+					"MCU ML classification vs shallow DNN footprint",
+				],
+				slug: "ml-on-microcontrollers",
+			},
+			{
+				num: "20.3",
+				title: "TinyML",
+				summary:
+					"Sub-256KB SRAM neural design, keyword spotting DS-CNNs, MCUNet patch-by-patch receptive scheduling, TFLite Micro schema and wake-word power budgets.",
+				topics: [
+					"Sub-milliwatt always-on wake-word pipelines",
+					"MCUNet tinyNAS & patch-based SRAM scheduling",
+					"TFLite Micro FlatBuffer interpreter overheads",
+					"Energy per inference & coin-cell lifetime maths",
+				],
+				slug: "tinyml",
+			},
+			{
+				num: "20.4",
+				title: "Model Pruning and Compression",
+				summary:
+					"Magnitude/Fisher unstructured pruning, Lottery Ticket rewinding, structured channel pruning, N:M 2:4 hardware sparsity and SVD/Kronecker factorisation.",
+				topics: [
+					"Magnitude vs second-order OBS/Fisher saliency",
+					"Structured filter/head pruning for real speedup",
+					"NVIDIA 2:4 semi-structured sparsity decoding",
+					"Low-rank factorisation & distillation synergy",
+				],
+				slug: "model-pruning-compression",
+			},
+			{
+				num: "20.5",
+				title: "Hardware-Aware Quantisation",
+				summary:
+					"Symmetric vs asymmetric affine zero-point scales, dyadic integer multiplier bit-shifting, STE quantisation-aware training and GPTQ/AWQ mixed precision.",
+				topics: [
+					"Affine scale-zero-point & dyadic bit-shift arithmetic",
+					"Straight-Through Estimator (STE) QAT backpropagation",
+					"Per-channel weights vs per-token activations",
+					"PTQ outlier mitigation: SmoothQuant & AWQ",
+				],
+				slug: "hardware-aware-quantisation",
+			},
+			{
+				num: "20.6",
+				title: "ONNX and Model Portability",
+				summary:
+					"Static computational graph IR, constant folding and algebraic operator fusion, dynamic shape axes, opset compatibility and cross-runtime numerical drift audits.",
+				topics: [
+					"ONNX protobuf graph IR & type inference",
+					"Operator fusion, constant folding & dead code",
+					"Dynamic axes, custom ops & opset lowering",
+					"Execution providers & numerical parity validation",
+				],
+				slug: "onnx-model-portability",
+			},
+			{
+				num: "20.7",
+				title: "TensorRT and Hardware Acceleration",
+				summary:
+					"Horizontal/vertical layer fusion, tactic kernel auto-tuning, INT8 entropy calibration, CUDA Graphs dispatch reduction and KV-cache paged kernels.",
+				topics: [
+					"TensorRT CBR fusion & memory bandwidth savings",
+					"KL entropy calibration for symmetric INT8",
+					"Kernel auto-tuning & CUDA Graph launch savings",
+					"NPU/DSP compiler partitioning & fallback stalls",
+				],
+				slug: "tensorrt-hardware-acceleration",
+			},
+			{
+				num: "20.8",
+				title: "Edge Computer Vision",
+				summary:
+					"MobileNetV3/EfficientNet-Lite depthwise-separable FLOPs, EdgeViT reparameterised convolutions, zero-copy DMA camera ISP pipelines and multi-stream tracking.",
+				topics: [
+					"Depthwise-separable & RepVGG structural reparam",
+					"Mobile hybrid ViTs & hardware latency lookups",
+					"Zero-copy ISP-to-NPU DMA frame buffers",
+					"Thermal throttling & dynamic frame skipping",
+				],
+				slug: "edge-computer-vision",
+			},
+			{
+				num: "20.9",
+				title: "Distributed Edge Intelligence",
+				summary:
+					"Early-exit confidence branching, DNN split computing across BLE/Wi-Fi bottlenecks, intermediate bottleneck compression and consensus gossip on ad-hoc IoT.",
+				topics: [
+					"Split inference cut-layer bottleneck trade-offs",
+					"BranchyNet entropy early exits & anytime latency",
+					"Lossy intermediate feature encoding",
+					"Decentralised consensus & stale neighbor states",
+				],
+				slug: "distributed-edge-intelligence",
+			},
+			{
+				num: "20.10",
+				title: "Federated Learning",
+				summary:
+					"FedAvg weighted objective convergence, non-IID client drift bounds, FedProx/SCAFFOLD variance control, communication compression and Straggler selection bias.",
+				topics: [
+					"FedAvg synchronous rounds & convergence rates",
+					"Non-IID label skew & client drift divergence",
+					"FedProx proximal & SCAFFOLD control variates",
+					"Gradient sparsification & partial participation bias",
+				],
+				slug: "federated-learning",
+			},
+			{
+				num: "20.11",
+				title: "Edge–Cloud Orchestration",
+				summary:
+					"Cascaded confidence routing between tiny edge models and cloud LLMs, OTA atomic shadow updates, degraded offline fallbacks and telemetry bandwidth budgeting.",
+				topics: [
+					"Edge-cloud confidence cascades & tail latency",
+					"Atomic A/B OTA firmware & model rollbacks",
+					"Intermittent backhaul buffering & sync queues",
+					"Cost-accuracy Pareto routing under SLA",
+				],
+				slug: "edge-cloud-orchestration",
+			},
+			{
+				num: "20.12",
+				title: "Real-Time Sensor Processing",
+				summary:
+					"Interrupt ring buffers, DMA double buffering, fixed-window CMSIS-DSP FFT features, worst-case execution time (WCET) bounds and deterministic scheduling.",
+				topics: [
+					"Lock-free ring buffers & ping-pong DMA",
+					"Integer CMSIS-DSP FFT & Mel filterbanks",
+					"Real-time RMS/EDF deadline schedulability",
+					"Sensor fault detection & hardware watchdog timing",
+				],
+				slug: "real-time-sensor-processing",
+			},
+			{
+				num: "20.13",
+				title: "Hardware Benchmarking and Power Efficiency",
+				summary:
+					"MLPerf Tiny/Edge closed vs open rules, INA219 shunt power integration, TOPS/W utilisation myths, thermal steady-state throttling and latency percentiles.",
+				topics: [
+					"MLPerf Tiny/Edge single-stream & offline rules",
+					"Sub-millisecond rail shunt power integration",
+					"Nominal TOPS vs real DRAM-bound utilisation",
+					"Thermal steady-state p99 tail degradation",
+				],
+				slug: "hardware-benchmarking-power-efficiency",
+			},
+		],
+	},
+	{
+		part: 21,
+		id: "mlops-llmops-production",
+		name: "MLOps, LLMOps & Production AI",
+		short: "OPS",
+		blurb:
+			"Lakehouse ETL, content-addressed lineage, online/offline feature stores, experiment reproducibility, registries, CI/CD shadow canaries, drift alerts, Kubernetes serving and LLMOps observability.",
+		lectures: [
+			{
+				num: "21.1",
+				title: "Data Engineering for AI",
+				summary:
+					"Columnar Parquet/Arrow layouts, streaming vs batch Kappa architectures, Great Expectations schema contracts, point-in-time joins and leakage prevention.",
+				topics: [
+					"Arrow/Parquet columnar I/O & vectorised scans",
+					"Schema evolution & data-quality gate contracts",
+					"Point-in-time asymmetric temporal joins",
+					"Deduplication, PII scrubbing & shard shuffling",
+				],
+				slug: "data-engineering-for-ai",
+			},
+			{
+				num: "21.2",
+				title: "Data Versioning and Lineage",
+				summary:
+					"Content-addressed hashing (DVC/LakeFS), copy-on-write zero-copy branching, immutable dataset snapshots, provenance DAGs and reproducible rollback.",
+				topics: [
+					"Merkle content-addressed immutable datasets",
+					"LakeFS Git-like branching over object stores",
+					"End-to-end data-to-artifact provenance DAG",
+					"GDPR erasure vs immutable lineage conflicts",
+				],
+				slug: "data-versioning-lineage",
+			},
+			{
+				num: "21.3",
+				title: "Feature Stores",
+				summary:
+					"Offline-online parity guarantees, point-in-time correct backfill joins, streaming Redis/DynamoDB hydration, on-demand transformations and staleness SLAs.",
+				topics: [
+					"Training-serving skew prevention by design",
+					"Point-in-time ASOF backfill semantics",
+					"Streaming aggregation & low-latency online stores",
+					"Feature discovery, ownership & TTL eviction",
+				],
+				slug: "feature-stores",
+			},
+			{
+				num: "21.4",
+				title: "Experiment Tracking",
+				summary:
+					"Deterministic PRNG seeding across workers, metric/hyperparameter logging schemas, git-SHA + container digests and statistically sound multi-seed comparisons.",
+				topics: [
+					"Seeds, hardware nondeterminism & container digests",
+					"Structured artifact & checkpoint lineage tracking",
+					"Multi-seed error bars vs single-run p-hacking",
+					"Hyperparameter sweeps & search-space auditing",
+				],
+				slug: "experiment-tracking",
+			},
+			{
+				num: "21.5",
+				title: "Model Registries",
+				summary:
+					"Stage promotion state machines, immutable signatures, Model Cards & Datasheet attachments, backward schema validation and instant canary rollback.",
+				topics: [
+					"Staging/canary/production promotion gates",
+					"Signed SafeTensors weights & SBOM metadata",
+					"Model Cards & benchmark regression gates",
+					"Multi-version side-by-side rollback guarantees",
+				],
+				slug: "model-registries",
+			},
+			{
+				num: "21.6",
+				title: "Training Pipelines",
+				summary:
+					"Idempotent DAG orchestration (Kubeflow/Airflow/Metaflow), spot-instance elastic checkpointing, dynamic caching and automated data-validation halts.",
+				topics: [
+					"Idempotent DAGs, retries & content-hash caching",
+					"Elastic spot preemption & async checkpoints",
+					"Automated CT triggers & backpressure throttling",
+					"Pipeline debugging & cost-per-run attribution",
+				],
+				slug: "training-pipelines",
+			},
+			{
+				num: "21.7",
+				title: "Continuous Integration and Deployment for AI",
+				summary:
+					"ML-specific test pyramids (data tests, invariance tests, directional tests), shadow traffic mirroring, multi-armed canary rollouts and sequential abort gates.",
+				topics: [
+					"Behavioural invariance & slice regression suites",
+					"Dark-launch shadow traffic evaluation",
+					"Canary weight ramping & automated SLO rollback",
+					"Deterministic golden-dataset smoke gates",
+				],
+				slug: "ci-cd-for-ai",
+			},
+			{
+				num: "21.8",
+				title: "Model Monitoring",
+				summary:
+					"Latency/throughput SLIs, delayed-label outcome tracking, proxy confidence/entropy signals, slice performance regressions and alert fatigue deduplication.",
+				topics: [
+					"Operational SLIs vs ML quality degradation",
+					"Delayed ground-truth feedback gaps",
+					"Subgroup slice monitoring & hidden regressions",
+					"Runbook-backed alert thresholds",
+				],
+				slug: "model-monitoring",
+			},
+			{
+				num: "21.9",
+				title: "Data Drift and Concept Drift",
+				summary:
+					"Covariate, prior and concept shift decomposition; PSI, KS, Wasserstein and MMD multivariate tests; label-free BBSE shift estimation and ADWIN/DDM streams.",
+				topics: [
+					"Covariate P(X) vs label P(Y) vs concept P(Y|X)",
+					"PSI, KS, Wasserstein & kernel MMD statistics",
+					"BBSE confusion-matrix label-shift estimation",
+					"Streaming ADWIN adaptive window triggers",
+				],
+				slug: "data-drift-concept-drift",
+			},
+			{
+				num: "21.10",
+				title: "Model Serving and Kubernetes",
+				summary:
+					"Dynamic micro-batching queuing theory, KServe/Triton multi-model multiplexing, GPU MIG slicing, HPA custom queue-depth scaling and cold-start mitigation.",
+				topics: [
+					"Dynamic batching latency-throughput trade-offs",
+					"Kubernetes GPU scheduling, MIG & time-slicing",
+					"Queue-depth autoscaling & cold-start caches",
+					"gRPC streaming & graceful pod draining",
+				],
+				slug: "model-serving-kubernetes",
+			},
+			{
+				num: "21.11",
+				title: "Distributed AI Infrastructure",
+				summary:
+					"3D parallelism (DP, TP, PP) communication volumes, Ring-AllReduce bandwidth laws, NCCL NVLink/RDMA interconnects, ZeRO sharding and elastic fault recovery.",
+				topics: [
+					"Data, Tensor & Pipeline bubble-fraction scaling",
+					"Ring-AllReduce & ZeRO-1/2/3 memory maths",
+					"InfiniBand/RoCE topology & straggler barriers",
+					"Checkpoint recovery & elastic GPU pools",
+				],
+				slug: "distributed-ai-infrastructure",
+			},
+			{
+				num: "21.12",
+				title: "LLMOps",
+				summary:
+					"Prompt version governance, vLLM PagedAttention KV block allocation, prefix-cache routing, multi-LoRA S-LoRA batching and cost-quality model cascades.",
+				topics: [
+					"PagedAttention & continuous iteration batching",
+					"Prefix KV sharing & semantic prompt caches",
+					"Prompt template versioning & regression evals",
+					"Multi-LoRA serving & fallback router cascades",
+				],
+				slug: "llmops",
+			},
+			{
+				num: "21.13",
+				title: "Production RAG Evaluation",
+				summary:
+					"RAG triad metrics (context precision/recall, faithfulness, relevance), counterfactual retrieval ablations, chunking sensitivity sweeps and online telemetry attribution.",
+				topics: [
+					"Retrieval Hit@K, MRR & NDCG vs generation attribution",
+					"Faithfulness, groundedness & claim NLI scoring",
+					"Hybrid BM25+dense chunk-size sweep optimisation",
+					"Online user citation clicks & stale-index audits",
+				],
+				slug: "production-rag-evaluation",
+			},
+			{
+				num: "21.14",
+				title: "AI System Reliability and Observability",
+				summary:
+					"OpenTelemetry distributed LLM spans, token-time budgets, circuit breakers and semantic fallback chains, error budgets and blameless post-mortems.",
+				topics: [
+					"OpenTelemetry trace spans across agent/RAG hops",
+					"Time-to-First-Token vs Inter-Token SLA budgets",
+					"Circuit breakers, retries & graceful degradation",
+					"AI incident post-mortems & error-budget burn",
+				],
+				slug: "ai-reliability-observability",
+			},
+		],
+	},
+	{
+		part: 22,
+		id: "llm-reasoning-agentic-systems",
+		name: "Advanced LLM Reasoning & Agentic Systems",
+		short: "SYS",
+		blurb:
+			"Long-context RoPE/Ring Attention, RLVR reasoning models, test-time compute scaling, CFG constrained decoding, multi-stage reranking, Agentic RAG, MCP, A2A and coding/browser agents.",
+		lectures: [
+			{
+				num: "22.1",
+				title: "Long-Context Architectures",
+				summary:
+					"RoPE frequency extension (YaRN/NTK), Ring Attention distributed KV communication, Infini-attention/Mamba state compression and Needle-in-a-Haystack lost-in-middle.",
+				topics: [
+					"RoPE phase wavelength & YaRN context extension",
+					"Ring Attention overlapping KV communication",
+					"Linear attention, Mamba SSMs & hybrid caches",
+					"RULER / Lost-in-the-Middle attention decay",
+				],
+				slug: "long-context-architectures",
+			},
+			{
+				num: "22.2",
+				title: "Advanced Reasoning Models",
+				summary:
+					"Outcome vs Process Reward Models, GRPO verifiable RL without value critics, latent backtracking and emergent verification tokens.",
+				topics: [
+					"Outcome vs Process Reward supervision",
+					"GRPO group-relative advantage optimisation",
+					"Emergent self-correction & aha backtracking",
+					"Overthinking failure & reward hacking limits",
+				],
+				slug: "advanced-reasoning-models",
+			},
+			{
+				num: "22.3",
+				title: "Test-Time Computation",
+				summary:
+					"Best-of-N verifier scaling, majority self-consistency, Tree-of-Thoughts lookahead MCTS and optimal compute allocation between model size vs inference tokens.",
+				topics: [
+					"Sequential vs parallel test-time compute budgets",
+					"Best-of-N, weighted voting & PRM beam search",
+					"MCTS verifier-guided tree expansion",
+					"Compute-optimal inference vs pretraining frontier",
+				],
+				slug: "test-time-computation",
+			},
+			{
+				num: "22.4",
+				title: "Structured Output and Constrained Decoding",
+				summary:
+					"Deterministic finite-state regex compilation, context-free pushdown grammar masks (XGrammar/Outlines), zero-overhead bitmask caches and token-healing pitfalls.",
+				topics: [
+					"FSM & Earley/PDA context-free token masks",
+					"Precomputed adaptive grammar bitmask caching",
+					"BPE token boundary healing & schema skew",
+					"Reasoning degradation under strict JSON forcing",
+				],
+				slug: "structured-output-constrained-decoding",
+			},
+			{
+				num: "22.5",
+				title: "Advanced Retrieval and Reranking",
+				summary:
+					"Bi-encoder vs ColBERT late-interaction MaxSim, cross-encoder listwise rerankers, Reciprocal Rank Fusion (RRF), HyDE query rewriting and learned SPLADE sparsity.",
+				topics: [
+					"ColBERT late interaction MaxSim complexity",
+					"Cross-encoder pairwise/listwise distillers",
+					"SPLADE learned lexical expansion & RRF",
+					"HyDE hypothetical document drift failure modes",
+				],
+				slug: "advanced-retrieval-reranking",
+			},
+			{
+				num: "22.6",
+				title: "Agentic RAG",
+				summary:
+					"Self-Reflective adaptive retrieval routing (Self-RAG), query decomposition trees, corrective web fallback (CRAG) and multi-hop evidence stopping criteria.",
+				topics: [
+					"Self-RAG reflection tokens & adaptive skip",
+					"Iterative query decomposition & sub-answering",
+					"Corrective CRAG grading & web fallback routing",
+					"Context budget saturation & infinite loops",
+				],
+				slug: "agentic-rag",
+			},
+			{
+				num: "22.7",
+				title: "Model Context Protocol",
+				summary:
+					"JSON-RPC 2.0 client-host-server isolation, Resources/Tools/Prompts primitives, capability negotiation, least-privilege human approval and stdio/SSE transport.",
+				topics: [
+					"MCP Host–Client–Server capability lifecycle",
+					"Resources, Tools & Prompts schema contracts",
+					"Least-privilege scoping & sampling consent",
+					"Tool poisoning & dynamic rug-pull mitigations",
+				],
+				slug: "model-context-protocol",
+			},
+			{
+				num: "22.8",
+				title: "Agent-to-Agent Communication",
+				summary:
+					"Agent Cards capability discovery, asynchronous task state machines, semantic contract schemas, idempotency tokens and deadlock/cycle prevention.",
+				topics: [
+					"Discovery Agent Cards & capability routing",
+					"Asynchronous task artifacts & SSE state streams",
+					"Idempotency keys & timeout escalation contracts",
+					"Cyclic delegation & runaway token cascades",
+				],
+				slug: "agent-to-agent-communication",
+			},
+			{
+				num: "22.9",
+				title: "Autonomous Workflow Orchestration",
+				summary:
+					"Deterministic state-graph workflows vs dynamic planner agents, durable execution event logs, human-in-the-loop interrupts and compensatory sagas.",
+				topics: [
+					"State-machine graphs vs free-form planners",
+					"Durable checkpoint replay & idempotent tools",
+					"Human-in-the-loop approvals & pause-resume",
+					"Saga compensation & bounded blast radius",
+				],
+				slug: "autonomous-workflow-orchestration",
+			},
+			{
+				num: "22.10",
+				title: "Computer-Use and Browser Agents",
+				summary:
+					"Hybrid DOM-accessibility vs pure pixel grounding, coordinate calibration, action-verification loops, dynamic latency waits and indirect prompt injection defences.",
+				topics: [
+					"Accessibility tree vs Set-of-Mark pixel grounding",
+					"Click/type coordinate error & rollback verification",
+					"Partial page loads & non-deterministic UI state",
+					"Untrusted webpage indirect injection isolation",
+				],
+				slug: "computer-use-browser-agents",
+			},
+			{
+				num: "22.11",
+				title: "Code-Generation Agents",
+				summary:
+					"Repository AST/graph localisation, isolated container test harnesses, compiler-error reflection loops, SWE-bench execution evaluation and patch minimality.",
+				topics: [
+					"AST dependency graphs & symbol localisation",
+					"Sandboxed test-runner execution & diff repair",
+					"Feedback-driven localisation vs syntax hallucinations",
+					"SWE-bench verification & test-gaming risks",
+				],
+				slug: "code-generation-agents",
+			},
+			{
+				num: "22.12",
+				title: "Multi-Agent Coordination and Benchmarking",
+				summary:
+					"Debate vs hierarchical supervisor topologies, communication topology scaling costs, emergent sycophancy/collusion and reproducible trace-level evaluation.",
+				topics: [
+					"Hierarchical, debate & swarm coordination graphs",
+					"Token amplification O(k^2) vs marginal accuracy",
+					"Error-propagation cascades & groupthink",
+					"Trajectory-level Pass@k & cost-normalized eval",
+				],
+				slug: "multi-agent-coordination-benchmarking",
+			},
+		],
+	},
+	{
+		part: 23,
+		id: "ai-security-privacy-trust",
+		name: "AI Security, Privacy & Trustworthy AI",
+		short: "SEC",
+		blurb:
+			"Controlled defensive security: threat-model adversarial bounds, poisoning/backdoor defences, extraction/membership privacy, differential privacy, MPC/HE, supply-chain security, LLM security and verification.",
+		lectures: [
+			{
+				num: "23.1",
+				title: "Adversarial Machine Learning",
+				summary:
+					"Norm-bounded threat models (L_inf/L_2), gradient masking evaluation fallacies, PGD/AutoAttack stress testing, PGD adversarial training and TRADES tradeoffs.",
+				topics: [
+					"Threat models & Lp perturbation bounds",
+					"Gradient obfuscation pitfalls & BPDA checks",
+					"Madry min-max adversarial training & TRADES",
+					"Standard vs robust accuracy tradeoff geometry",
+				],
+				slug: "adversarial-machine-learning",
+			},
+			{
+				num: "23.2",
+				title: "Data Poisoning and Defensive Strategies",
+				summary:
+					"Availability vs integrity poisoning taxonomies, influence-function anomaly detection, spectral signature outlier removal and certified subsample aggregation (DPA).",
+				topics: [
+					"Availability, label-flip & clean-label models",
+					"Spectral covariate clustering & activation defences",
+					"Robust Huber/trimmed-mean aggregation rules",
+					"Certified subsample partitioning (DPA)",
+				],
+				slug: "data-poisoning-defences",
+			},
+			{
+				num: "23.3",
+				title: "Backdoor Detection and Mitigation",
+				summary:
+					"Trigger activation clustering, Neural Cleanse reverse-engineered trigger norms, Fine-Pruning dormant neurons and randomized smoothing trigger suppression.",
+				topics: [
+					"Trigger anomaly norms & Neural Cleanse index",
+					"Latent activation clustering & STRIP entropy checks",
+					"Fine-pruning & unlearning weight regularisation",
+					"Dynamic semantic triggers & stealth limits",
+				],
+				slug: "backdoor-detection-mitigation",
+			},
+			{
+				num: "23.4",
+				title: "Model Extraction Risks and Protection",
+				summary:
+					"API query boundary probing threat models, rate-limiting & differential output perturbation, active cryptographic model watermarking and ownership verification.",
+				topics: [
+					"Query-budget functionality & parameter leakage",
+					"Defensive API throttling, rounding & OOD detection",
+					"Radioactive data & cryptographic watermarking",
+					"Evasion of watermarks via fine-tuning/distillation",
+				],
+				slug: "model-extraction-protection",
+			},
+			{
+				num: "23.5",
+				title: "Membership Inference and Privacy Evaluation",
+				summary:
+					"Sablayrolles Bayes-optimal likelihood tests, LiRA calibrated per-example attack evaluation, Canary exposure metrics and overfitting vs memorisation decoupling.",
+				topics: [
+					"Bayes-optimal membership likelihood ratio (LiRA)",
+					"Shadow model calibration & TPR at low FPR",
+					"Exact training-data memorisation & canary audits",
+					"Generalisation gap vs per-point privacy risk",
+				],
+				slug: "membership-inference-privacy",
+			},
+			{
+				num: "23.6",
+				title: "Differential Privacy",
+				summary:
+					"(epsilon, delta)-DP formal bounds, Laplace & Gaussian sensitivity calibration, Rényi DP moments accountant, DP-SGD per-sample clipping and privacy-utility Pareto fronts.",
+				topics: [
+					"(epsilon, delta)-DP, post-processing & composition",
+					"Gaussian sensitivity calibration & Rényi accountant",
+					"DP-SGD per-sample clipping & batch noise scaling",
+					"Subgroup utility disparities under tight budgets",
+				],
+				slug: "differential-privacy",
+			},
+			{
+				num: "23.7",
+				title: "Privacy-Preserving Machine Learning",
+				summary:
+					"Additive secret sharing (MPC), BFV/CKKS levelled homomorphic encryption noise budgets, Trusted Execution Environments (TEEs) and hybrid cryptographic inference.",
+				topics: [
+					"Secret-sharing MPC multiplication triples",
+					"CKKS approximate FHE multiplicative depth & packing",
+					"Hardware TEE attestation & side-channel surfaces",
+					"Orders-of-magnitude latency vs cryptographic security",
+				],
+				slug: "privacy-preserving-ml",
+			},
+			{
+				num: "23.8",
+				title: "Secure Federated Learning",
+				summary:
+					"Bonawitz pairwise masked secure aggregation, dropout resilience, coordinate-wise median/Krum Byzantine filtering and gradient-inversion leakage defences.",
+				topics: [
+					"Pairwise Diffie–Hellman masked Secure Aggregation",
+					"Krum, trimmed mean & norm-bounding Byzantine rules",
+					"Deep Leakage from Gradients & batch-size bounds",
+					"Sybil poisoning vs DP-FedAvg combinations",
+				],
+				slug: "secure-federated-learning",
+			},
+			{
+				num: "23.9",
+				title: "AI Supply-Chain Security",
+				summary:
+					"Pickle arbitrary code execution vulnerabilities, SafeTensors zero-copy safety, HuggingFace hub provenance signing (Sigstore), dependency SBOMs and LoRA weight audits.",
+				topics: [
+					"Pickle deserialisation flaws vs SafeTensors layout",
+					"Model weight signing, SHA256 digests & Sigstore",
+					"AI-BOMs for datasets, tokenisers & base checkpoints",
+					"Untrusted third-party adapter/YAML execution risks",
+				],
+				slug: "ai-supply-chain-security",
+			},
+			{
+				num: "23.10",
+				title: "LLM Application Security",
+				summary:
+					"OWASP LLM Top 10 defensive controls, dual-LLM privilege separation, indirect RAG injection delimiters, output sanitisation against XSS/SQLi and tool-call policy sandboxing.",
+				topics: [
+					"Control-plane vs data-plane instruction hierarchy",
+					"Indirect injection isolation & dual-LLM privilege split",
+					"Strict parameterised tool validation & SSRF blocks",
+					"Telemetry redaction, PII filters & budget caps",
+				],
+				slug: "llm-application-security",
+			},
+			{
+				num: "23.11",
+				title: "Fairness and Responsible AI Auditing",
+				summary:
+					"Statistical parity vs equalised odds vs calibration impossibility, intersectional subgroup slicing, algorithmic recourse counterfactuals and EU AI Act/NIST RMF documentation.",
+				topics: [
+					"Chouldechova impossibility & group vs individual metrics",
+					"Intersectional subgroup error & FNR gap audits",
+					"Actionable algorithmic recourse & feasibility costs",
+					"Risk tiers, model cards & continuous governance",
+				],
+				slug: "fairness-responsible-ai-auditing",
+			},
+			{
+				num: "23.12",
+				title: "Robustness Verification and Testing",
+				summary:
+					"Interval Bound Propagation (IBP), CROWN linear relaxation bounds, α,β-CROWN branch-and-bound certificates and randomised smoothing probabilistic L2 radii.",
+				topics: [
+					"Interval Bound Propagation (IBP) wrapping explosion",
+					"CROWN linear upper/lower relaxation envelopes",
+					"alpha-beta-CROWN branch-and-bound completeness",
+					"Cohen Gaussian randomised smoothing certified L2 radius",
+				],
+				slug: "robustness-verification-testing",
+			},
+		],
+	},
+	{
+		part: 24,
+		id: "ai-for-science-engineering",
+		name: "AI for Science & Engineering",
+		short: "SCI",
+		blurb:
+			"Physics-informed PDEs, Fourier/DeepONet operators, differentiable physics simulators, active surrogates, molecular SE(3) graphs, AlphaFold, drug discovery, climate and scientific inverse problems.",
+		lectures: [
+			{
+				num: "24.1",
+				title: "Physics-Informed Neural Networks",
+				summary:
+					"Collocation automatic differentiation residuals, soft vs exact distance-function boundary conditions, NTK gradient stiffness balancing and causal temporal loss weighting.",
+				topics: [
+					"Strong-form PDE collocation via higher-order autograd",
+					"Hard vs soft Dirichlet/Neumann boundary imposition",
+					"NTK eigenvalue stiffness & dynamic loss weighting",
+					"Causal sequential weighting for chaotic PDEs",
+				],
+				slug: "physics-informed-neural-networks",
+			},
+			{
+				num: "24.2",
+				title: "Neural Operators",
+				summary:
+					"Resolution-independent Banach space mappings, DeepONet branch-trunk universal theorem, Fourier Neural Operators (FNO) spectral convolutions and geometry-aware U-NO.",
+				topics: [
+					"Infinite-dimensional operator approximation theorem",
+					"DeepONet branch-trunk inner product architecture",
+					"Fourier Neural Operator global spectral truncation",
+					"Discretisation invariance & aliasing errors",
+				],
+				slug: "neural-operators",
+			},
+			{
+				num: "24.3",
+				title: "Differentiable Simulation",
+				summary:
+					"Discrete adjoint state equations vs reverse-mode tape, implicit contact/collision differentiation, neural ODE sensitivity and chaotic trajectory gradient explosion.",
+				topics: [
+					"Continuous vs discrete adjoint sensitivity equations",
+					"Linear-complementarity contact physics gradients",
+					"Stiff solver stability & gradient clipping in chaos",
+					"Hybrid simulator-plus-residual correction loops",
+				],
+				slug: "differentiable-simulation",
+			},
+			{
+				num: "24.4",
+				title: "Surrogate Modelling",
+				summary:
+					"Latin hypercube space-filling designs, Kriging/GP co-kriging multifidelity models, active expected-improvement queries and out-of-hull extrapolation failure warnings.",
+				topics: [
+					"Space-filling Sobol & Latin hypercube DoE designs",
+					"Multi-fidelity autoregressive GP co-kriging",
+					"Active infilling via EI & integrated variance",
+					"Extrapolation errors & physics sanity constraints",
+				],
+				slug: "surrogate-modelling",
+			},
+			{
+				num: "24.5",
+				title: "AI for Molecular Discovery",
+				summary:
+					"E(3)/SE(3) equivariant irreducible representations (SchNet/NequIP/MACE), SMILES/SELFIES validity, force-field energy conservation and equivariant diffusion.",
+				topics: [
+					"Canonical SMILES vs SELFIES vs 3D point graphs",
+					"E(3)/SE(3) scalarisation vs tensor-product equivariance",
+					"Conservative energy forces F = -grad E invariants",
+					"Equivariant molecular diffusion & validity checks",
+				],
+				slug: "ai-molecular-discovery",
+			},
+			{
+				num: "24.6",
+				title: "Protein Structure Prediction",
+				summary:
+					"MSA evolutionary co-variation, Evoformer triangle multiplicative attention updates, Invariant Point Attention (IPA) SE(3) frames and AlphaFold3 diffusion refinement.",
+				topics: [
+					"Co-evolutionary couplings & MSA representations",
+					"Evoformer triangle inequality & axial updates",
+					"Invariant Point Attention & FAPE frame loss",
+					"Multi-chain complexes, disordered loops & pLDDT",
+				],
+				slug: "protein-structure-prediction",
+			},
+			{
+				num: "24.7",
+				title: "AI in Drug Discovery",
+				summary:
+					"Scaffold-split leak prevention, ADMET multi-task uncertainty, structure-based docking/EquiBind vs physics-based FEP and synthetic accessibility filters.",
+				topics: [
+					"Scaffold & time-split benchmarks vs random leaks",
+					"Pocket-conditioned 3D ligand generation & scoring",
+					"Multi-parameter ADMET Pareto optimisation",
+					"Synthesizability (SA/retro) & wet-lab attrition",
+				],
+				slug: "ai-drug-discovery",
+			},
+			{
+				num: "24.8",
+				title: "Computational Biology",
+				summary:
+					"Single-cell RNA-seq batch correction & VAE latent atlases, scGPT foundation transformers, spatial transcriptomics graphs and CRISPR perturbation prediction.",
+				topics: [
+					"NB/ZINB count noise & scVI variational autoencoders",
+					"Gene-regulatory network causal inference from scRNA",
+					"Single-cell perturbation generalisation limits",
+					"Protein/DNA language models & motif discovery",
+				],
+				slug: "computational-biology",
+			},
+			{
+				num: "24.9",
+				title: "AI for Climate Modelling",
+				summary:
+					"GraphCast icosahedral mesh message passing, FourCastNet spherical harmonics, physical conservation constraints (mass/energy) and long-horizon rollouts without blow-up.",
+				topics: [
+					"Spherical grid distortion vs icosahedral meshes",
+					"Autoregressive pushforward stability & spectral blur",
+					"Mass, energy & divergence physical constraints",
+					"Downscaling, ENSO tipping points & extremes calibration",
+				],
+				slug: "ai-climate-modelling",
+			},
+			{
+				num: "24.10",
+				title: "AI for Digital Twins",
+				summary:
+					"Proper Orthogonal Decomposition reduced-order bases, Kalman state data assimilation, bidirectional telemetry synchronisation and predictive scenario control.",
+				topics: [
+					"POD/autoencoder non-linear reduced-order models",
+					"Ensemble Kalman data assimilation into twins",
+					"Live closed-loop telemetry latency & calibration drift",
+					"Uncertainty propagation across coupled subsystems",
+				],
+				slug: "ai-digital-twins",
+			},
+			{
+				num: "24.11",
+				title: "Scientific Inverse Problems",
+				summary:
+					"Hadamard ill-posedness, Tikhonov vs Plug-and-Play (PnP) proximal priors, Diffusion Posterior Sampling (DPS) and CT/MRI Radon measurement consistency.",
+				topics: [
+					"Hadamard instability & singular-value amplification",
+					"Plug-and-Play ADMM with denoiser priors",
+					"Diffusion Posterior Sampling likelihood guidance",
+					"Measurement hallucination & null-space consistency",
+				],
+				slug: "scientific-inverse-problems",
+			},
+			{
+				num: "24.12",
+				title: "Automated Scientific Discovery",
+				summary:
+					"Symbolic regression (PySR/genetic trees), closed-loop Bayesian active robotics laboratories, hypothesis falsification cycles and verification against spurious discoveries.",
+				topics: [
+					"Dimensional analysis & symbolic Pareto equations",
+					"Closed-loop autonomous experimental planning",
+					"Out-of-sample hypothesis falsification protocols",
+					"Benchmark reproducibility & robot calibration drift",
+				],
+				slug: "automated-scientific-discovery",
+			},
+		],
+	},
+	{
+		part: 25,
+		id: "alternative-ai-paradigms",
+		name: "Alternative AI Paradigms & Computational Intelligence",
+		short: "ALT",
+		blurb:
+			"Fuzzy Mamdani/TSK inference, evolutionary/CMA-ES search, genetic programming, PSO/ACO swarms, immune metaphors, neuro-symbolic/ILP reasoning, echo-state reservoirs, SNNs, neuromorphic chips and QML.",
+		lectures: [
+			{
+				num: "25.1",
+				title: "Fuzzy Logic and Fuzzy Inference",
+				summary:
+					"Fuzzy membership sets, T-norms/S-conorms, Mamdani min-max centroid defuzzification, Takagi–Sugeno–Kang affine rules and ANFIS hybrid gradient-least-squares tuning.",
+				topics: [
+					"Fuzzy sets, T-norms & extension principle",
+					"Mamdani centroid defuzzification maths",
+					"Takagi–Sugeno–Kang universal approximation rules",
+					"ANFIS hybrid LSE-backprop curse of dimensionality",
+				],
+				slug: "fuzzy-logic-inference",
+			},
+			{
+				num: "25.2",
+				title: "Evolutionary Computation",
+				summary:
+					"Schema theorem & epistasis, NSGA-II non-dominated crowding sort, Natural Evolution Strategies (NES), MAP-Elites quality-diversity and CMA-ES covariance adaptation.",
+				topics: [
+					"Selection pressure, schema bounds & epistasis",
+					"CMA-ES isotropic path covariance adaptation",
+					"MAP-Elites behavioral archive quality-diversity",
+					"Surrogate-assisted expensive black-box search",
+				],
+				slug: "evolutionary-computation",
+			},
+			{
+				num: "25.3",
+				title: "Genetic Programming",
+				summary:
+					"Lisp/AST expression trees, strongly typed subtree crossover, parsimony bloat control, semantic geometric crossover and Cartesian GP / symbolic law recovery.",
+				topics: [
+					"AST subtree crossover & mutation closure",
+					"Intron bloat growth & Lexicase selection",
+					"Semantic backpropagation geometric operators",
+					"Symbolic regression vs neural overparameterisation",
+				],
+				slug: "genetic-programming",
+			},
+			{
+				num: "25.4",
+				title: "Swarm Intelligence",
+				summary:
+					"Particle Swarm Optimisation (PSO) eigenvalue stability bounds, Ant Colony pheromone evaporation/ACAS, artificial bee colonies and stigmergic convergence guarantees.",
+				topics: [
+					"PSO Clerc constriction coefficient stability",
+					"Ant Colony Optimization transition & pheromone decay",
+					"Exploration-exploitation premature convergence cure",
+					"Hybrid discrete routing & scheduling benchmarks",
+				],
+				slug: "swarm-intelligence",
+			},
+			{
+				num: "25.5",
+				title: "Artificial Immune Systems",
+				summary:
+					"Clonal selection hypermutation, negative selection r-contiguous detector holes, danger-theory Dendritic Cell signals and critical comparison vs modern density estimators.",
+				topics: [
+					"Clonal affinity maturation & inverse mutation",
+					"Negative selection & high-dim detector holes",
+					"Danger theory & artificial immune networks",
+					"Objective limitations vs modern anomaly detectors",
+				],
+				slug: "artificial-immune-systems",
+			},
+			{
+				num: "25.6",
+				title: "Neuro-Symbolic AI",
+				summary:
+					"Fuzzy Łukasiewicz Logic Tensor Networks, DeepProbLog exact weighted model counting, Scallop provenance semirings and differentiable rule satisfaction.",
+				topics: [
+					"Differentiable Łukasiewicz & product t-norm losses",
+					"DeepProbLog exact probabilistic circuit grounding",
+					"Scallop top-k proof provenance semirings",
+					"Shortcut satisfaction & grounding combinatorics",
+				],
+				slug: "neuro-symbolic-ai",
+			},
+			{
+				num: "25.7",
+				title: "Program Synthesis and Inductive Logic Programming",
+				summary:
+					"FOIL/Metagol inverse entailment, Popper generate-test-constrain ILP, SyGuS CEGIS counterexample loops and FlashFill/neuro-guided enumerative synthesis.",
+				topics: [
+					"Inverse entailment & Popper failure constraints",
+					"CEGIS counterexample-guided inductive synthesis",
+					"Observational equivalence top-down pruning",
+					"Neuro-guided beam search & noise tolerance",
+				],
+				slug: "program-synthesis-ilp",
+			},
+			{
+				num: "25.8",
+				title: "Reservoir Computing",
+				summary:
+					"Echo State Property & spectral radius rho(W) < 1, random nonlinear high-dim projection, ridge readout regression and Next-Generation Reservoir (NVAR) equivalence.",
+				topics: [
+					"Echo State Property & contractivity bounds",
+					"Fading memory, edge of chaos & ridge readout",
+					"Liquid State Machines on spike inputs",
+					"Next-Gen NVAR polynomial chaos forecasting",
+				],
+				slug: "reservoir-computing",
+			},
+			{
+				num: "25.9",
+				title: "Spiking Neural Networks",
+				summary:
+					"Leaky Integrate-and-Fire (LIF) membrane ODEs, rate/latency/TTFS spike coding, STDP Hebbian plasticity, surrogate gradients and ANN-to-SNN threshold calibration.",
+				topics: [
+					"LIF & Izhikevich continuous membrane dynamics",
+					"Temporal latency coding & STDP biological rules",
+					"Surrogate gradient BPTT through Dirac steps",
+					"ANN-to-SNN weight-threshold exact conversion",
+				],
+				slug: "spiking-neural-networks",
+			},
+			{
+				num: "25.10",
+				title: "Neuromorphic Computing",
+				summary:
+					"Event-based DVS cameras, Address-Event Representation (AER) asynchronous routing, Loihi/TrueNorth synaptic core SRAM layouts and sparse-event energy accounting.",
+				topics: [
+					"Asynchronous AER routing & DVS event streams",
+					"In-memory synaptic cores vs von Neumann stalls",
+					"Spiking SLAM, optical flow & keyword chips",
+					"Energy/OP benchmarks: sparse vs dense workloads",
+				],
+				slug: "neuromorphic-computing",
+			},
+			{
+				num: "25.11",
+				title: "Quantum Machine Learning",
+				summary:
+					"Hilbert qubit tensor spaces, unitary variational PQC circuits, parameter-shift exact gradients, Barren Plateau exponential gradient decay and quantum kernel dequantisation.",
+				topics: [
+					"Bloch sphere states, entanglement & gates",
+					"Parameter-shift rule vs finite differences",
+					"Barren Plateaus exponential variance collapse",
+					"Quantum kernel methods & classical dequantisation",
+				],
+				slug: "quantum-machine-learning",
+			},
+		],
+	},
+	{
+		part: 26,
+		id: "data-centric-adaptive-ai",
+		name: "Data-Centric, Adaptive & Automated AI",
+		short: "DCA",
+		blurb:
+			"Label noise & Confident Learning, active acquisition & weak supervision, long-tail/extreme class imbalance, semi-supervised & PU learning, continual replay, meta-learning, TTA and AutoML/NAS.",
+		lectures: [
+			{
+				num: "26.1",
+				title: "Data-Centric AI, Label Quality and Learning with Noisy Labels",
+				summary:
+					"Confident Learning joint noise matrices, Noise Transition matrices (Forward/T-revision), symmetric/loss noise-robust functions, Co-teaching and Shapley data valuation.",
+				topics: [
+					"Confident Learning out-of-sample joint count matrix",
+					"Noise-robust MAE/GCE vs CCE memorisation curves",
+					"Co-teaching small-loss peer disagreement filtering",
+					"Data Shapley & TracIn harmful-example pruning",
+				],
+				slug: "data-centric-noisy-labels",
+			},
+			{
+				num: "26.2",
+				title: "Active Learning and Weak Supervision",
+				summary:
+					"BALD mutual information acquisition, CoreSet/BADGE diverse gradient selection, Snorkel generative label models over noisy heuristics and cold-start failure modes.",
+				topics: [
+					"Uncertainty, BALD epistemic MI & BADGE diversity",
+					"Cold-start failure & batch-mode redundancy",
+					"Snorkel Ising generative weak-labelling factor graph",
+					"Slicing programmatic rules & abstain coverage",
+				],
+				slug: "active-learning-weak-supervision",
+			},
+			{
+				num: "26.3",
+				title: "Imbalanced Learning, Long-Tail Distributions and Rare Events",
+				summary:
+					"Logit-adjustment prior offsets, Class-Balanced effective number, Focal/LDAM margin losses, decoupled representation vs classifier re-training and PR-AUC rare-event pitfalls.",
+				topics: [
+					"Long-tail gradient dominance & logit adjustment",
+					"Effective number of samples & LDAM-DRW margins",
+					"Decoupled feature learning vs cRT balancing",
+					"SMOTE geometry traps & PR-AUC vs AUROC",
+				],
+				slug: "imbalanced-long-tail-learning",
+			},
+			{
+				num: "26.4",
+				title: "Semi-Supervised and Positive-Unlabelled Learning",
+				summary:
+					"Entropy minimisation, FixMatch confidence-thresholded pseudo-labels, MixMatch/Mean-Teacher consistency and Elkan–Noto/nnPU unbiased risk for PU data.",
+				topics: [
+					"Consistency regularisation & FixMatch thresholding",
+					"Confirmation bias & dynamic class debiasing",
+					"Elkan–Noto SCAR assumption & propensity weights",
+					"Non-negative nnPU unbiased empirical risk estimator",
+				],
+				slug: "semi-supervised-pu-learning",
+			},
+			{
+				num: "26.5",
+				title: "Continual and Lifelong Learning",
+				summary:
+					"Catastrophic forgetting plasticity-stability dilemma, EWC Fisher diagonal penalties, Experience Replay & DER++ distillation, LwF and task-free class-incremental LoRA/prompts.",
+				topics: [
+					"Plasticity–stability Hessian interference proof",
+					"Elastic Weight Consolidation Fisher information",
+					"Dark Experience Replay (DER++) & GEM constraints",
+					"Task-IL vs Class-IL & prompt-pool replay-free",
+				],
+				slug: "continual-lifelong-learning",
+			},
+			{
+				num: "26.6",
+				title: "Meta-Learning and Few-Shot Adaptation",
+				summary:
+					"Episodic bi-level MAML & implicit iMAML, Prototypical Euclidean/cosine metric embeddings, Relation Nets, ICL-as-implicit-gradient-descent and task-distribution overfitting.",
+				topics: [
+					"MAML bi-level Hessian-vector updates & FOMAML",
+					"Prototypical Networks Bregman cluster centroids",
+					"In-context transformer weights vs episodic adaptation",
+					"Meta-overfitting & cross-domain shift limits",
+				],
+				slug: "meta-learning-few-shot",
+			},
+			{
+				num: "26.7",
+				title: "Domain Generalisation, Distribution Shift and Test-Time Adaptation",
+				summary:
+					"Invariant Risk Minimisation (IRM) failures, Domain-Adversarial DANN, GroupDRO worst-group optimisation, Tent entropy-minimising Test-Time Adaptation and SAR anti-collapse.",
+				topics: [
+					"IRM invariance breakdown in non-linear regimes",
+					"Ben-David HΔH divergence & DANN adversarial bounds",
+					"GroupDRO minimax worst-subgroup risk bounds",
+					"Tent online BN adaptation & catastrophic collapse",
+				],
+				slug: "domain-generalisation-tta",
+			},
+			{
+				num: "26.8",
+				title: "AutoML, Hyperparameter Optimisation and Neural Architecture Search",
+				summary:
+					"TPE Parzen trees, Successive Halving & Hyperband budgets, BOHB multi-fidelity scaling, DARTS differentiable bilevel architecture cells and Zero-Cost/HW-NAS proxies.",
+				topics: [
+					"Bayesian GP-EI vs TPE vs Hyperband multi-fidelity",
+					"DARTS continuous softmax relaxation & skip collapse",
+					"Zero-shot SynFlow/NASWOT & latency LUT proxies",
+					"Hardware-aware Pareto NAS vs human baselines",
+				],
+				slug: "automl-hpo-nas",
+			},
+		],
+	},
 ];
