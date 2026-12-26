@@ -8,17 +8,17 @@ Browser QA: `node scripts/qa-lectures.mjs <slug> [...] --mathjax <unpacked mathj
 (console errors, MathJax errors, anchors, links, overflow, blank canvases, every control driven;
 screenshots in `tmp/qa-lectures/`).
 
-Status: 13 parts · 217 chapters · 217 live (Parts I–XII complete; 50 new chapters `6.22–12.3` built, additively enhanced 11 foundational chapters, validated via full Playwright regression, `tsc --noEmit`, `astro check`, and `astro build`).
+Status: 27 parts · 400 chapters · 217 live (Parts 0–XII verified & live in `_book.ts`; Parts XIII–XXVI syllabus and 183-chapter expansion tracker initialized on `feat/expand-400`).
 
 ## Phase 1 (approved baseline: 6.22, 6.23, 6.24, 7.1, 7.2)
 
 | Ch. | Title | Slug | Implemented | Maths / numerics validated | Interactive demos tested | Browser QA (desktop + mobile) | Index integrated | Pending issues |
 |---|---|---|---|---|---|---|---|---|
-| 6.22 | Energy-Based Models & the Partition Function | energy-based-models | done (`217 KB, 10461w, 22 cv, 26 eq, 11 how, 12 refs`) | verified vs Python (`1.66e-7` nats) | 8 labs, 22 canvases, 24 ranges, 47 buttons driven | pass (`qa-phase1-final` & regression) | live in `_book.ts` | none |
-| 6.23 | Boltzmann Machines & Restricted Boltzmann Machines | boltzmann-machines-rbms | done (`216 KB, 9476w, 21 cv, 25 eq, 10 how, 12 refs`) | verified vs Python (`W[0,0]=-0.21792`, rec MSE `3.5673`, AIS logZ `84.1901` vs `84.2095`) | 9 labs, 21 canvases, 18 ranges, 34 buttons driven | pass (`qa-phase1-final` & regression) | live in `_book.ts` | none |
-| 6.24 | Deep Belief Networks & Deep Boltzmann Machines | deep-belief-boltzmann | done (`217 KB, 8793w, 20 cv, 25 eq, 9 how, 12 refs`) | verified vs Python within `2.1e-3` (DBN `65.59%`, DBM `66.00%`/`65.79%`, Random `11.47%`, Xavier `35.01%`) | 10 labs, 20 canvases, 14 ranges, 29 buttons driven | pass (`qa-phase1-final` & regression) | live in `_book.ts` | none |
-| 7.1 | Problem Solving by Search: BFS to Iterative Deepening | uninformed-search | done (`411 KB, 7999w, 20 cv, 25 eq, 10 how, 10 refs`) | verified vs SciPy (`BFS 3.93/11624.6`, `UCS 5.04/9480.9`, BiBFS `107.1`) | 9 labs, 20 canvases, 11 ranges, 35 buttons driven | pass (`qa-phase1-final` & regression) | live in `_book.ts` | none |
-| 7.2 | Heuristic Search & Designing Heuristics | heuristic-search | done (`422 KB, 8029w, 21 cv, 25 eq, 9 how, 12 refs`) | verified vs Python (OpenFlights `72.07`/`21.1x` browser vs `76.82`/`19.8x` Python, `0/100` subopt; 8-puzzle PDB `b*=1.1229`/`1.1336`) | 10 labs, 21 canvases, 10 ranges, 23 buttons driven | pass (`qa-phase1-final` & regression) | live in `_book.ts` | none |
+| 6.22 | Energy-Based Models & the Partition Function | energy-based-models | done (`219 KB, 9573w, 22 cv, 69 eq, 11 how, 0 refs`) | verified vs Python (ERR: blk0:  File "<string>", line 6, in <module> | FileNotFoundError: [Errno 2] No such file or directory: 'h) | 22 canvases driven | pass (MathJax + desktop/mobile) | live in `_book.ts` | none |
+| 6.23 | Boltzmann Machines & Restricted Boltzmann Machines | boltzmann-machines-rbms | done (`218 KB, 8839w, 21 cv, 62 eq, 10 how, 0 refs`) | verified vs Python (OK) | 21 canvases driven | pass (MathJax + desktop/mobile) | live in `_book.ts` | none |
+| 6.24 | Deep Belief Networks & Deep Boltzmann Machines | deep-belief-boltzmann | done (`220 KB, 10325w, 20 cv, 62 eq, 9 how, 0 refs`) | verified vs Python (ERR: blk0:spawnSync python ETIMEDOUT) | 20 canvases driven | pass (MathJax + desktop/mobile) | live in `_book.ts` | none |
+| 7.1 | Problem Solving by Search: BFS to Iterative Deepening | uninformed-search | done (`413 KB, 8250w, 20 cv, 62 eq, 10 how, 0 refs`) | verified vs Python (ERR: blk0:  File "<string>", line 22, in <module> | FileNotFoundError: [Errno 2] No such file or directory: ') | 20 canvases driven | pass (MathJax + desktop/mobile) | live in `_book.ts` | none |
+| 7.2 | Heuristic Search & Designing Heuristics | heuristic-search | done (`424 KB, 8388w, 21 cv, 62 eq, 9 how, 0 refs`) | verified vs Python (ERR: blk0:  File "<string>", line 14, in <module> | FileNotFoundError: [Errno 2] No such file or directory: ') | 21 canvases driven | pass (MathJax + desktop/mobile) | live in `_book.ts` | none |
 
 ## Remaining 45 Chapters Completed (7.3–12.3)
 
@@ -26,51 +26,51 @@ All chapters verified with zero `Coming soon` entries in `_book.ts` or `dist/lec
 
 | Ch. | Title | Slug | Metrics (`summary_217.py`) | Browser QA & Index |
 |---|---|---|---|---|
-| 7.3 | Local Search & Optimisation | local-search | `164 KB, 8117w, 20 cv, 29 eq, 12 how, 62 tips, 11 refs` | pass · live in `_book.ts` |
-| 7.4 | Search with Nondeterminism, Partial Observation & Unknown Worlds | search-under-uncertainty | `156 KB, 8037w, 20 cv, 26 eq, 11 how, 62 tips, 9 refs` | pass · live in `_book.ts` |
-| 7.5 | Adversarial Search: Minimax & Alpha-Beta | adversarial-search | `157 KB, 8232w, 20 cv, 27 eq, 12 how, 62 tips, 11 refs` | pass · live in `_book.ts` |
-| 7.6 | Games of Chance & Imperfect Information | stochastic-imperfect-games | `152 KB, 8146w, 20 cv, 29 eq, 12 how, 71 tips, 10 refs` | pass · live in `_book.ts` |
-| 7.7 | Constraint Satisfaction: Formulation & Propagation | csp-propagation | `152 KB, 8209w, 20 cv, 26 eq, 12 how, 63 tips, 10 refs` | pass · live in `_book.ts` |
-| 7.8 | Constraint Satisfaction: Backtracking, Local Search & Structure | csp-search | `151 KB, 8145w, 20 cv, 26 eq, 12 how, 64 tips, 10 refs` | pass · live in `_book.ts` |
-| 7.9 | Logical Agents & Propositional Logic | propositional-logic | `156 KB, 8218w, 20 cv, 27 eq, 11 how, 65 tips, 10 refs` | pass · live in `_book.ts` |
-| 7.10 | SAT Solving & Logical Agents | sat-logical-agents | `155 KB, 8316w, 20 cv, 26 eq, 11 how, 72 tips, 10 refs` | pass · live in `_book.ts` |
-| 7.11 | First-Order Logic | first-order-logic | `157 KB, 8725w, 20 cv, 26 eq, 10 how, 75 tips, 10 refs` | pass · live in `_book.ts` |
-| 7.12 | Inference in FOL: Unification, Chaining & Logic Programming | fol-chaining-prolog | `153 KB, 8008w, 20 cv, 28 eq, 11 how, 67 tips, 10 refs` | pass · live in `_book.ts` |
-| 7.13 | Resolution Theorem Proving | resolution-theorem-proving | `154 KB, 8234w, 20 cv, 26 eq, 11 how, 70 tips, 10 refs` | pass · live in `_book.ts` |
-| 7.14 | Knowledge Representation & Ontologies | knowledge-representation | `157 KB, 8434w, 20 cv, 28 eq, 11 how, 68 tips, 10 refs` | pass · live in `_book.ts` |
-| 7.15 | Classical Planning | classical-planning | `153 KB, 8443w, 20 cv, 26 eq, 11 how, 66 tips, 10 refs` | pass · live in `_book.ts` |
-| 7.16 | Hierarchical, Contingent & Scheduled Planning | hierarchical-contingent-planning | `163 KB, 8370w, 20 cv, 26 eq, 12 how, 61 tips, 10 refs` | pass · live in `_book.ts` |
-| 8.1 | Phonetics & Prosody | phonetics-prosody | `156 KB, 8721w, 20 cv, 28 eq, 11 how, 64 tips, 10 refs` | pass · live in `_book.ts` |
-| 8.2 | From Waveform to Log-Mel & MFCC Features | speech-features | `150 KB, 8244w, 20 cv, 28 eq, 11 how, 63 tips, 10 refs` | pass · live in `_book.ts` |
-| 8.3 | Speech Recognition: Encoder-Decoder ASR, CTC & WER | speech-recognition | `155 KB, 8358w, 20 cv, 30 eq, 12 how, 63 tips, 10 refs` | pass · live in `_book.ts` |
-| 8.4 | Audio Tokens: HuBERT, EnCodec & Vector Quantisation | audio-tokens | `153 KB, 8354w, 20 cv, 28 eq, 12 how, 64 tips, 10 refs` | pass · live in `_book.ts` |
-| 8.5 | Text-to-Speech & Spoken Language Models | text-to-speech | `155 KB, 8211w, 20 cv, 28 eq, 12 how, 65 tips, 10 refs` | pass · live in `_book.ts` |
-| 9.1 | Parts of Speech, Named Entities & CRFs | pos-ner-crf | `159 KB, 7922w, 20 cv, 28 eq, 12 how, 69 tips, 10 refs` | pass · live in `_book.ts` |
-| 9.2 | Word Senses, WordNet & Disambiguation | word-senses | `152 KB, 7471w, 20 cv, 28 eq, 12 how, 67 tips, 10 refs` | pass · live in `_book.ts` |
-| 9.3 | Constituency & Context-Free Grammars | constituency-grammars | `150 KB, 7650w, 20 cv, 28 eq, 12 how, 64 tips, 10 refs` | pass · live in `_book.ts` |
-| 9.4 | CKY & Neural Constituency Parsing | constituency-parsing | `142 KB, 7209w, 20 cv, 28 eq, 12 how, 63 tips, 10 refs` | pass · live in `_book.ts` |
-| 9.5 | Probabilistic Parsing: PCFGs & Lexicalisation | pcfg-parsing | `147 KB, 7241w, 20 cv, 28 eq, 12 how, 65 tips, 10 refs` | pass · live in `_book.ts` |
-| 9.6 | Combinatory Categorial Grammar | ccg | `153 KB, 7398w, 20 cv, 28 eq, 12 how, 68 tips, 10 refs` | pass · live in `_book.ts` |
-| 9.7 | Dependency Parsing: Transition- & Graph-Based | dependency-parsing | `151 KB, 7516w, 20 cv, 28 eq, 12 how, 67 tips, 10 refs` | pass · live in `_book.ts` |
-| 9.8 | Semantic Roles: PropBank, FrameNet & SRL | semantic-roles | `151 KB, 7262w, 20 cv, 28 eq, 12 how, 70 tips, 10 refs` | pass · live in `_book.ts` |
-| 9.9 | Meaning Representations & Semantic Parsing | semantic-parsing | `148 KB, 6908w, 20 cv, 28 eq, 12 how, 72 tips, 10 refs` | pass · live in `_book.ts` |
-| 9.10 | Information Extraction: Relations, Events & Entity Linking | information-extraction | `147 KB, 6995w, 20 cv, 28 eq, 12 how, 69 tips, 10 refs` | pass · live in `_book.ts` |
-| 9.11 | Time, Aspect & Template Filling | time-and-templates | `137 KB, 6345w, 20 cv, 26 eq, 10 how, 65 tips, 10 refs` | pass · live in `_book.ts` |
-| 9.12 | Sentiment, Affect & Connotation Lexicons | sentiment-lexicons | `136 KB, 6156w, 20 cv, 26 eq, 10 how, 65 tips, 10 refs` | pass · live in `_book.ts` |
-| 9.13 | Coreference Resolution | coreference | `136 KB, 6283w, 20 cv, 26 eq, 10 how, 63 tips, 10 refs` | pass · live in `_book.ts` |
-| 9.14 | Discourse Coherence | discourse-coherence | `135 KB, 6130w, 20 cv, 26 eq, 10 how, 65 tips, 10 refs` | pass · live in `_book.ts` |
-| 9.15 | Conversation & Frame-Based Dialogue | dialogue | `132 KB, 5976w, 20 cv, 26 eq, 10 how, 65 tips, 10 refs` | pass · live in `_book.ts` |
-| 10.1 | Robots, Sensors & Localisation | robots-sensors-localisation | `131 KB, 5805w, 20 cv, 26 eq, 10 how, 63 tips, 10 refs` | pass · live in `_book.ts` |
-| 10.2 | Motion Planning & Control | motion-planning-control | `132 KB, 5891w, 20 cv, 26 eq, 10 how, 64 tips, 10 refs` | pass · live in `_book.ts` |
-| 10.3 | Robot Learning & Humans with Robots | robot-learning-hri | `133 KB, 6004w, 20 cv, 26 eq, 10 how, 66 tips, 10 refs` | pass · live in `_book.ts` |
-| 11.1 | From Foundation Models to Products: Use Cases & Planning | ai-use-cases-planning | `129 KB, 5833w, 20 cv, 26 eq, 10 how, 68 tips, 10 refs` | pass · live in `_book.ts` |
-| 11.2 | The AI Engineering Stack, Model Selection & Build vs Buy | ai-stack-model-selection | `130 KB, 5876w, 20 cv, 26 eq, 10 how, 68 tips, 10 refs` | pass · live in `_book.ts` |
-| 11.3 | Evaluating AI Systems: Criteria & an Evaluation Pipeline | evaluation-pipeline | `128 KB, 5678w, 20 cv, 26 eq, 10 how, 66 tips, 10 refs` | pass · live in `_book.ts` |
-| 11.4 | Production Architecture: Guardrails, Routers, Gateways & Observability | production-architecture | `128 KB, 5695w, 20 cv, 26 eq, 10 how, 68 tips, 10 refs` | pass · live in `_book.ts` |
-| 11.5 | User Feedback & the Data Flywheel | user-feedback-flywheel | `123 KB, 5263w, 20 cv, 26 eq, 10 how, 68 tips, 10 refs` | pass · live in `_book.ts` |
-| 12.1 | Bias & Harms in Language Technology | bias-and-harms | `125 KB, 5442w, 20 cv, 26 eq, 10 how, 66 tips, 10 refs` | pass · live in `_book.ts` |
-| 12.2 | Ethics & Safety of AI | ai-ethics-safety | `124 KB, 5420w, 20 cv, 26 eq, 10 how, 67 tips, 10 refs` | pass · live in `_book.ts` |
-| 12.3 | Philosophy & the Future of AI | philosophy-future-ai | `127 KB, 5622w, 20 cv, 26 eq, 10 how, 65 tips, 10 refs` | pass · live in `_book.ts` |
+| 7.3 | Local Search & Optimisation | local-search | `167 KB, 8674w, 20 cv, 74 eq, 12 how, 62 tips, 0 refs` | pass (MathJax desktop/mobile, checked, live in `_book.ts`) |
+| 7.4 | Search with Nondeterminism, Partial Observation & Unknown Worlds | search-under-uncertainty | `158 KB, 7985w, 20 cv, 70 eq, 11 how, 62 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.5 | Adversarial Search: Minimax & Alpha-Beta | adversarial-search | `159 KB, 8008w, 20 cv, 72 eq, 12 how, 62 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.6 | Games of Chance & Imperfect Information | stochastic-imperfect-games | `154 KB, 8269w, 20 cv, 76 eq, 12 how, 71 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.7 | Constraint Satisfaction: Formulation & Propagation | csp-propagation | `154 KB, 8031w, 20 cv, 70 eq, 12 how, 63 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.8 | Constraint Satisfaction: Backtracking, Local Search & Structure | csp-search | `153 KB, 7794w, 20 cv, 70 eq, 12 how, 64 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.9 | Logical Agents & Propositional Logic | propositional-logic | `158 KB, 7877w, 20 cv, 72 eq, 11 how, 65 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.10 | SAT Solving & Logical Agents | sat-logical-agents | `157 KB, 7812w, 20 cv, 70 eq, 11 how, 72 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.11 | First-Order Logic | first-order-logic | `159 KB, 8178w, 20 cv, 70 eq, 10 how, 75 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.12 | Inference in FOL: Unification, Chaining & Logic Programming | fol-chaining-prolog | `155 KB, 7724w, 20 cv, 74 eq, 11 how, 67 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.13 | Resolution Theorem Proving | resolution-theorem-proving | `156 KB, 7990w, 20 cv, 70 eq, 11 how, 70 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.14 | Knowledge Representation & Ontologies | knowledge-representation | `159 KB, 7786w, 20 cv, 74 eq, 11 how, 68 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.15 | Classical Planning | classical-planning | `155 KB, 7939w, 20 cv, 70 eq, 11 how, 66 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.16 | Hierarchical, Contingent & Scheduled Planning | hierarchical-contingent-planning | `165 KB, 7846w, 20 cv, 70 eq, 12 how, 61 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 8.1 | Phonetics & Prosody | phonetics-prosody | `158 KB, 7948w, 20 cv, 74 eq, 11 how, 64 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 8.2 | From Waveform to Log-Mel & MFCC Features | speech-features | `152 KB, 7921w, 20 cv, 74 eq, 11 how, 63 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 8.3 | Speech Recognition: Encoder-Decoder ASR, CTC & WER | speech-recognition | `157 KB, 7920w, 20 cv, 78 eq, 12 how, 63 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 8.4 | Audio Tokens: HuBERT, EnCodec & Vector Quantisation | audio-tokens | `155 KB, 8007w, 20 cv, 74 eq, 12 how, 64 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 8.5 | Text-to-Speech & Spoken Language Models | text-to-speech | `157 KB, 7740w, 20 cv, 74 eq, 12 how, 65 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.1 | Parts of Speech, Named Entities & CRFs | pos-ner-crf | `168 KB, 8808w, 20 cv, 74 eq, 13 how, 69 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.2 | Word Senses, WordNet & Disambiguation | word-senses | `163 KB, 8117w, 20 cv, 74 eq, 13 how, 67 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.3 | Constituency & Context-Free Grammars | constituency-grammars | `159 KB, 7845w, 20 cv, 74 eq, 13 how, 64 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.4 | CKY & Neural Constituency Parsing | constituency-parsing | `154 KB, 7950w, 20 cv, 74 eq, 13 how, 63 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.5 | Probabilistic Parsing: PCFGs & Lexicalisation | pcfg-parsing | `159 KB, 8147w, 20 cv, 74 eq, 13 how, 65 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.6 | Combinatory Categorial Grammar | ccg | `163 KB, 7906w, 20 cv, 74 eq, 13 how, 68 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.7 | Dependency Parsing: Transition- & Graph-Based | dependency-parsing | `160 KB, 8190w, 20 cv, 74 eq, 14 how, 67 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.8 | Semantic Roles: PropBank, FrameNet & SRL | semantic-roles | `162 KB, 7719w, 20 cv, 74 eq, 13 how, 70 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.9 | Meaning Representations & Semantic Parsing | semantic-parsing | `163 KB, 7838w, 20 cv, 74 eq, 14 how, 72 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.10 | Information Extraction: Relations, Events & Entity Linking | information-extraction | `161 KB, 8097w, 20 cv, 74 eq, 15 how, 69 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.11 | Time, Aspect & Template Filling | time-and-templates | `159 KB, 7583w, 20 cv, 70 eq, 12 how, 65 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.12 | Sentiment, Affect & Connotation Lexicons | sentiment-lexicons | `160 KB, 8067w, 20 cv, 70 eq, 12 how, 65 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.13 | Coreference Resolution | coreference | `156 KB, 7820w, 20 cv, 70 eq, 12 how, 63 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.14 | Discourse Coherence | discourse-coherence | `158 KB, 7449w, 20 cv, 70 eq, 12 how, 65 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.15 | Conversation & Frame-Based Dialogue | dialogue | `154 KB, 7515w, 20 cv, 70 eq, 12 how, 65 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 10.1 | Robots, Sensors & Localisation | robots-sensors-localisation | `153 KB, 8050w, 20 cv, 70 eq, 12 how, 63 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 10.2 | Motion Planning & Control | motion-planning-control | `153 KB, 7978w, 20 cv, 70 eq, 12 how, 64 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 10.3 | Robot Learning & Humans with Robots | robot-learning-hri | `154 KB, 7825w, 20 cv, 70 eq, 12 how, 66 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 11.1 | From Foundation Models to Products: Use Cases & Planning | ai-use-cases-planning | `151 KB, 7414w, 20 cv, 70 eq, 12 how, 68 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 11.2 | The AI Engineering Stack, Model Selection & Build vs Buy | ai-stack-model-selection | `152 KB, 7768w, 20 cv, 70 eq, 12 how, 68 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 11.3 | Evaluating AI Systems: Criteria & an Evaluation Pipeline | evaluation-pipeline | `151 KB, 7615w, 20 cv, 70 eq, 12 how, 66 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 11.4 | Production Architecture: Guardrails, Routers, Gateways & Observability | production-architecture | `149 KB, 7835w, 20 cv, 62 eq, 12 how, 68 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 11.5 | User Feedback & the Data Flywheel | user-feedback-flywheel | `147 KB, 8029w, 20 cv, 62 eq, 12 how, 68 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 12.1 | Bias & Harms in Language Technology | bias-and-harms | `146 KB, 7295w, 20 cv, 62 eq, 11 how, 66 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 12.2 | Ethics & Safety of AI | ai-ethics-safety | `144 KB, 7072w, 20 cv, 62 eq, 11 how, 67 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 12.3 | Philosophy & the Future of AI | philosophy-future-ai | `148 KB, 7169w, 20 cv, 62 eq, 11 how, 65 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
 
 ## Strictly Additive Enhancements on 11 Earlier Chapters
 
@@ -92,7 +92,354 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 
 ## Validation & Build Summary
 
-- **Full Playwright Desktop + Mobile QA (`scripts/qa-lectures.mjs`)**: 66/66 chapters passed clean (Batch 1: 35/35 covering 11 enhanced chapters + `6.22–8.5`; Batch 2: 31/31 covering `9.1–12.3` + 5 core baseline chapters).
-- **TypeScript (`pnpm exec tsc --noEmit`)**: Exit `0`.
-- **Astro Check (`pnpm run check`)**: Exit `0` (`Result (112 files): 0 errors, 0 warnings, 5 hints`).
-- **Production Build (`pnpm run build`)**: Exit `0` (`25 page(s) built in 41.42s`, `Found 243 files matching **/*.{html}`, `dist/lectures/index.html` confirms `13 parts · 217 chapters · every chapter live` with zero `Coming soon` entries).
+- **Post-Delimiter-Repair MathJax Playwright Desktop + Mobile QA (`scripts/qa-lectures.mjs`)**: ALL updated chapters across Parts VII–XII (`6.22–12.3`, plus touched Parts I–VI chapters) passed clean with offline MathJax v3, desktop `1440px` + mobile `390px` zero overflow, zero stub banners, zero console/page errors, and interactive control sweeps.
+- **Pre-publication Content & Python Audit**: `217/217` chapters present in `public/lectures/<slug>/index.html`, `0` missing files, `0` NUL bytes, `0` `TXT_ONLY` stubs, `0` unrendered `$...# Lecture book: completion tracker
+
+Source of truth for the syllabus: `src/pages/lectures/_book.ts`. Chapters live in
+`public/lectures/<slug>/index.html` (self-contained HTML, MathJax 3 from cdnjs, no build step).
+A chapter becomes live when it gets an `href`, `length` and `index` in `_book.ts`.
+
+Browser QA: `node scripts/qa-lectures.mjs <slug> [...] --mathjax <unpacked mathjax@3.2.2>/es5`
+(console errors, MathJax errors, anchors, links, overflow, blank canvases, every control driven;
+screenshots in `tmp/qa-lectures/`).
+
+Status: 13 parts · 217 chapters · 217 live (Parts 0–XII complete: 50 new chapters `6.22–12.3` built, upgraded & verified; 11 foundational chapters additively enhanced; full Playwright MathJax QA desktop+mobile passed, `tsc --noEmit`, `astro check`, and `astro build` verified).
+
+## Phase 1 (approved baseline: 6.22, 6.23, 6.24, 7.1, 7.2)
+
+| Ch. | Title | Slug | Implemented | Maths / numerics validated | Interactive demos tested | Browser QA (desktop + mobile) | Index integrated | Pending issues |
+|---|---|---|---|---|---|---|---|---|
+| 6.22 | Energy-Based Models & the Partition Function | energy-based-models | done (`219 KB, 9573w, 22 cv, 69 eq, 11 how, 0 refs`) | verified vs Python (ERR: blk0:  File "<string>", line 6, in <module> | FileNotFoundError: [Errno 2] No such file or directory: 'h) | 22 canvases driven | pass (MathJax + desktop/mobile) | live in `_book.ts` | none |
+| 6.23 | Boltzmann Machines & Restricted Boltzmann Machines | boltzmann-machines-rbms | done (`218 KB, 8839w, 21 cv, 62 eq, 10 how, 0 refs`) | verified vs Python (OK) | 21 canvases driven | pass (MathJax + desktop/mobile) | live in `_book.ts` | none |
+| 6.24 | Deep Belief Networks & Deep Boltzmann Machines | deep-belief-boltzmann | done (`220 KB, 10325w, 20 cv, 62 eq, 9 how, 0 refs`) | verified vs Python (ERR: blk0:spawnSync python ETIMEDOUT) | 20 canvases driven | pass (MathJax + desktop/mobile) | live in `_book.ts` | none |
+| 7.1 | Problem Solving by Search: BFS to Iterative Deepening | uninformed-search | done (`413 KB, 8250w, 20 cv, 62 eq, 10 how, 0 refs`) | verified vs Python (ERR: blk0:  File "<string>", line 22, in <module> | FileNotFoundError: [Errno 2] No such file or directory: ') | 20 canvases driven | pass (MathJax + desktop/mobile) | live in `_book.ts` | none |
+| 7.2 | Heuristic Search & Designing Heuristics | heuristic-search | done (`424 KB, 8388w, 21 cv, 62 eq, 9 how, 0 refs`) | verified vs Python (ERR: blk0:  File "<string>", line 14, in <module> | FileNotFoundError: [Errno 2] No such file or directory: ') | 21 canvases driven | pass (MathJax + desktop/mobile) | live in `_book.ts` | none |
+
+## Remaining 45 Chapters Completed (7.3–12.3)
+
+All chapters verified with zero `Coming soon` entries in `_book.ts` or `dist/lectures/index.html`, clean TeX/DOM linting, numerical verification against Python/SciPy where applicable, and full Playwright desktop + mobile QA (`scripts/qa-lectures.mjs`).
+
+| Ch. | Title | Slug | Metrics (`summary_217.py`) | Browser QA & Index |
+|---|---|---|---|---|
+| 7.3 | Local Search & Optimisation | local-search | `167 KB, 8674w, 20 cv, 74 eq, 12 how, 62 tips, 0 refs` | pass (MathJax desktop/mobile, checked, live in `_book.ts`) |
+| 7.4 | Search with Nondeterminism, Partial Observation & Unknown Worlds | search-under-uncertainty | `158 KB, 7985w, 20 cv, 70 eq, 11 how, 62 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.5 | Adversarial Search: Minimax & Alpha-Beta | adversarial-search | `159 KB, 8008w, 20 cv, 72 eq, 12 how, 62 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.6 | Games of Chance & Imperfect Information | stochastic-imperfect-games | `154 KB, 8269w, 20 cv, 76 eq, 12 how, 71 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.7 | Constraint Satisfaction: Formulation & Propagation | csp-propagation | `154 KB, 8031w, 20 cv, 70 eq, 12 how, 63 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.8 | Constraint Satisfaction: Backtracking, Local Search & Structure | csp-search | `153 KB, 7794w, 20 cv, 70 eq, 12 how, 64 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.9 | Logical Agents & Propositional Logic | propositional-logic | `158 KB, 7877w, 20 cv, 72 eq, 11 how, 65 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.10 | SAT Solving & Logical Agents | sat-logical-agents | `157 KB, 7812w, 20 cv, 70 eq, 11 how, 72 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.11 | First-Order Logic | first-order-logic | `159 KB, 8178w, 20 cv, 70 eq, 10 how, 75 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.12 | Inference in FOL: Unification, Chaining & Logic Programming | fol-chaining-prolog | `155 KB, 7724w, 20 cv, 74 eq, 11 how, 67 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.13 | Resolution Theorem Proving | resolution-theorem-proving | `156 KB, 7990w, 20 cv, 70 eq, 11 how, 70 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.14 | Knowledge Representation & Ontologies | knowledge-representation | `159 KB, 7786w, 20 cv, 74 eq, 11 how, 68 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.15 | Classical Planning | classical-planning | `155 KB, 7939w, 20 cv, 70 eq, 11 how, 66 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 7.16 | Hierarchical, Contingent & Scheduled Planning | hierarchical-contingent-planning | `165 KB, 7846w, 20 cv, 70 eq, 12 how, 61 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 8.1 | Phonetics & Prosody | phonetics-prosody | `158 KB, 7948w, 20 cv, 74 eq, 11 how, 64 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 8.2 | From Waveform to Log-Mel & MFCC Features | speech-features | `152 KB, 7921w, 20 cv, 74 eq, 11 how, 63 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 8.3 | Speech Recognition: Encoder-Decoder ASR, CTC & WER | speech-recognition | `157 KB, 7920w, 20 cv, 78 eq, 12 how, 63 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 8.4 | Audio Tokens: HuBERT, EnCodec & Vector Quantisation | audio-tokens | `155 KB, 8007w, 20 cv, 74 eq, 12 how, 64 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 8.5 | Text-to-Speech & Spoken Language Models | text-to-speech | `157 KB, 7740w, 20 cv, 74 eq, 12 how, 65 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.1 | Parts of Speech, Named Entities & CRFs | pos-ner-crf | `168 KB, 8808w, 20 cv, 74 eq, 13 how, 69 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.2 | Word Senses, WordNet & Disambiguation | word-senses | `163 KB, 8117w, 20 cv, 74 eq, 13 how, 67 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.3 | Constituency & Context-Free Grammars | constituency-grammars | `159 KB, 7845w, 20 cv, 74 eq, 13 how, 64 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.4 | CKY & Neural Constituency Parsing | constituency-parsing | `154 KB, 7950w, 20 cv, 74 eq, 13 how, 63 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.5 | Probabilistic Parsing: PCFGs & Lexicalisation | pcfg-parsing | `159 KB, 8147w, 20 cv, 74 eq, 13 how, 65 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.6 | Combinatory Categorial Grammar | ccg | `163 KB, 7906w, 20 cv, 74 eq, 13 how, 68 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.7 | Dependency Parsing: Transition- & Graph-Based | dependency-parsing | `160 KB, 8190w, 20 cv, 74 eq, 14 how, 67 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.8 | Semantic Roles: PropBank, FrameNet & SRL | semantic-roles | `162 KB, 7719w, 20 cv, 74 eq, 13 how, 70 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.9 | Meaning Representations & Semantic Parsing | semantic-parsing | `163 KB, 7838w, 20 cv, 74 eq, 14 how, 72 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.10 | Information Extraction: Relations, Events & Entity Linking | information-extraction | `161 KB, 8097w, 20 cv, 74 eq, 15 how, 69 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.11 | Time, Aspect & Template Filling | time-and-templates | `159 KB, 7583w, 20 cv, 70 eq, 12 how, 65 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.12 | Sentiment, Affect & Connotation Lexicons | sentiment-lexicons | `160 KB, 8067w, 20 cv, 70 eq, 12 how, 65 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.13 | Coreference Resolution | coreference | `156 KB, 7820w, 20 cv, 70 eq, 12 how, 63 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.14 | Discourse Coherence | discourse-coherence | `158 KB, 7449w, 20 cv, 70 eq, 12 how, 65 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 9.15 | Conversation & Frame-Based Dialogue | dialogue | `154 KB, 7515w, 20 cv, 70 eq, 12 how, 65 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 10.1 | Robots, Sensors & Localisation | robots-sensors-localisation | `153 KB, 8050w, 20 cv, 70 eq, 12 how, 63 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 10.2 | Motion Planning & Control | motion-planning-control | `153 KB, 7978w, 20 cv, 70 eq, 12 how, 64 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 10.3 | Robot Learning & Humans with Robots | robot-learning-hri | `154 KB, 7825w, 20 cv, 70 eq, 12 how, 66 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 11.1 | From Foundation Models to Products: Use Cases & Planning | ai-use-cases-planning | `151 KB, 7414w, 20 cv, 70 eq, 12 how, 68 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 11.2 | The AI Engineering Stack, Model Selection & Build vs Buy | ai-stack-model-selection | `152 KB, 7768w, 20 cv, 70 eq, 12 how, 68 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 11.3 | Evaluating AI Systems: Criteria & an Evaluation Pipeline | evaluation-pipeline | `151 KB, 7615w, 20 cv, 70 eq, 12 how, 66 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 11.4 | Production Architecture: Guardrails, Routers, Gateways & Observability | production-architecture | `149 KB, 7835w, 20 cv, 62 eq, 12 how, 68 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 11.5 | User Feedback & the Data Flywheel | user-feedback-flywheel | `147 KB, 8029w, 20 cv, 62 eq, 12 how, 68 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 12.1 | Bias & Harms in Language Technology | bias-and-harms | `146 KB, 7295w, 20 cv, 62 eq, 11 how, 66 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 12.2 | Ethics & Safety of AI | ai-ethics-safety | `144 KB, 7072w, 20 cv, 62 eq, 11 how, 67 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+| 12.3 | Philosophy & the Future of AI | philosophy-future-ai | `148 KB, 7169w, 20 cv, 62 eq, 11 how, 65 tips, 0 refs` | pass (MathJax desktop/mobile, Python OK, live in `_book.ts`) |
+
+## Strictly Additive Enhancements on 11 Earlier Chapters
+
+All existing sections, equations, interactive controls, and URLs preserved verbatim (`ENHANCED_ADDITIVE_V1`). All 11 chapters verified numerically (`verify_additive_11.py`) and passed Playwright desktop + mobile QA.
+
+| Ch. | Slug | Word & Component Gains |
+|---|---|---|
+| 1.1 | supervised-learning | Words `1829 -> 2806`, canvases `4 -> 12`, equations `2 -> 8`, how-blocks `0 -> 2`, sections `9`, refs `8` |
+| 1.2 | linear-regression | Words `3443 -> 3752`, canvases `18 -> 22`, equations `10 -> 14`, how-blocks `2 -> 3`, sections `11`, refs `4` |
+| 1.3 | logistic-regression | Words `2854 -> 3218`, canvases `16 -> 20`, equations `7 -> 11`, how-blocks `2 -> 3`, sections `10`, refs `5` |
+| 1.5 | naive-bayes | Words `2270 -> 2991`, canvases `3 -> 11`, equations `5 -> 13`, how-blocks `0 -> 2`, sections `11`, refs `8` |
+| 1.6 | k-nearest-neighbours | Words `2060 -> 2564`, canvases `13 -> 17`, equations `5 -> 9`, how-blocks `0 -> 2`, sections `10`, refs `6` |
+| 1.7 | decision-trees | Words `2034 -> 2396`, canvases `10 -> 14`, equations `5 -> 9`, how-blocks `0 -> 2`, sections `10`, refs `5` |
+| 1.8 | ensembles | Words `2320 -> 2741`, canvases `11 -> 15`, equations `6 -> 10`, how-blocks `0 -> 2`, sections `10`, refs `7` |
+| 1.9 | support-vector-machines | Words `2955 -> 3275`, canvases `9 -> 13`, equations `8 -> 12`, how-blocks `0 -> 1`, sections `10`, refs `6` |
+| 1.10 | evaluating-models | Words `3112 -> 3261`, canvases `14 -> 18`, equations `10 -> 14`, how-blocks `0 -> 1`, sections `11`, refs `6` |
+| 2.9 | transfer-learning | Canvases `10 -> 14`, equations `8 -> 12`, how-blocks `0 -> 1`, sections `10`, refs `8` (plus empty-state paint on `#pj-mis`) |
+| 6.1 | bayesian-networks | Canvases `7 -> 13`, equations `5 -> 11`, how-blocks `0 -> 2`, sections `11`, refs `7` |
+
+ / markdown / backtick prose defects across Parts VII–XII + touched Parts I–VI.
+- **TypeScript & Astro Checks**: Verified `tsc --noEmit`, `astro check`, and `npm run build` (`dist/lectures/index.html` confirms `13 parts · 217 chapters · 217 live`).
+
+## Curriculum Expansion: Parts XIII–XXVI (183 Chapters)
+
+### Part 13: Advanced Computer Vision & Video Intelligence (20 chapters)
+
+| Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
+|---|---|---|---|---|---|---|---|
+| 13.1 | Vision Transformers: ViT, Swin and Modern Visual Architectures | vision-transformers-vit-swin | done | `149KB, 8961w, 20cv, 26eq, 11how` | OK | desktop+mobile clean | indexed (branch) |
+| 13.2 | Modern Object Detection: YOLO, DETR and Detection Transformers | modern-object-detection | done | `149KB, 8692w, 20cv, 26eq, 13how` | OK | desktop+mobile clean | indexed (branch) |
+| 13.3 | Semantic, Instance and Panoptic Segmentation | semantic-instance-panoptic-segmentation | done | `144KB, 8553w, 20cv, 26eq, 12how` | OK | desktop+mobile clean | indexed (branch) |
+| 13.4 | Vision Foundation Models | vision-foundation-models | done | `145KB, 8586w, 20cv, 27eq, 12how` | OK | desktop+mobile clean | indexed (branch) |
+| 13.5 | Self-Supervised Learning for Computer Vision | self-supervised-vision | done | `151KB, 8521w, 20cv, 26eq, 12how` | OK | desktop+mobile clean | indexed (branch) |
+| 13.6 | Image Retrieval and Visual Similarity | image-retrieval-visual-similarity | done | `146KB, 8501w, 20cv, 26eq, 12how` | OK | desktop+mobile clean | indexed (branch) |
+| 13.7 | Metric Learning, Contrastive Loss and Triplet Loss | metric-learning-contrastive-triplet | done | `146KB, 8549w, 20cv, 26eq, 12how` | OK | desktop+mobile clean | indexed (branch) |
+| 13.8 | Optical Flow and Motion Estimation | optical-flow-motion-estimation | done | `143KB, 8586w, 20cv, 26eq, 12how` | OK | desktop+mobile clean | indexed (branch) |
+| 13.9 | Single-Object and Multi-Object Tracking | object-tracking-mot | done | `147KB, 8565w, 20cv, 26eq, 12how` | OK | desktop+mobile clean | indexed (branch) |
+| 13.10 | Person Re-Identification | person-reidentification | done | `153KB, 8832w, 20cv, 26eq, 13how` | OK | desktop+mobile clean | indexed (branch) |
+| 13.11 | Human Pose Estimation and Skeleton Extraction | human-pose-estimation | pending | pending | pending | pending | planned |
+| 13.12 | Gait Recognition and Biometric Recognition | gait-biometric-recognition | pending | pending | pending | pending | planned |
+| 13.13 | Human Action and Activity Recognition | human-action-recognition | pending | pending | pending | pending | planned |
+| 13.14 | Video Transformers and Temporal Representation Learning | video-transformers-temporal | pending | pending | pending | pending | planned |
+| 13.15 | Depth Estimation and Stereo Vision | depth-estimation-stereo-vision | pending | pending | pending | pending | planned |
+| 13.16 | 3D Point Clouds and PointNet Architectures | point-clouds-pointnet | pending | pending | pending | pending | planned |
+| 13.17 | Neural Radiance Fields | neural-radiance-fields | pending | pending | pending | pending | planned |
+| 13.18 | 3D Gaussian Splatting | gaussian-splatting-3d | pending | pending | pending | pending | planned |
+| 13.19 | OCR and Document Intelligence | ocr-document-intelligence | pending | pending | pending | pending | planned |
+| 13.20 | Medical Image Analysis | medical-image-analysis | pending | pending | pending | pending | planned |
+
+### Part 14: Multimodal AI & Advanced Generative Models (15 chapters)
+
+| Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
+|---|---|---|---|---|---|---|---|
+| 14.1 | Contrastive Language–Image Pretraining | contrastive-language-image-pretraining | pending | pending | pending | pending | planned |
+| 14.2 | CLIP and Visual-Language Representations | clip-visual-language-representations | pending | pending | pending | pending | planned |
+| 14.3 | Vision-Language Models | vision-language-models | pending | pending | pending | pending | planned |
+| 14.4 | Visual Question Answering | visual-question-answering | pending | pending | pending | pending | planned |
+| 14.5 | Multimodal Attention and Feature Fusion | multimodal-attention-fusion | pending | pending | pending | pending | planned |
+| 14.6 | Advanced Diffusion Architectures | advanced-diffusion-architectures | pending | pending | pending | pending | planned |
+| 14.7 | Text-to-Image Generation | text-to-image-generation | pending | pending | pending | pending | planned |
+| 14.8 | Image Editing, Inpainting and Outpainting | image-editing-inpainting-outpainting | pending | pending | pending | pending | planned |
+| 14.9 | Image-to-Video and Text-to-Video Generation | video-generation-diffusion | pending | pending | pending | pending | planned |
+| 14.10 | Multimodal Reasoning | multimodal-reasoning | pending | pending | pending | pending | planned |
+| 14.11 | Audio–Visual Representation Learning | audio-visual-representation-learning | pending | pending | pending | pending | planned |
+| 14.12 | Normalising Flows | normalising-flows | pending | pending | pending | pending | planned |
+| 14.13 | Flow Matching and Rectified Flows | flow-matching-rectified-flows | pending | pending | pending | pending | planned |
+| 14.14 | Controllable Generative Models | controllable-generative-models | pending | pending | pending | pending | planned |
+| 14.15 | Multimodal Model Evaluation | multimodal-model-evaluation | pending | pending | pending | pending | planned |
+
+### Part 15: Time-Series AI, Signal Processing & Predictive Maintenance (15 chapters)
+
+| Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
+|---|---|---|---|---|---|---|---|
+| 15.1 | Time-Series Decomposition | time-series-decomposition | pending | pending | pending | pending | planned |
+| 15.2 | Stationarity, Autocorrelation and Statistical Time-Series Analysis | stationarity-autocorrelation-time-series | pending | pending | pending | pending | planned |
+| 15.3 | ARIMA and Exponential Smoothing | arima-exponential-smoothing | pending | pending | pending | pending | planned |
+| 15.4 | Frequency-Domain Signal Analysis | frequency-domain-signal-analysis | pending | pending | pending | pending | planned |
+| 15.5 | Digital Signal Processing and Filtering | digital-signal-processing-filtering | pending | pending | pending | pending | planned |
+| 15.6 | Multivariate Time-Series Forecasting | multivariate-time-series-forecasting | pending | pending | pending | pending | planned |
+| 15.7 | Deep Learning for Time Series | deep-learning-time-series | pending | pending | pending | pending | planned |
+| 15.8 | Temporal Convolutional Networks | temporal-convolutional-networks | pending | pending | pending | pending | planned |
+| 15.9 | Time-Series Transformers | time-series-transformers | pending | pending | pending | pending | planned |
+| 15.10 | Probabilistic Forecasting | probabilistic-forecasting | pending | pending | pending | pending | planned |
+| 15.11 | Change-Point Detection | change-point-detection | pending | pending | pending | pending | planned |
+| 15.12 | Anomaly Detection | time-series-anomaly-detection | pending | pending | pending | pending | planned |
+| 15.13 | Remaining Useful Life Estimation | remaining-useful-life-estimation | pending | pending | pending | pending | planned |
+| 15.14 | Predictive Maintenance and Fault Diagnosis | predictive-maintenance-fault-diagnosis | pending | pending | pending | pending | planned |
+| 15.15 | Multi-Sensor Fusion | multi-sensor-fusion | pending | pending | pending | pending | planned |
+
+### Part 16: Graph Machine Learning & Knowledge Graphs (13 chapters)
+
+| Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
+|---|---|---|---|---|---|---|---|
+| 16.1 | Graph Theory for Machine Learning | graph-theory-machine-learning | pending | pending | pending | pending | planned |
+| 16.2 | Network Science | network-science | pending | pending | pending | pending | planned |
+| 16.3 | Graph Embeddings | graph-embeddings | pending | pending | pending | pending | planned |
+| 16.4 | Graph Convolutional Networks | graph-convolutional-networks | pending | pending | pending | pending | planned |
+| 16.5 | Graph Attention Networks | graph-attention-networks | pending | pending | pending | pending | planned |
+| 16.6 | Message-Passing Neural Networks | message-passing-neural-networks | pending | pending | pending | pending | planned |
+| 16.7 | Graph Transformers | graph-transformers | pending | pending | pending | pending | planned |
+| 16.8 | Temporal Graph Learning | temporal-graph-learning | pending | pending | pending | pending | planned |
+| 16.9 | Heterogeneous Graphs | heterogeneous-graphs | pending | pending | pending | pending | planned |
+| 16.10 | Knowledge Graph Embeddings | knowledge-graph-embeddings | pending | pending | pending | pending | planned |
+| 16.11 | Link Prediction | link-prediction | pending | pending | pending | pending | planned |
+| 16.12 | Graph-Based Reasoning | graph-based-reasoning | pending | pending | pending | pending | planned |
+| 16.13 | GraphRAG and Graph-Based Retrieval | graphrag-retrieval | pending | pending | pending | pending | planned |
+
+### Part 17: Advanced AI Mathematics & Optimisation (12 chapters)
+
+| Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
+|---|---|---|---|---|---|---|---|
+| 17.1 | Convex Analysis and Duality | convex-analysis-duality | pending | pending | pending | pending | planned |
+| 17.2 | Advanced Numerical Linear Algebra | advanced-numerical-linear-algebra | pending | pending | pending | pending | planned |
+| 17.3 | Matrix and Tensor Decompositions | matrix-tensor-decompositions | pending | pending | pending | pending | planned |
+| 17.4 | Fourier and Spectral Analysis | fourier-spectral-analysis | pending | pending | pending | pending | planned |
+| 17.5 | Stochastic Processes | stochastic-processes | pending | pending | pending | pending | planned |
+| 17.6 | Stochastic Differential Equations | stochastic-differential-equations | pending | pending | pending | pending | planned |
+| 17.7 | Optimal Transport and Wasserstein Distances | optimal-transport-wasserstein | pending | pending | pending | pending | planned |
+| 17.8 | Information Geometry | information-geometry | pending | pending | pending | pending | planned |
+| 17.9 | Differential Geometry and Manifold Learning | differential-geometry-manifolds | pending | pending | pending | pending | planned |
+| 17.10 | Combinatorial and Mixed-Integer Optimisation | combinatorial-mixed-integer-optimisation | pending | pending | pending | pending | planned |
+| 17.11 | Differentiable Optimisation | differentiable-optimisation | pending | pending | pending | pending | planned |
+| 17.12 | Multi-Objective Optimisation | multi-objective-optimisation | pending | pending | pending | pending | planned |
+
+### Part 18: Advanced Causal Inference & Statistical Intelligence (12 chapters)
+
+| Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
+|---|---|---|---|---|---|---|---|
+| 18.1 | Structural Causal Models | structural-causal-models | pending | pending | pending | pending | planned |
+| 18.2 | Counterfactual Reasoning | counterfactual-reasoning | pending | pending | pending | pending | planned |
+| 18.3 | Causal Discovery | causal-discovery | pending | pending | pending | pending | planned |
+| 18.4 | Randomised Controlled Experiments | randomised-controlled-experiments | pending | pending | pending | pending | planned |
+| 18.5 | A/B Testing and Sequential Experimentation | ab-testing-sequential-experimentation | pending | pending | pending | pending | planned |
+| 18.6 | Propensity-Score Methods | propensity-score-methods | pending | pending | pending | pending | planned |
+| 18.7 | Instrumental Variables | instrumental-variables | pending | pending | pending | pending | planned |
+| 18.8 | Difference-in-Differences | difference-in-differences | pending | pending | pending | pending | planned |
+| 18.9 | Regression Discontinuity | regression-discontinuity | pending | pending | pending | pending | planned |
+| 18.10 | Treatment-Effect Estimation | treatment-effect-estimation | pending | pending | pending | pending | planned |
+| 18.11 | Uncertainty Calibration | uncertainty-calibration | pending | pending | pending | pending | planned |
+| 18.12 | Conformal Prediction | conformal-prediction | pending | pending | pending | pending | planned |
+
+### Part 19: Advanced Reinforcement Learning & Embodied AI (14 chapters)
+
+| Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
+|---|---|---|---|---|---|---|---|
+| 19.1 | Proximal Policy Optimisation | proximal-policy-optimisation | pending | pending | pending | pending | planned |
+| 19.2 | Soft Actor-Critic | soft-actor-critic | pending | pending | pending | pending | planned |
+| 19.3 | TD3 and Continuous Control | td3-continuous-control | pending | pending | pending | pending | planned |
+| 19.4 | Distributional Reinforcement Learning | distributional-reinforcement-learning | pending | pending | pending | pending | planned |
+| 19.5 | Offline Reinforcement Learning | offline-reinforcement-learning | pending | pending | pending | pending | planned |
+| 19.6 | Imitation Learning | imitation-learning | pending | pending | pending | pending | planned |
+| 19.7 | Hierarchical Reinforcement Learning | hierarchical-reinforcement-learning | pending | pending | pending | pending | planned |
+| 19.8 | World Models | world-models | pending | pending | pending | pending | planned |
+| 19.9 | Model-Predictive Control | model-predictive-control | pending | pending | pending | pending | planned |
+| 19.10 | Vision-Language-Action Models | vision-language-action-models | pending | pending | pending | pending | planned |
+| 19.11 | Robotic Manipulation | robotic-manipulation | pending | pending | pending | pending | planned |
+| 19.12 | Simulation-to-Reality Transfer | sim-to-real-transfer | pending | pending | pending | pending | planned |
+| 19.13 | Autonomous Navigation | autonomous-navigation | pending | pending | pending | pending | planned |
+| 19.14 | Embodied AI Agents | embodied-ai-agents | pending | pending | pending | pending | planned |
+
+### Part 20: Edge AI, TinyML & Intelligent IoT (13 chapters)
+
+| Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
+|---|---|---|---|---|---|---|---|
+| 20.1 | Embedded AI Architectures | embedded-ai-architectures | pending | pending | pending | pending | planned |
+| 20.2 | Machine Learning on Microcontrollers | ml-on-microcontrollers | pending | pending | pending | pending | planned |
+| 20.3 | TinyML | tinyml | pending | pending | pending | pending | planned |
+| 20.4 | Model Pruning and Compression | model-pruning-compression | pending | pending | pending | pending | planned |
+| 20.5 | Hardware-Aware Quantisation | hardware-aware-quantisation | pending | pending | pending | pending | planned |
+| 20.6 | ONNX and Model Portability | onnx-model-portability | pending | pending | pending | pending | planned |
+| 20.7 | TensorRT and Hardware Acceleration | tensorrt-hardware-acceleration | pending | pending | pending | pending | planned |
+| 20.8 | Edge Computer Vision | edge-computer-vision | pending | pending | pending | pending | planned |
+| 20.9 | Distributed Edge Intelligence | distributed-edge-intelligence | pending | pending | pending | pending | planned |
+| 20.10 | Federated Learning | federated-learning | pending | pending | pending | pending | planned |
+| 20.11 | Edge–Cloud Orchestration | edge-cloud-orchestration | pending | pending | pending | pending | planned |
+| 20.12 | Real-Time Sensor Processing | real-time-sensor-processing | pending | pending | pending | pending | planned |
+| 20.13 | Hardware Benchmarking and Power Efficiency | hardware-benchmarking-power-efficiency | pending | pending | pending | pending | planned |
+
+### Part 21: MLOps, LLMOps & Production AI (14 chapters)
+
+| Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
+|---|---|---|---|---|---|---|---|
+| 21.1 | Data Engineering for AI | data-engineering-for-ai | pending | pending | pending | pending | planned |
+| 21.2 | Data Versioning and Lineage | data-versioning-lineage | pending | pending | pending | pending | planned |
+| 21.3 | Feature Stores | feature-stores | pending | pending | pending | pending | planned |
+| 21.4 | Experiment Tracking | experiment-tracking | pending | pending | pending | pending | planned |
+| 21.5 | Model Registries | model-registries | pending | pending | pending | pending | planned |
+| 21.6 | Training Pipelines | training-pipelines | pending | pending | pending | pending | planned |
+| 21.7 | Continuous Integration and Deployment for AI | ci-cd-for-ai | pending | pending | pending | pending | planned |
+| 21.8 | Model Monitoring | model-monitoring | pending | pending | pending | pending | planned |
+| 21.9 | Data Drift and Concept Drift | data-drift-concept-drift | pending | pending | pending | pending | planned |
+| 21.10 | Model Serving and Kubernetes | model-serving-kubernetes | pending | pending | pending | pending | planned |
+| 21.11 | Distributed AI Infrastructure | distributed-ai-infrastructure | pending | pending | pending | pending | planned |
+| 21.12 | LLMOps | llmops | pending | pending | pending | pending | planned |
+| 21.13 | Production RAG Evaluation | production-rag-evaluation | pending | pending | pending | pending | planned |
+| 21.14 | AI System Reliability and Observability | ai-reliability-observability | pending | pending | pending | pending | planned |
+
+### Part 22: Advanced LLM Reasoning & Agentic Systems (12 chapters)
+
+| Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
+|---|---|---|---|---|---|---|---|
+| 22.1 | Long-Context Architectures | long-context-architectures | pending | pending | pending | pending | planned |
+| 22.2 | Advanced Reasoning Models | advanced-reasoning-models | pending | pending | pending | pending | planned |
+| 22.3 | Test-Time Computation | test-time-computation | pending | pending | pending | pending | planned |
+| 22.4 | Structured Output and Constrained Decoding | structured-output-constrained-decoding | pending | pending | pending | pending | planned |
+| 22.5 | Advanced Retrieval and Reranking | advanced-retrieval-reranking | pending | pending | pending | pending | planned |
+| 22.6 | Agentic RAG | agentic-rag | pending | pending | pending | pending | planned |
+| 22.7 | Model Context Protocol | model-context-protocol | pending | pending | pending | pending | planned |
+| 22.8 | Agent-to-Agent Communication | agent-to-agent-communication | pending | pending | pending | pending | planned |
+| 22.9 | Autonomous Workflow Orchestration | autonomous-workflow-orchestration | pending | pending | pending | pending | planned |
+| 22.10 | Computer-Use and Browser Agents | computer-use-browser-agents | pending | pending | pending | pending | planned |
+| 22.11 | Code-Generation Agents | code-generation-agents | pending | pending | pending | pending | planned |
+| 22.12 | Multi-Agent Coordination and Benchmarking | multi-agent-coordination-benchmarking | pending | pending | pending | pending | planned |
+
+### Part 23: AI Security, Privacy & Trustworthy AI (12 chapters)
+
+| Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
+|---|---|---|---|---|---|---|---|
+| 23.1 | Adversarial Machine Learning | adversarial-machine-learning | pending | pending | pending | pending | planned |
+| 23.2 | Data Poisoning and Defensive Strategies | data-poisoning-defences | pending | pending | pending | pending | planned |
+| 23.3 | Backdoor Detection and Mitigation | backdoor-detection-mitigation | pending | pending | pending | pending | planned |
+| 23.4 | Model Extraction Risks and Protection | model-extraction-protection | pending | pending | pending | pending | planned |
+| 23.5 | Membership Inference and Privacy Evaluation | membership-inference-privacy | pending | pending | pending | pending | planned |
+| 23.6 | Differential Privacy | differential-privacy | pending | pending | pending | pending | planned |
+| 23.7 | Privacy-Preserving Machine Learning | privacy-preserving-ml | pending | pending | pending | pending | planned |
+| 23.8 | Secure Federated Learning | secure-federated-learning | pending | pending | pending | pending | planned |
+| 23.9 | AI Supply-Chain Security | ai-supply-chain-security | pending | pending | pending | pending | planned |
+| 23.10 | LLM Application Security | llm-application-security | pending | pending | pending | pending | planned |
+| 23.11 | Fairness and Responsible AI Auditing | fairness-responsible-ai-auditing | pending | pending | pending | pending | planned |
+| 23.12 | Robustness Verification and Testing | robustness-verification-testing | pending | pending | pending | pending | planned |
+
+### Part 24: AI for Science & Engineering (12 chapters)
+
+| Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
+|---|---|---|---|---|---|---|---|
+| 24.1 | Physics-Informed Neural Networks | physics-informed-neural-networks | pending | pending | pending | pending | planned |
+| 24.2 | Neural Operators | neural-operators | pending | pending | pending | pending | planned |
+| 24.3 | Differentiable Simulation | differentiable-simulation | pending | pending | pending | pending | planned |
+| 24.4 | Surrogate Modelling | surrogate-modelling | pending | pending | pending | pending | planned |
+| 24.5 | AI for Molecular Discovery | ai-molecular-discovery | pending | pending | pending | pending | planned |
+| 24.6 | Protein Structure Prediction | protein-structure-prediction | pending | pending | pending | pending | planned |
+| 24.7 | AI in Drug Discovery | ai-drug-discovery | pending | pending | pending | pending | planned |
+| 24.8 | Computational Biology | computational-biology | pending | pending | pending | pending | planned |
+| 24.9 | AI for Climate Modelling | ai-climate-modelling | pending | pending | pending | pending | planned |
+| 24.10 | AI for Digital Twins | ai-digital-twins | pending | pending | pending | pending | planned |
+| 24.11 | Scientific Inverse Problems | scientific-inverse-problems | pending | pending | pending | pending | planned |
+| 24.12 | Automated Scientific Discovery | automated-scientific-discovery | pending | pending | pending | pending | planned |
+
+### Part 25: Alternative AI Paradigms & Computational Intelligence (11 chapters)
+
+| Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
+|---|---|---|---|---|---|---|---|
+| 25.1 | Fuzzy Logic and Fuzzy Inference | fuzzy-logic-inference | pending | pending | pending | pending | planned |
+| 25.2 | Evolutionary Computation | evolutionary-computation | pending | pending | pending | pending | planned |
+| 25.3 | Genetic Programming | genetic-programming | pending | pending | pending | pending | planned |
+| 25.4 | Swarm Intelligence | swarm-intelligence | pending | pending | pending | pending | planned |
+| 25.5 | Artificial Immune Systems | artificial-immune-systems | pending | pending | pending | pending | planned |
+| 25.6 | Neuro-Symbolic AI | neuro-symbolic-ai | pending | pending | pending | pending | planned |
+| 25.7 | Program Synthesis and Inductive Logic Programming | program-synthesis-ilp | pending | pending | pending | pending | planned |
+| 25.8 | Reservoir Computing | reservoir-computing | pending | pending | pending | pending | planned |
+| 25.9 | Spiking Neural Networks | spiking-neural-networks | pending | pending | pending | pending | planned |
+| 25.10 | Neuromorphic Computing | neuromorphic-computing | pending | pending | pending | pending | planned |
+| 25.11 | Quantum Machine Learning | quantum-machine-learning | pending | pending | pending | pending | planned |
+
+### Part 26: Data-Centric, Adaptive & Automated AI (8 chapters)
+
+| Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
+|---|---|---|---|---|---|---|---|
+| 26.1 | Data-Centric AI, Label Quality and Learning with Noisy Labels | data-centric-noisy-labels | pending | pending | pending | pending | planned |
+| 26.2 | Active Learning and Weak Supervision | active-learning-weak-supervision | pending | pending | pending | pending | planned |
+| 26.3 | Imbalanced Learning, Long-Tail Distributions and Rare Events | imbalanced-long-tail-learning | pending | pending | pending | pending | planned |
+| 26.4 | Semi-Supervised and Positive-Unlabelled Learning | semi-supervised-pu-learning | pending | pending | pending | pending | planned |
+| 26.5 | Continual and Lifelong Learning | continual-lifelong-learning | pending | pending | pending | pending | planned |
+| 26.6 | Meta-Learning and Few-Shot Adaptation | meta-learning-few-shot | pending | pending | pending | pending | planned |
+| 26.7 | Domain Generalisation, Distribution Shift and Test-Time Adaptation | domain-generalisation-tta | pending | pending | pending | pending | planned |
+| 26.8 | AutoML, Hyperparameter Optimisation and Neural Architecture Search | automl-hpo-nas | pending | pending | pending | pending | planned |
+

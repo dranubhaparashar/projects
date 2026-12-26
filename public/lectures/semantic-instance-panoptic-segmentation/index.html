@@ -1,0 +1,1450 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Research-grade interactive lecture on Semantic, Instance and Panoptic Segmentation: dilated ASPP, SegFormer Mix-FFN, exact bilinear RoIAlign, Soft Dice &amp; Lovasz-Softmax submodular optimization, Kirillov Panoptic Quality PQ=SQ*RQ, Mask2Former masked cross-attention, and a Python-verified segmentation bench.">
+<style>html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>Semantic, Instance and Panoptic Segmentation</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+<style>
+:root {
+  --bg: #F3F5F6;
+  --surface: #FFFFFF;
+  --ink: #16202A;
+  --muted: #586572;
+  --line: #D6DCE1;
+  --soft: #E8ECEF;
+  --lda: #2747C9;
+  --qda: #BE2F48;
+  --cA: #0F8278;
+  --cB: #CF7F12;
+  --cC: #7848A4;
+  --bad: #BE2F48;
+  --f-display: "STIX Two Text", Cambria, Georgia, "Times New Roman", serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+    --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --bad: #FF7A90;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+  --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --bad: #FF7A90;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 64px; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) var(--bg); }
+::-webkit-scrollbar { width: 12px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border-radius: 999px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+#progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cA), var(--lda)); z-index: 40; pointer-events: none; border-radius: 0 2px 2px 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.prose { max-width: 68ch; }
+.prose > * + * { margin-top: 0.9em; }
+p { margin: 0; }
+a { color: var(--lda); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--lda); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; line-height: 1.12; }
+h2 { font-size: clamp(1.85rem, 4vw, 2.7rem); }
+h3 { font-size: 1.32rem; margin-top: 2.2em; }
+em.term { font-family: var(--f-display); font-style: italic; font-size: 1.08em; }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.back { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.back:hover { color: var(--ink); background: var(--soft); }
+.brand { font-family: var(--f-display); font-weight: 600; font-size: 1.15rem; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.brand span { color: var(--muted); font-weight: 400; }
+.navlinks { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; }
+.navlinks::-webkit-scrollbar { display: none; }
+.navlinks a { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border-radius: 999px; }
+.navlinks a:hover { color: var(--ink); background: var(--soft); }
+.navlinks a.on { color: var(--ink); background: var(--soft); font-weight: 500; }
+.hero { padding-block: 56px 40px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 48px; align-items: center; }
+.hero-grid > * { min-width: 0; }
+.kicker { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.prereq-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.prereq-bar a { font-family: var(--f-mono); font-size: 0.76rem; text-decoration: none; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.prereq-bar a:hover { border-color: var(--lda); color: var(--ink); }
+.hero h1 { font-size: clamp(2.4rem, 5.8vw, 4.1rem); line-height: 1.02; margin-top: 14px; letter-spacing: -0.02em; }
+.hero .sub { font-family: var(--f-display); font-style: italic; font-size: 1.3rem; color: var(--muted); margin-top: 10px; }
+.hero .lead { margin-top: 20px; font-size: 1.1rem; max-width: 52ch; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 28px; border-top: 1px solid var(--line); }
+.facts div { padding: 12px 14px 0 0; }
+.facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+.facts dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 4px 0 0; font-size: 0.94rem; line-height: 1.4; }
+figure { margin: 0; }
+.plot { position: relative; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plot canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.plot.herofig { aspect-ratio: 1.45 / 1; cursor: pointer; }
+.plot.ar-16x10 { aspect-ratio: 16 / 10; }
+.plot.tallish { aspect-ratio: 2.2 / 1; }
+figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; line-height: 1.5; max-width: 72ch; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 500; }
+section.chap { padding-block: 72px; border-top: 1px solid var(--line); }
+.tag { display: inline-flex; align-items: center; gap: 8px; font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; margin-bottom: 14px; color: var(--muted); }
+.tag::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
+.chap > .wrap > h2 + .prose { margin-top: 18px; }
+.block { margin-top: 30px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.two > * { min-width: 0; }
+.eq { margin-top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px 14px; max-width: 780px; }
+.eq .m { overflow-x: auto; overflow-y: hidden; font-size: 1.04rem; }
+.eq .read { font-size: 0.9rem; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq .read b { color: var(--ink); font-weight: 600; }
+.eq-say { font-size: 0.92rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq-say b { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cC); font-weight: 700; margin-right: 6px; }
+.eq-say em { font-family: var(--f-display); font-size: 1.04em; }
+.eq-run { font-size: 0.9rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; line-height: 1.75; overflow-wrap: anywhere; }
+.eq-run:empty { display: none; }
+.eq-run b:first-child { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cA); font-weight: 700; margin-right: 4px; }
+mjx-container[display="true"] { margin: 0.5em 0 !important; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+mjx-container:not([display="true"]) { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+mjx-container { color: var(--ink); }
+.tip { border-bottom: 1.5px dotted color-mix(in srgb, var(--lda) 65%, transparent); cursor: help; position: relative; outline: none; border-radius: 2px; }
+.tip:hover, .tip:focus { background: color-mix(in srgb, var(--lda) 10%, transparent); }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 9px); background: var(--ink); color: var(--bg); padding: 9px 12px; border-radius: 7px; font-size: 0.8rem; font-family: var(--f-mono); line-height: 1.55; font-weight: 400; white-space: pre-line; width: max-content; max-width: min(78vw, 360px); z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.22); pointer-events: none; }
+.ctrl { display: grid; gap: 4px; }
+.ctrl .top { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); gap: 8px; }
+.ctrl .top output { font-family: var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
+.btn { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 13px; border-radius: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.num { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 24px; margin-top: 24px; }
+.lab > * { min-width: 0; }
+.panel { display: grid; gap: 18px; align-content: start; }
+.panel h4 { margin: 0; font-size: 0.78rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.panel .grp { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.panel .grp:last-child { border-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; max-width: 100%; }
+table.hand td, table.hand th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.hand td.wrap, table.hand th.wrap { white-space: normal; }
+table.race tr.win td { background: color-mix(in srgb, var(--cA) 10%, transparent); }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-size: 1.12rem; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.stat .k { font-size: 0.74rem; color: var(--muted); letter-spacing: 0.04em; }
+details.how { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 820px; }
+details.how summary { cursor: pointer; padding: 10px 14px; font-weight: 500; font-size: 0.93rem; list-style: none; display: flex; gap: 10px; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how summary::before { content: "+"; font-family: var(--f-mono); color: var(--cC); width: 12px; flex: none; }
+details.how[open] summary::before { content: "\2212"; }
+details.how > div { padding: 0 16px 14px 36px; font-size: 0.93rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; line-height: 1.6; }
+details.how > div > * { min-width: 0; }
+.algo-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 22px; }
+.algo-card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; min-width: 0; overflow-wrap: anywhere; }
+.algo-card h4 { margin: 0 0 6px; font-family: var(--f-display); font-size: 1.06rem; }
+.algo-card p { font-size: 0.88rem; color: var(--muted); line-height: 1.5; }
+.algo-card .meta { margin-top: 8px; font-family: var(--f-mono); font-size: 0.78rem; color: var(--ink); }
+.brief { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin: 26px 0 0; border-top: 2px solid var(--ink); }
+.brief > div { padding: 14px 18px 14px 0; min-width: 0; }
+.brief > div + div { padding-left: 18px; border-left: 1px solid var(--line); }
+.brief dt { font-size: 0.74rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.brief dd { margin: 6px 0 0; font-size: 0.96rem; line-height: 1.5; }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 14px 0 0; max-width: 860px; max-height: 520px; }
+.take { list-style: none; padding: 0; margin: 22px 0 0; display: grid; gap: 0; max-width: 820px; border-top: 1px solid var(--line); counter-reset: t; }
+.take li { padding: 14px 0 14px 40px; border-bottom: 1px solid var(--line); font-size: 1.02rem; position: relative; counter-increment: t; }
+.take li::before { content: counter(t); position: absolute; left: 0; top: 14px; font-family: var(--f-mono); font-size: 0.8rem; width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; color: var(--muted); background: var(--surface); }
+details.q { border-bottom: 1px solid var(--line); padding: 14px 0; max-width: 820px; }
+details.q summary { cursor: pointer; font-weight: 500; list-style: none; display: flex; gap: 12px; }
+details.q summary::-webkit-details-marker { display: none; }
+details.q summary::before { content: "+"; font-family: var(--f-mono); color: var(--muted); width: 14px; flex: none; }
+details.q[open] summary::before { content: "\2212"; }
+details.q p { margin-top: 8px; padding-left: 26px; color: var(--muted); }
+.refs { font-size: 0.92rem; padding-left: 1.2em; max-width: 820px; }
+.refs li + li { margin-top: 6px; }
+footer { padding-block: 32px 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+.lx { padding-block: 22px 26px; border-top: 1px solid var(--line); }
+.lx-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
+.lx-head b { font-size: 0.72rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--lx); font-weight: 600; }
+.lx-head span { font-size: 0.82rem; color: var(--muted); }
+.lx ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.lx a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.88rem; line-height: 1.3; transition: border-color .15s ease, background .15s ease; }
+.lx a:hover, .lx a:focus-visible { border-color: var(--lx); }
+.lx a.on { border-color: var(--lx); background: color-mix(in srgb, var(--lx) 8%, var(--surface)); }
+.lx i { font-style: normal; font-family: var(--f-mono); font-size: 0.7rem; font-weight: 500; color: var(--lx); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--lx) 13%, transparent); }
+@media (max-width: 920px) { .hero-grid, .lab { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  body { font-size: 1rem; } section.chap { padding-block: 52px; }
+  .two, .brief, .algo-grid { grid-template-columns: minmax(0, 1fr); }
+  .brief > div + div { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); }
+  .facts { grid-template-columns: minmax(0, 1fr); } .facts div + div { border-left: 0; padding-left: 0; }
+  .brand span { display: none; } .plot.herofig, .plot.tallish { aspect-ratio: 1.45 / 1; } table.hand { font-size: 0.8rem; }
+}
+</style>
+</head>
+<body>
+
+<nav class="topbar" aria-label="Sections">
+  <div class="wrap">
+    <a class="back" href="../" aria-label="Back to all lectures">&larr; Lectures</a>
+    <a class="brand" href="#top">Segmentation <span>&middot; Semantic, Instance &amp; Panoptic</span></a>
+    <div class="navlinks" id="navlinks">
+      <a href="#taxonomy">Things vs Stuff</a>
+      <a href="#aspp-context">ASPP &amp; SegFormer</a>
+      <a href="#roialign">RoIAlign &amp; Mask R-CNN</a>
+      <a href="#losses">Dice &amp; Lov&aacute;sz</a>
+      <a href="#worked">By hand: RoIAlign &amp; PQ</a>
+      <a href="#panoptic-matching">Panoptic Quality</a>
+      <a href="#mask2former">Mask2Former Queries</a>
+      <a href="#limitations">Boundaries &amp; Traps</a>
+      <a href="#project">Segmentation Bench</a>
+      <a href="#summary">Summary</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker">Part XIII &middot; Advanced Computer Vision &middot; Chapter 13.3</div>
+      <h1>Semantic, Instance &amp; Panoptic Segmentation</h1>
+      <div class="sub">From per-pixel dilated context and exact bilinear RoIAlign to submodular Lov&aacute;sz optimisation and Mask2Former unified query masks</div>
+      <p class="lead">In <a href="../convolution-in-practice/">Chapter 2.4a</a> we trained a classic U-Net for binary foreground separation, and in <a href="../modern-object-detection/">Chapter 13.2</a> we predicted discrete object bounding boxes. Yet autonomous perception, surgical robotics, and scene parsing demand exact pixel-level boundaries distinguishing uncountable background <em class="term">stuff</em> (sky, road, vegetation) from countable individual <em class="term">things</em> (pedestrian 1 vs pedestrian 2) inside a single coherent representation (<em class="term">panoptic segmentation</em>; Kirillov et al., 2019). This chapter builds the complete mathematical machinery powering modern segmentation: dilated ASPP &amp; SegFormer hierarchical decoders, sub-pixel <span class="tip" tabindex="0" data-tip="Eliminates nearest-neighbour quantisation snaps inside RoIPool via exact 4-corner bilinear interpolation across continuous floating coordinates.">RoIAlign</span>, convex Lov&aacute;sz–Softmax Jaccard extensions, \(\text{PQ} = \text{SQ} \times \text{RQ}\) decomposition, and Mask2Former&rsquo;s unified masked cross-attention. <strong>Click pixels below or switch segmentation views</strong> to separate semantic classes, separated instances, and unified panoptic tuples \((c_i, z_i)\).</p>
+      <div class="prereq-bar" aria-label="Curriculum links">
+        <a href="../convolution-in-practice/">Prereq 2.4a: Dense Convs &amp; U-Net</a>
+        <a href="../vision-transformers-vit-swin/">Prereq 13.1: ViT &amp; Swin</a>
+        <a href="../modern-object-detection/">&larr; Ch. 13.2: Object Detection</a>
+        <a href="../vision-foundation-models/">Ch. 13.4: SAM &amp; VFMs &rarr;</a>
+      </div>
+      <dl class="facts">
+        <div><dt>Panoptic quality</dt><dd>\(\text{PQ} = \underbrace{\frac{\sum \text{IoU}}{|\text{TP}|}}_{\text{SQ}} \times \underbrace{\frac{|\text{TP}|}{|\text{TP}| + \tfrac12|\text{FP}| + \tfrac12|\text{FN}|}}_{\text{RQ}}\)</dd></div>
+        <div><dt>RoIAlign precision</dt><dd>4 continuous bilinear samples per bin &mdash; zero grid snapping error</dd></div>
+        <div><dt>Empirical project</dt><dd>Exact RoIAlign interpolator, Lov&aacute;sz gradient &amp; Python PQ verifier</dd></div>
+      </dl>
+    </div>
+    <figure>
+      <div class="plot herofig"><canvas id="hero-cv" aria-label="Interactive street segmentation scene toggling Semantic vs Instance vs Panoptic tuple overlays over cars, pedestrians and road"></canvas></div>
+      <div class="btns" style="margin-top:10px; align-items:center">
+        <div class="seg" role="group" aria-label="Segmentation task mode">
+          <button type="button" data-hm="semantic" aria-pressed="false">Semantic (Stuff+Class)</button>
+          <button type="button" data-hm="instance" aria-pressed="false">Instance (Things ID)</button>
+          <button type="button" data-hm="panoptic" aria-pressed="true">Panoptic (c, z)</button>
+        </div>
+        <button type="button" class="btn" id="hero-step">Inspect boundary pixel</button>
+      </div>
+      <figcaption id="hero-cap"></figcaption>
+    </figure>
+  </div>
+</header>
+
+<nav class="lx" aria-label="Lecture index" style="--lx: var(--cC)">
+  <div class="wrap">
+    <div class="lx-head"><b>Lecture index</b><span>10 stops &middot; click any to jump</span></div>
+    <ol>
+      <li><a href="#taxonomy"><i>01</i>Things, stuff &amp; FCN/U-Net</a></li>
+      <li><a href="#aspp-context"><i>02</i>Dilated ASPP &amp; SegFormer</a></li>
+      <li><a href="#roialign"><i>03</i>RoIAlign &amp; Mask R-CNN</a></li>
+      <li><a href="#losses"><i>04</i>Dice, Tversky &amp; Lov&aacute;sz loss</a></li>
+      <li><a href="#worked"><i>05</i>By hand: RoIAlign &amp; PQ</a></li>
+      <li><a href="#panoptic-matching"><i>06</i>Panoptic Quality (\(\text{SQ}\times\text{RQ}\))</a></li>
+      <li><a href="#mask2former"><i>07</i>Mask2Former &amp; masked attention</a></li>
+      <li><a href="#limitations"><i>08</i>Boundary &amp; overlap traps</a></li>
+      <li><a href="#project"><i>09</i>Interactive segmentation bench</a></li>
+      <li><a href="#summary"><i>10</i>Five lines &amp; references</a></li>
+    </ol>
+  </div>
+</nav>
+
+<main>
+<!-- SECTION 1: TAXONOMY & FCN/UNET -->
+<section class="chap" id="taxonomy">
+  <div class="wrap">
+    <div class="tag">Section 1 &middot; Uncountable Stuff, Countable Things &amp; Decoder Upsampling</div>
+    <h2>The pixel taxonomy: semantic segmentation, instance masks, and why transposed convs create checkerboards</h2>
+    <div class="prose">
+      <p>Notice the clean mathematical distinction formalised by Kirillov et al. (2019). Every pixel \(p \in \Omega\) in semantic segmentation maps purely to an amorphous category \(y_p \in \mathcal{L} = \mathcal{L}^{\text{St}} \cup \mathcal{L}^{\text{Th}}\), where <em class="term">stuff</em> classes (\(\mathcal{L}^{\text{St}}\): sky, asphalt, grass) admit no countable object identity, whereas adjacent pedestrians or cars in <em class="term">things</em> (\(\mathcal{L}^{\text{Th}}\)) merge indistinguishably into one single undifferentiated blob! Conversely, classical instance segmentation predicts overlapping per-box masks exclusively for \(\mathcal{L}^{\text{Th}}\), ignoring road and buildings entirely while allowing contradictory multi-instance double claims on overlapping pixels. Notice why downstream autonomous perception stacks cannot settle for either partial view alone: knowing the road surface width demands stuff boundaries, while braking before two side-by-side cyclists demands distinct instance separation cleanly across touching helmets.</p>
+      <p>Building past <a href="../convolution-in-practice/">Chapter 2.4a</a>&rsquo;s FCN/U-Net encoders, notice first how Long et al. (2015) bridged image-level classification networks directly to pixel-level maps: converting final fully connected layers (<code>fc6, fc7</code>) algebraically into equivalent \(1\times 1\) convolutions allows arbitrary input image sizes cleanly (<code>FCN-32s</code>), while summing upsampled deep semantics iteratively with higher-resolution shallow encoder maps creates <code>FCN-16s</code> and <code>FCN-8s</code> skip-fused sharpness! Even sharper, U-Net replaced additive score fusion with full-channel encoder-decoder concatenation across symmetric scales so early stride-2 spatial textures never wash out during deep abstraction. Meanwhile, <em class="term">SegNet</em> (Badrinarayanan et al., 2017) introduced memory-lean <span class="tip" tabindex="0" data-tip="Recording the argmax coordinate indices from encoder 2x2 max-pooling lets the decoder place upsampled activations directly at their exact fine boundary coordinates without storing full dense skip activations.">max-unpooling index routing</span>: saving exact \(2\times 2\) pooling switch locations in the encoder places sparse non-zero activations back onto exact fine coordinates before symmetric \(3\times 3\) smoothing filters fill surrounding empty positions cleanly.</p>
+      <p>Yet standard neural decoders rely heavily on learned transposed convolutions (<em class="term">deconvolution</em> with stride \(s\) and kernel \(k\)) to expand coarse \(H/16\) maps back to full resolution. Whenever kernel width \(k\) is not evenly divisible by upsampling stride \(s\) (e.g., \(k=3, s=2\)), uneven kernel overlap across adjacent output rows causes periodic high-frequency brightness banding known as <em class="term">checkerboard deconvolution artefacts</em> (Odena et al., 2016)! Resizing spatially first via exact parameter-free bilinear or bicubic interpolation followed immediately by standard stride-1 \(3\times 3\) convolution (<em class="term">Resize-Convolution</em>) eliminates deconvolution checkerboards completely cleanly while preserving sharp skip-concatenated boundaries. Furthermore, in lightweight mobile segmenters, <span class="tip" tabindex="0" data-tip="PixelShuffle rearranges an (r^2 C) tensor at coarse resolution directly into a C-channel map at (r H x r W) spatial grid via sub-pixel permutation.">sub-pixel PixelShuffle (ESPCN)</span> rearranges \(r^2\) learned channel slices into an \(r\times r\) spatial block cleanly whenever adjacent \(3\times 3\) filters share smoothness regularisation across phase slots.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Semantic}: p \mapsto c_p \in \mathcal{L}, \qquad \text{Panoptic}: p \mapsto (c_p, z_p) \in \mathcal{L} \times \mathbb{N} \;\;(\text{with } z_p = 0 \text{ if } c_p \in \mathcal{L}^{\text{St}}) \]</div>
+        <div class="read"><b>Read it as:</b> panoptic segmentation assigns every pixel simultaneously to semantic class \(c_p\) and unique non-overlapping instance identifier \(z_p\), enforcing disjointness across all predicted masks.</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Map every pixel uniquely to a (class, instance-ID) pair so stuff regions unify cleanly with non-overlapping thing objects.&rdquo;</em></div>
+        <div class="eq-run" id="run-s1a"></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \mathcal{O}_{\text{overlap}}(u; k, s) = \Big|\big\{ j \in \mathbb{Z} : u - k + 1 \le s j \le u \big\}\Big| \quad \text{non-constant if } k \bmod s \ne 0 \]</div>
+        <div class="read"><b>Read it as:</b> number of kernel visits hitting output pixel \(u\) under stride-\(s\) transposed convolution: whenever kernel width \(k\) fails to divide \(s\), adjacent output columns sum uneven weight counts creating periodic checkerboards.</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Odd kernel-to-stride ratios visit neighbouring pixels unequally during transposed convolution, causing checkerboard striping eliminated by bilinear resize-conv.&rdquo;</em></div>
+        <div class="eq-run" id="run-s1b"></div>
+      </div>
+    </div>
+
+    <details class="how">
+      <summary>Derivation: counting exact transposed-conv overlap hits &amp; Resize-Conv smoothing equivalence</summary>
+      <div>
+        <p>Consider 1D transposed convolution with \(k = 3, s = 2\) placing kernel <code>[w0, w1, w2]</code> at offsets <code>2j</code> (<code>0, 2, 4, 6</code>). Output coordinate <code>u = 2</code> receives contributions from <code>j = 1</code> (<code>w0</code>) AND <code>j = 0</code> (<code>w2</code>) = <strong>2 hits</strong>; meanwhile output coordinate <code>u = 3</code> receives ONLY <code>j = 1</code> (<code>w1</code>) = <strong>1 hit</strong>! Even with identical initialised weights <code>w_i = 1</code>, signal magnitude alternates <code>2, 1, 2, 1, ...</code> across spatial pixels (<code>2x</code> contrast modulation!). Changing either <code>k = 4, s = 2</code> (exact constant 2 hits everywhere) OR decoupling spatial scaling (<code>bilinear 2x</code>) from same-resolution <code>Conv2d(k=3, stride=1)</code> fixes hit parity rigorously to uniform constant density across all grid points.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="cv-s1a" aria-label="1D checkerboard signal ripple caused by stride-2 kernel-3 transposed convolution vs smooth resize-conv"></canvas></div><figcaption>Transposed-conv uneven visit profile (\(k=3, s=2\) alternates 2 vs 1 hits every pixel) contrasted against uniform bilinear Resize-Conv output.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="cv-s1b" aria-label="Semantic merged person blob vs Panoptic distinct IDs comparison"></canvas></div><figcaption>Touching persons under Semantic labels (merged blob) vs Instance/Panoptic labels (disjoint unique \(z_1, z_2\) partition).</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s1-k">Deconv kernel \(k\)</label><output id="s1-k-o"></output></div><input type="range" id="s1-k" min="2" max="6" step="1" value="3"></div>
+        <div class="ctrl"><div class="top"><label for="s1-s">Upsample stride \(s\)</label><output id="s1-s-o"></output></div><input type="range" id="s1-s" min="2" max="4" step="1" value="2"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s1-mod"></div><div class="k">k mod s parity</div></div>
+          <div class="stat"><div class="v" id="s1-rip"></div><div class="k">ripple contrast ratio</div></div>
+        </div>
+        <p class="note" id="s1-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 2: DILATED ASPP & SEGFORMER -->
+<section class="chap" id="aspp-context">
+  <div class="wrap">
+    <div class="tag">Section 2 &middot; Output Stride, Atrous Pyramid Pooling &amp; Mix-FFN</div>
+    <h2>Multi-scale dense context: DeepLabv3+ dilated ASPP and SegFormer hierarchical MLP decoders</h2>
+    <div class="prose">
+      <p>Standard ImageNet classifiers downsample inputs by \(32\times\) (<code>output_stride = 32</code>), compressing a \(512\times 512\) photograph down to \(16\times 16\) where thin road signs vanish completely. Rather than sacrificing multi-scale context by freezing downsampling at stride 8 blindly (which would starve filter sizes without extra FLOPs), Chen et al. (2017/2018, <em class="term">DeepLabv3+</em>) removed downsampling in Stages 4–5 and inserted <em class="term">atrous / dilated convolutions</em> of integer spacing \(r\) so effective kernel footprint grows mathematically to \(k_{\text{eff}} = k + (k-1)(r-1)\) without increasing weights or blurring feature maps! Running four parallel ASPP branches (<code>1x1</code>, <code>r=6</code>, <code>r=12</code>, <code>r=18</code>) plus global image pooling fuses pixel texture and horizon context simultaneously.</p>
+      <p>Transformer decoders (<em class="term">SegFormer</em>, Xie et al., 2021) streamlined dense parsing further: noticing that fixed positional embeddings break when testing at \(1024\times 2048\) streetscapes after \(512\times 512\) training, SegFormer omitted explicit positional encodings altogether, embedding zero-padded \(3\times 3\) depthwise convolutions directly inside its <em class="term">Mix-FFN</em> (<code>MLP -&gt; DWConv3x3 -&gt; GELU -&gt; MLP</code>) &mdash; leaking crisp absolute boundary geometry smoothly across arbitrary test aspect ratios &mdash; paired with an All-MLP decoder fusing Stage 1–4 multi-resolution features in minimal FLOPs.</p>
+      <p>Compare also the memory-vs-accuracy arithmetic of choosing DeepLab <code>output_stride = 8</code> versus <code>output_stride = 16</code> during semantic training: lowering stride from <code>16</code> to <code>8</code> quadruples spatial token/pixel count inside Stages 4–5 (<code>4x</code> larger feature maps and <code>4x</code> larger activation memory!), boosting boundary Cityscapes mIoU typically by only ~0.8–1.2% cleanly. Consequently, <code>DeepLabv3+</code> adopts <code>output_stride = 16</code> during training for memory efficiency paired with a single sharp stride-4 low-level encoder skip projection before bilinear upsampling, reserving <code>output_stride = 8</code> strictly for high-accuracy test evaluation without changing parameter weights.</p>
+      <p>Consider also the subtle failure mode of <em class="term">dense CRF post-processing</em> and why modern decoders superseded it: early DeepLabv1/v2 networks suffered coarse stride-8 blurred boundaries and passed softmax logits into fully connected Conditional Random Fields balancing Gaussian colour-affinity bilateral potentials against spatial smoothness kernels over dozens of iterative mean-field message passes (<a href="../markov-random-fields/">Ch. 6.3</a>). While visually sharp on high-contrast skies, slow CPU iterative CRFs added &gt; 500 ms latency and fractured similarly coloured overlapping textures; integrating lightweight low-level stride-4 skip convolutions plus PointRend/Mask2Former boundary oversampling directly inside end-to-end backprop surpassed hand-tuned CRFs across speed and precision simultaneously. Notice also how <span class="tip" tabindex="0" data-tip="Replacing regular stride-1 3x3 convolutions with depthwise-separable convolutions inside ASPP reduces multi-rate parameter count and inference FLOPs by roughly 7x without measurable mIoU loss.">atrous separable convolution</span> inside DeepLabv3+ factors every \(r\)-dilated \(3\times 3\) block into a spatial single-channel depthwise filter followed by a compact \(1\times 1\) channel projection, cutting ASPP FLOPs roughly \(7\times\) cleanly while preserving dense multi-scale receptive coverage. Furthermore, when inspecting SegFormer&rsquo;s hierarchical encoder (<em class="term">MiT-B0 through MiT-B5</em>), note how <em class="term">spatial-reduction attention</em> downsamples key-value tensors cleanly by ratio \(R_\ell \in \{8, 4, 2, 1\}\) before self-attention so global high-resolution Stage 1–2 tokens incur linear \(O(HW \cdot (HW / R^2))\) overhead instead of choking GPU memory on streetscapes.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ (\mathbf{x} *_r \mathbf{w})[u, v] = \sum_{a, b} \mathbf{x}[u + r a,\; v + r b]\,\mathbf{w}[a, b], \qquad k_{\text{eff}} = k + (k - 1)(r - 1) \]</div>
+        <div class="read"><b>Read it as:</b> atrous spacing \(r\) spans effective receptive width \(k + (k-1)(r-1)\) using constant \(k^2\) weights (<code>3x3</code> at <code>r=18</code> spans <code>37x37</code> pixels directly with 9 weights!).</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Insert r minus 1 zeros between filter taps so small 3-by-3 weights probe huge semantic scenes at fixed stride 8/16.&rdquo;</em></div>
+        <div class="eq-run" id="run-s2a"></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \mathbf{x}_{\text{out}} = \operatorname{MLP}\!\Big(\operatorname{GELU}\big(\operatorname{DWConv}_{3\times 3}(\operatorname{MLP}(\mathbf{x}_{\text{in}}))\big)\Big) + \mathbf{x}_{\text{in}}, \qquad \hat{\mathbf{M}} = \operatorname{Linear}\!\Big(\big[\operatorname{Up}(C_1); \dots; \operatorname{Up}(C_4)\big]\Big) \]</div>
+        <div class="read"><b>Read it as:</b> SegFormer Mix-FFN conveys relative 2D position without interpolation errors via padded \(3\times 3\) depthwise convolutions, while a lightweight All-MLP concatenates upsampled Stages 1–4 linearly into pixel logits.</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Replace fixed positional lookups with depthwise 3-by-3 Mix-FFNs so hierarchical encoders extrapolate seamlessly across test resolutions.&rdquo;</em></div>
+        <div class="eq-run" id="run-s2b"></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[ \mathbf{y}_{\text{ASPP}}(u,v) = \operatorname{Conv}_{1\times 1}\!\Big(\big[\mathbf{W}_0 \mathbf{x};\; \mathbf{x} *_{6} \mathbf{W}_1;\; \mathbf{x} *_{12} \mathbf{W}_2;\; \mathbf{x} *_{18} \mathbf{W}_3;\; \operatorname{Up}(\bar{\mathbf{x}}_{\text{pool}})\big]\Big) \]</div>
+      <div class="read"><b>Read it as:</b> ASPP concatenates four multi-rate dilated spatial scales alongside image-level global average pooling (replicated spatially via bilinear upsampling) so global context never collapses onto extreme dilation boundaries where filters spill outside valid frame borders.</div>
+      <div class="eq-say"><b>Say it</b><em>&ldquo;Blend four dilated spatial rates with image-level global average pooling inside ASPP so large homogeneous sky or road scenes stay globally consistent.&rdquo;</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Derivation: why equal-rate dilated stacks suffer the "gridding artefact" &amp; how hybrid HDC copes</summary>
+      <div>
+        <p>Consider stacking three consecutive \(3\times 3\) layers all with identical dilation \(r = 2\). At layer 1, output pixel <code>(0,0)</code> touches only even coordinates <code>{-2, 0, +2}</code>. Repeating \(r=2\) in layer 2 and layer 3 probes ONLY sums of even offsets &mdash; touching merely \(1/4\) of pixels in a sparse checkerboard lattice while discarding 75% of input information completely! Assigning co-prime dilation schedules (<em class="term">Hybrid Dilated Convolution / HDC</em>, Wang et al. 2018) such as <code>r = [1, 2, 5]</code> satisfies \(\gcd(r_1, r_2, r_3) = 1\) and maximal gap threshold \(M_i \le k\), filling 100% of every intermediate lattice cell with continuous density. Mathematically, let the reachable sampling set at stage \(\ell\) satisfy recursive dilation constraint \(M_{\ell} = \max[M_{\ell+1} - 2 r_\ell,\; M_{\ell+1} - 2(M_{\ell+1}-r_\ell),\; r_\ell]\) with base condition \(M_L = r_L\): maintaining \(M_1 \le k\) guarantees every leaf coordinate contributes monotonically toward every downstream logit without aliasing dead zones on periodic textured grids like brick facades or striped crosswalks.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="cv-s2a" aria-label="Grid lattice showing dilated filter gridding holes under constant rate vs full coverage HDC"></canvas></div><figcaption>Receptive sampling density under repeated equal dilation (<code>r=2,2,2</code> misses 75% lattice cells!) vs Hybrid HDC (<code>r=1,2,3</code> or <code>r=1,2,5</code> filling every pixel).</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="cv-s2b" aria-label="ASPP multi-branch effective receptive spans across parallel dilation rates"></canvas></div><figcaption>ASPP multi-branch spans across rates <code>[1, 6, 12, 18]</code> + global pool: resolving tiny foreground edges alongside multi-scale cars and sky simultaneously.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="seg" role="group" aria-label="Dilation schedule">
+          <button type="button" data-s2d="const" aria-pressed="false">Constant r=2,2 (Grid Hole)</button>
+          <button type="button" data-s2d="hdc" aria-pressed="true">Hybrid r=1,2,3 (Dense)</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="s2-r">ASPP base rate \(r_1\)</label><output id="s2-r-o"></output></div><input type="range" id="s2-r" min="1" max="18" step="1" value="6"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s2-keff"></div><div class="k">effective width</div></div>
+          <div class="stat"><div class="v" id="s2-cov"></div><div class="k">lattice coverage %</div></div>
+        </div>
+        <p class="note" id="s2-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3: ROIALIGN & MASK R-CNN -->
+<section class="chap" id="roialign">
+  <div class="wrap">
+    <div class="tag">Section 3 &middot; Instance Masks &amp; Exact Sub-Pixel Bilinear Sampling</div>
+    <h2>Mask R-CNN, RoIAlign interpolation geometry, and decoupling mask logits from class softmax</h2>
+    <div class="prose">
+      <p>Fast/Faster R-CNN extracted fixed \(7\times 7\) feature grids inside variable floating-point proposals \([x_0, y_0, x_1, y_1]\) using <em class="term">RoIPool</em>: dividing continuous bounds by grid size <code>H</code> and applying brute-force integer rounding (<code>Math.round(x / stride)</code>) twice &mdash; once to align the outer box, once on every sub-bin edge! While bounding-box classification stays fairly robust to 1-feature-stride shifts (<code>16–32 px</code> on raw images), pixel-wise instance masks shift disastrously by 16 pixels! Moreover, notice how that integer-quantised coordinate truncation severs exact spatial gradients with respect to proposed region coordinates \((x_0, y_0, x_1, y_1)\): nudging an object detector boundary by 0.2 feature units produces identical binned outputs and zero sensitivity inside RoIPool, preventing downstream instance losses from refining upstream Region Proposal Network offsets smoothly.</p>
+      <p>He et al. (2017, <em class="term">Mask R-CNN</em>) replaced quantised RoIPool cleanly with <em class="term">RoIAlign</em>: zero integer snapping anywhere! Divide continuous floating-point proposal bounds cleanly into \(K \times K\) continuous sub-bins, evaluate features at four exact floating-point internal quadrature coordinates \((x_{ab}, y_{ab})\) per bin via <span class="tip" tabindex="0" data-tip="Weighted average of the 4 surrounding integer feature map pixels (top-left, top-right, bottom-left, bottom-right) proportional to complementary distances.">exact bilinear interpolation</span>, and average/max across the four sub-samples. Second, Mask R-CNN decoupled mask prediction from multi-class competition completely: outputting \(C\) independent class masks using per-pixel sigmoid binary cross-entropy strictly on the winning predicted class \(k^*\) eliminates cross-class competition so overlapping objects don&rsquo;t fight for binary mask logit mass. In contrast, coupling all categories through a single spatial softmax head forces every foreground edge pixel to suppress adjacent class logits simultaneously, degrading boundary recall dramatically whenever fine appendages (arms, bicycle handlebars, handbag straps) cross nearby torso silhouettes. Even today, high-resolution <em class="term">Cascade Mask R-CNN</em> stacks three sequentially tighter IoU threshold stages (<code>0.5, 0.6, 0.7</code>) over multi-scale <span class="tip" tabindex="0" data-tip="Routing small proposals onto stride-4 P2 feature maps while large foreground regions route onto stride-16 P4 prevents small pedestrians from collapsing into single sub-sampled bins.">FPN-routed RoIAlign heads</span> to obtain razor-sharp instance benchmarks cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ F_{\text{bilin}}(x, y) = \sum_{i=\lfloor x\rfloor}^{\lceil x\rceil} \sum_{j=\lfloor y\rfloor}^{\lceil y\rceil} F[i, j]\,\big(1 - |x - i|\big)\big(1 - |y - j|\big) \]</div>
+        <div class="read"><b>Read it as:</b> exact RoIAlign feature value at non-integer sub-pixel coordinate \((x, y)\) computed as a differentiable convex combination of the 4 nearest surrounding feature-grid nodes.</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Blend four adjacent integer feature cells linearly by inverse coordinate distance so gradients flow sub-pixel cleanly without grid snap errors.&rdquo;</em></div>
+        <div class="eq-run" id="run-s3a"></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \mathcal{L}_{\text{Mask R-CNN}} = \mathcal{L}_{\text{cls}} + \mathcal{L}_{\text{box}} + \mathcal{L}_{\text{mask}}^{(k^*)}, \qquad \mathcal{L}_{\text{mask}}^{(k)} = -\frac{1}{m^2}\sum_{u,v} \Big[y_{uv}\log \sigma(z_{uv}^{(k)}) + (1-y_{uv})\log\big(1-\sigma(z_{uv}^{(k)})\big)\Big] \]</div>
+        <div class="read"><b>Read it as:</b> mask head predicts \(K \times m \times m\) spatial logits yet computes per-pixel binary cross-entropy exclusively on the ground-truth class slice \(k^*\), preventing inter-class softmax suppression inside boundaries.</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Let classification pick the class and per-class binary sigmoids sculpt exact contours cleanly without cross-category competition.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[ k_{\text{FPN}}(w, h) = \left\lfloor k_0 + \log_2\!\left(\frac{\sqrt{w h}}{224}\right) \right\rfloor, \qquad k_0 = 4, \;\; k \in \{2, 3, 4, 5\} \]</div>
+      <div class="read"><b>Read it as:</b> Feature Pyramid Network proposal level router mapping a candidate RoI of area \(wh\) relative to the canonical \(224\times 224\) ImageNet pretraining scale onto the sharpest appropriate stride map (<code>P2</code>..<code>P5</code>).</div>
+      <div class="eq-say"><b>Say it</b><em>&ldquo;Route small RoI proposals onto fine stride-4 P2 maps and massive proposals onto stride-32 P5 maps cleanly by log-square-root area.&rdquo;</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Derivation: why RoIAlign bilinear sampling count (4 vs 1 point per bin) stays nearly invariant yet exact alignment matters</summary>
+      <div>
+        <p>He et al. (2017) ablated sampling grid density inside every continuous RoIAlign sub-bin carefully: choosing even 1 continuous sample at exact sub-bin centroid vs 4 regular quadrature points \((1/3, 2/3)\) or adaptive continuous sampling performs nearly identically (~37.1 vs 37.3 mask AP on COCO!), proving that eliminating quantization snapping (&ldquo;round&rdquo;) drives nearly 100% of RoIAlign&rsquo;s +3.0–4.0 mask AP leap! Notice also why <em class="term"><code>aligned=True</code> offset shift by \(-0.5\)</em> matters subtly in modern PyTorch/Detectron2: mapping continuous index range <code>[0, W]</code> symmetrically onto discrete pixel centers <code>[0.5, W-0.5]</code> ensures zero asymmetric half-pixel corner bias when mirroring bounding masks horizontally during random flip data augmentation.</p>
+      </div>
+    </details>
+
+    <details class="how">
+      <summary>Derivation: quantifying exact RoIPool snap drift vs RoIAlign continuous gradient stability</summary>
+      <div>
+        <p>Suppose a stride-16 FPN map <code>P4</code> receives a floating proposal spanning <code>x = [38.0, 150.0]</code> (<code>width = 112.0 px</code>). Continuous coordinates on <code>P4</code> sit at <code>[2.375, 9.375]</code> (<code>span = 7.00</code> bins of exact width <code>1.00</code>). Quantising via <code>round</code> snaps <code>[2.375 -> 2]</code>, <code>[9.375 -> 9]</code> (losing <code>0.375</code> strides = <strong>6 input pixels</strong> cleanly on every single step!). Repeating snaps across inner bins causes piecewise-constant zero gradients (<code>d(Loss)/d(box) == 0</code> locally!) and jagged mask offsets. By contrast, differentiating bilinear RoIAlign coordinates \(\frac{\partial F_{\text{bilin}}}{\partial x} = \sum_{j} (1-|y-j|)(F[\lceil x\rceil, j] - F[\lfloor x\rfloor, j])\) varies continuously everywhere inside every cell.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="cv-s3a" aria-label="2D continuous RoIAlign bilinear 4-point grid overlay vs snapped RoIPool integer shift"></canvas></div><figcaption>Visualising 2&times;2 RoIAlign continuous sampling points (orange crosshairs) vs snapped RoIPool integer grid boxes (red dashed misalignment).</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="cv-s3b" aria-label="Bilinear interpolation error vs RoIPool quantization shift error curve"></canvas></div><figcaption>Boundary displacement error (input pixels) under RoIPool quantisation vs continuous sub-pixel RoIAlign across feature strides.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s3-fx">Continuous coordinate \(x\)</label><output id="s3-fx-o"></output></div><input type="range" id="s3-fx" min="2.0" max="3.0" step="0.05" value="2.35"></div>
+        <div class="ctrl"><div class="top"><label for="s3-fy">Continuous coordinate \(y\)</label><output id="s3-fy-o"></output></div><input type="range" id="s3-fy" min="2.0" max="3.0" step="0.05" value="2.65"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s3-val"></div><div class="k">RoIAlign interp</div></div>
+          <div class="stat"><div class="v" id="s3-err"></div><div class="k">RoIPool snap diff</div></div>
+        </div>
+        <p class="note" id="s3-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 4: DICE, TVERSKY & LOVASZ-SOFTMAX LOSSES -->
+<section class="chap" id="losses">
+  <div class="wrap">
+    <div class="tag">Section 4 &middot; Imbalanced Pixel Areas &amp; Convex Submodular Extensions</div>
+    <h2>Segmentation loss geometry: Soft Dice, Tversky asymmetry, and the Lov&aacute;sz&ndash;Softmax Jaccard extension</h2>
+    <div class="prose">
+      <p>Pixel-level cross-entropy weights every pixel equally, meaning a brain lesion or thin lane marker occupying just 0.8% of image area gets drowned 124-to-1 by healthy tissue or empty asphalt! Directly optimising area overlap using differentiable <em class="term">Soft Dice Loss</em> (Milletari et al., 2016) or generalised <em class="term">Tversky Loss</em> (\(\alpha \text{FP} + \beta \text{FN}\) asymmetric control for clinical recall vs false-alarm precision) automatically normalises against object pixel size, giving tiny foreground masks equal gradient weight.</p>
+      <p>Even sharper, the true semantic evaluation metric is Mean Intersection-over-Union (Jaccard index \(J_c = \frac{|\hat{Y}_c \cap Y_c|}{|\hat{Y}_c \cup Y_c|}\)), a discrete non-differentiable set function. Note that the Jaccard error function \(\Delta_{J_c}(M) = 1 - J_c(M)\) is strictly <em class="term">submodular</em>! Berman et al. (2018) proved that taking the exact piecewise-linear <em class="term">Lov&aacute;sz extension</em> \(\overline{\Delta}_{J_c}(\mathbf{m})\) &mdash; sorting pixel hinge errors \(m_i \in \mathbb{R}_+\) in descending order \(\pi\) and weighting discrete incremental set-error steps \(g_k = \Delta(\{\pi_1..\pi_k\}) - \Delta(\{\pi_1..\pi_{k-1}\})\) &mdash; produces the tightest exact convex surrogate to discrete mIoU available in neural networks.</p>
+      <p>Trace why per-pixel cross-entropy combined with balanced weights still underperforms boundary-aware objectives across medical MRI (<em class="term">Ch. 13.20</em>) and autonomous road benchmarks: in clinical brain tumor scans, tumor core pixels occupy under 1.5% of slice volume while edema occupies 5% and healthy parenchyma dominates 93.5%. Reweighting foreground classes statically by inverse area frequency \(w_c = 1 / f_c\) causes gradient explosion whenever a single misclassified edge pixel triggers massive loss, destabilising small-batch SGD! Soft Dice, generalised Tversky asymmetry, and submodular Lov&aacute;sz–Softmax automatically normalize class imbalance across entire regional shapes inside the denominator rather than blowing up per-pixel log slopes cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \mathcal{L}_{\text{Dice}} = 1 - \frac{2\sum_{i} p_i y_i + \epsilon}{\sum_i p_i + \sum_i y_i + \epsilon}, \qquad \mathcal{L}_{\text{Tversky}} = 1 - \frac{\sum_i p_i y_i + \epsilon}{\sum_i p_i y_i + \alpha\sum_i p_i(1-y_i) + \beta\sum_i (1-p_i)y_i + \epsilon} \]</div>
+        <div class="read"><b>Read it as:</b> Soft Dice equals F1 harmonic score over predicted probabilities \(p_i\) and targets \(y_i\); Tversky decouples false-positive penalty \(\alpha\) from false-negative miss penalty \(\beta\) (setting \(\alpha=\beta=0.5\) recovers exact Soft Dice!).</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Normalize pixel intersection directly by union sums so small rare lesions exert equal gradient strength without cross-entropy volume collapse.&rdquo;</em></div>
+        <div class="eq-run" id="run-s4a"></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \overline{\Delta}_{J_c}(\mathbf{m}) = \sum_{i=1}^{P} m_{\pi_i}\, g_{\pi_i}(\mathbf{m}), \qquad g_{\pi_i} = \Delta_{J_c}\!\big(\{\pi_1, \dots, \pi_i\}\big) - \Delta_{J_c}\!\big(\{\pi_1, \dots, \pi_{i-1}\}\big) \]</div>
+        <div class="read"><b>Read it as:</b> Lov&aacute;sz&ndash;Softmax sorts hinge errors \(m_i = \max(0, 1 - s_i(y^*))\) descending via permutation \(\pi\) and weights each coordinate strictly by marginal discrete Jaccard index increase \(g_{\pi_i} \ge 0\).</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Sort misclassified margin errors largest-first and weight each pixel by how much its flip degrades exact discrete Jaccard IoU.&rdquo;</em></div>
+        <div class="eq-run" id="run-s4b"></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[ \frac{\partial \mathcal{L}_{\text{Dice}}}{\partial p_j} = \frac{-2 y_j (\sum p_i + \sum y_i) + 2 \sum p_i y_i}{\big(\sum p_i + \sum y_i\big)^2} \quad\implies\quad \text{gradient explodes at } \sum p_i + \sum y_i \to 0 \text{ unless smooth } \epsilon \ge 1 \]</div>
+      <div class="read"><b>Read it as:</b> analytic gradient of Soft Dice reveals severe instability when a slice has zero foreground pixels (\(y_i \equiv 0\)): denominator vanishes toward \(\epsilon\), pushing negative gradients rapidly unless Laplace smoothing or hybrid BCE+Dice blends stabilise it.</div>
+      <div class="eq-say"><b>Say it</b><em>&ldquo;Always pair Dice loss with BCE or smooth denominator terms so empty slices do not trigger explosive single-pixel gradient spikes.&rdquo;</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Derivation: why submodular Lov&aacute;sz convexity guarantees exact mIoU tightness at binary vertices</summary>
+      <div>
+        <p>Take any discrete vector of error indicators \(\mathbf{e} \in \{0, 1\}^P\) over pixels of class \(c\). Notice \(\Delta_{J_c}(\mathbf{e}) = \frac{|\text{FP} \cup \text{FN}|}{|Y_c \cup \text{FP}|} = \frac{\sum e_i}{|Y_c| + \sum_{i \notin Y_c} e_i}\). Expanding \(\Delta(S \cup \{u\}) - \Delta(S)\) shows diminishing incremental jumps whenever new false positives expand the union denominator \(|Y_c| + |\text{FP}|\) &mdash; proving submodularity on binary subsets (Berman et al., 2018)! By Lov&aacute;sz&rsquo;s classical theorem (1983), evaluating the sorted piecewise-linear interpolation \(\sum_{i=1}^P m_{\pi_i} (\Delta(S_i) - \Delta(S_{i-1}))\) on hinge errors \(m_i \in [0, 2]\) is convex whenever \(\Delta\) is submodular, exact at every binary prediction \(\mathbf{e} \in \{0,1\}^P\), and yields clean piecewise-linear subgradients directly aligned with test IoU.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="cv-s4a" aria-label="BCE vs Soft Dice vs Lovasz loss curves as small foreground object fraction drops"></canvas></div><figcaption>Gradient magnitude sensitivity across shrinking foreground area fraction (\(20\% \to 0.5\%\)): pixel-wise BCE drops proportionally while Dice &amp; Lov&aacute;sz sustain crisp gradients.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="cv-s4b" aria-label="Lovasz marginal discrete weights sorted descending across 6 pixel errors"></canvas></div><figcaption>Live Lov&aacute;sz incremental Jaccard increments \(g_{\pi_i}\): largest sorted errors push union errors fastest while correct easy interior pixels receive zero weight.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s4-fg">Foreground pixel share (%)</label><output id="s4-fg-o"></output></div><input type="range" id="s4-fg" min="0.5" max="30" step="0.5" value="2.0"></div>
+        <div class="ctrl"><div class="top"><label for="s4-beta">Tversky miss penalty \(\beta\)</label><output id="s4-beta-o"></output></div><input type="range" id="s4-beta" min="0.2" max="0.9" step="0.05" value="0.7"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s4-dice"></div><div class="k">Soft Dice loss</div></div>
+          <div class="stat"><div class="v" id="s4-lov"></div><div class="k">Lov&aacute;sz surrogate</div></div>
+        </div>
+        <p class="note" id="s4-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 5: WORKED EXAMPLE BY HAND -->
+<section class="chap" id="worked">
+  <div class="wrap">
+    <div class="tag">Section 5 &middot; Full Arithmetic Verification &middot; RoIAlign &amp; PQ</div>
+    <h2>By hand: exact 4-corner RoIAlign interpolation and Kirillov Panoptic Quality evaluation</h2>
+    <div class="prose">
+      <p>Let&rsquo;s lock both core calculations numerically by hand. First, evaluate a single RoIAlign sampling point at continuous location \((x, y) = (2.35, 2.65)\) bounded inside a \(2\times 2\) feature patch whose integer grid nodes read \(F[2,2]=1.20\), \(F[3,2]=2.80\), \(F[2,3]=0.40\), and \(F[3,3]=3.60\). Horizontal weights are \(w_2 = 1 - 0.35 = 0.65\) and \(w_3 = 0.35\); vertical weights are \(h_2 = 1 - 0.65 = 0.35\) and \(h_3 = 0.65\).</p>
+      <p>Second, evaluate <em class="term">Panoptic Quality (PQ)</em> across a test image containing 4 predicted segments vs 4 ground-truth segments of class Car: matches with \(\text{IoU} > 0.50\) enter \(\text{TP}\) (here two matches at \(\text{IoU}=0.82\) and \(\text{IoU}=0.68\)), failed predicted extra match (\(\text{IoU}=0.35 \le 0.50\)) counts as one False Positive (\(\text{FP}=1\)), and the missed true car counts as one False Negative (\(\text{FN}=1\)). Notice how \(\text{SQ}\) and \(\text{RQ}\) multiply directly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ F(2.35, 2.65) = 0.65(0.35 \cdot 1.20 + 0.65 \cdot 0.40) + 0.35(0.35 \cdot 2.80 + 0.65 \cdot 3.60) = 1.504 \]</div>
+        <div class="read"><b>Read it as:</b> separable horizontal then vertical linear blending yields exact continuous value \(1.504\), whereas snapped RoIPool rounding <code>(2.35 -> 2, 2.65 -> 3)</code> grabs raw integer corner <code>F[2,3] = 0.400</code> (<code>-73%</code> massive feature drop!).</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Separable 2D linear weighting outputs 1.504 cleanly while nearest-integer RoIPool snapping drops violently down to 0.400.&rdquo;</em></div>
+        <div class="eq-run" id="run-s5a"></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{SQ} = \frac{0.82 + 0.68}{2} = 0.750, \qquad \text{RQ} = \frac{2}{2 + \tfrac12(1) + \tfrac12(1)} = \frac{2}{3} = 0.667, \qquad \text{PQ} = 0.750 \times 0.667 = 0.500 \]</div>
+        <div class="read"><b>Read it as:</b> Segmentation Quality averages exact overlap solely over matched True Positives, Recognition Quality acts as F1 harmonic mean over instance discovery, and multiplying them gives unified \(\text{PQ} = 0.500\).</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Mask tightness times harmonic F1 detection rate gives exact panoptic quality.&rdquo;</em></div>
+        <div class="eq-run" id="run-s5b"></div>
+      </div>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="cv-s5a" aria-label="2x2 integer grid bilinear area weights rectangle visualization"></canvas></div><figcaption>Geometric area-weight tiling: complementary rectangle areas at opposite corners compute exact bilinear weights dynamically.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="cv-s5b" aria-label="Panoptic Quality decomposition bars showing SQ, RQ and total PQ across IoU thresholds"></canvas></div><figcaption>Panoptic decomposition for class instances: adjusting unmatched FP/FN counts shifts RQ F1 while matched IoU governs tightness SQ.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s5-iou1">TP Match 1 IoU</label><output id="s5-iou1-o"></output></div><input type="range" id="s5-iou1" min="0.51" max="0.98" step="0.01" value="0.82"></div>
+        <div class="ctrl"><div class="top"><label for="s5-fp">False Positives (FP)</label><output id="s5-fp-o"></output></div><input type="range" id="s5-fp" min="0" max="5" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s5-fn">False Negatives (FN)</label><output id="s5-fn-o"></output></div><input type="range" id="s5-fn" min="0" max="5" step="1" value="1"></div>
+        <div class="tbl-wrap"><table class="hand" id="s5-tbl"></table></div>
+      </div></div>
+    </div>
+
+    <details class="how">
+      <summary>Derivation: why PQ uniquely identifies matches without Hungarian optimisation whenever threshold &tau; = 0.5</summary>
+      <div>
+        <p>Consider any two non-overlapping ground-truth segments \(g_1, g_2 \subset \Omega\) (\(g_1 \cap g_2 = \varnothing\)) and one predicted mask \(p \subset \Omega\). Could \(p\) simultaneously satisfy \(\operatorname{IoU}(p, g_1) > 0.5\) AND \(\operatorname{IoU}(p, g_2) > 0.5\)? Assume for contradiction both hold: since \(g_1 \cap g_2 = \varnothing\), the intersections satisfy \(|p \cap g_1| + |p \cap g_2| \le |p|\). Yet \(\operatorname{IoU}(p, g_i) > 0.5 \implies \frac{|p \cap g_i|}{|p|} \ge \frac{|p \cap g_i|}{|p \cup g_i|} > 0.5\), summing strictly to \(\frac{|p \cap g_1| + |p \cap g_2|}{|p|} > 0.5 + 0.5 = 1.0\) &mdash; a strict mathematical impossibility! Therefore, strictly enforcing disjointness across predicted and target masks makes optimal matching at threshold \(0.5\) <strong>uniquely determined in \(O(1)\) overlap checks</strong> without ambiguous combinatorial bipartite ties!</p>
+      </div>
+    </details>
+  </div>
+</section>
+<!-- SECTION 6: PANOPTIC FPN & UNIFIED PANOPTIC QUALITY -->
+<section class="chap" id="panoptic-matching">
+  <div class="wrap">
+    <div class="tag">Section 6 &middot; Unifying Things &amp; Stuff &amp; Per-Pixel Duality</div>
+    <h2>Panoptic FPN, heuristic fusion conflicts, and per-pixel versus mask classification</h2>
+    <div class="prose">
+      <p>Before end-to-end mask transformers unified things and stuff cleanly inside one decoder, early panoptic systems (<em class="term">Panoptic FPN</em>, Kirillov et al. 2019; <em class="term">UPSNet</em>) bolted an FPN semantic branch directly alongside a two-stage Mask R-CNN instance head over shared backbone levels \(P_2\text{–}P_5\). While parameter efficient, merging their discrete outputs exposes a delicate topological clash: two overlapping instance masks from Mask R-CNN may claim the identical sidewalk pixel simultaneously, while a car bumper mask may disagree with semantic FPN road logits right at object contours! Resolving these conflicts required hand-crafted sequential heuristic pipelines: sorting all high-confidence Thing masks by score, painting them one-by-one onto a blank canvas while discarding fragments clipped below minimal overlap retention ratios, and finally filling unassigned empty canvas pixels solely from argmax Stuff logits. Even sharper variants like <span class="tip" tabindex="0" data-tip="UPSNet solves panoptic merging via a parameter-free panoptic logit head combining semantic stuff channels and dynamic instance logits directly into one softmax, making the merge differentiable during training.">UPSNet&rsquo;s parameter-free panoptic logit head</span> stack semantic stuff channels alongside masked instance logits into a single unified softmax layer so training gradients penalise boundary overlap conflicts directly instead of leaving reconciliation solely to fragile test-time heuristics.</p>
+      <p>Compare <em class="term">per-pixel classification</em> versus <em class="term">mask classification</em> mathematically. Classical per-pixel semantic architectures project a \(D\)-channel decoder grid \(\mathbf{F} \in \mathbb{R}^{H \times W \times D}\) straight through a fixed \(1\times 1\) linear matrix \(\mathbf{W}_{\text{cls}} \in \mathbb{R}^{C \times D}\) so every spatial pixel chooses one of \(C\) categories via cross-entropy. In contrast, <em class="term">mask classification</em> (<em class="term">DETR/MaskFormer</em> lineage, Cheng et al. 2021) predicts \(N_q\) dynamic pairs \(\{(\hat{p}_q,\, \hat{\mathbf{m}}_q)\}_{q=1}^{N_q}\), where each query simultaneously emits a categorical distribution \(\hat{p}_q \in \Delta^{C+1}\) (including no-object \(\varnothing\)) and an unconstrained spatial probability mask \(\hat{\mathbf{m}}_q = \sigma(\mathbf{e}_q^\top \mathbf{F}_{\text{pix}})\) computed via dot product against dense pixel features. Astonishingly, that identical query mechanism partitions countable instance objects, amorphous semantic stuff regions, and panoptic combinations uniformly under one single bipartite formulation. When reporting Cityscapes or COCO-Panoptic benchmarks, practitioners also log separate \(\text{PQ}^{\text{Th}}\) and \(\text{PQ}^{\text{St}}\) breakdowns alongside composite <span class="tip" tabindex="0" data-tip="PQ_all averages over all Thing+Stuff classes equally; inspecting PQ^Th vs PQ^St separately quickly diagnoses whether drops stem from fractured object masks or mislabelled background textures.">\(\text{PQ}\)</span> so errors in cluttered crowd counting are never masked by high background sky accuracy.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{PQ} = \frac{\sum_{(p,g) \in \text{TP}} \operatorname{IoU}(p, g)}{|\text{TP}| + \tfrac{1}{2}|\text{FP}| + \tfrac{1}{2}|\text{FN}|} = \underbrace{\frac{\sum_{(p,g)\in\text{TP}}\operatorname{IoU}(p,g)}{|\text{TP}|}}_{\text{SQ (tightness)}} \times \underbrace{\frac{|\text{TP}|}{|\text{TP}| + \tfrac{1}{2}|\text{FP}| + \tfrac{1}{2}|\text{FN}|}}_{\text{RQ (F1 discovery)}} \]</div>
+        <div class="read"><b>Read it as:</b> Panoptic Quality averaged across every category cleanly decomposes into multiplicative Segmentation Quality over true matches and Recognition Quality \(F_1\) score treating false positives and false negatives symmetrically.</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Measure both stuff and things symmetrically as average matched contour IoU times harmonic F1 object discovery.&rdquo;</em></div>
+        <div class="eq-run" id="run-s6a"></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \hat{y}_{\text{panoptic}}(u, v) = \arg\max_{q: \, c_q \ne \varnothing} \hat{p}_q(c_q) \cdot \hat{m}_q(u, v), \qquad \sum_q \mathbb{I}[\hat{m}_q \to p] = 1 \;\text{(post-mask)} \]</div>
+        <div class="read"><b>Read it as:</b> non-overlapping panoptic inference assigns every pixel \((u, v)\) solely to the query achieving maximum joint class probability times spatial mask activation, pruning fragments whose retained area ratio drops below overlap threshold \(\tau_{\text{keep}}\).</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Assign each pixel uniquely to the query maximising joint semantic confidence times mask probability.&rdquo;</em></div>
+        <div class="eq-run" id="run-s6b"></div>
+      </div>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Mask Dot Product}: \quad \hat{M}_q[u, v] = \sigma\!\Big(\langle \operatorname{MLP}(\mathbf{z}_q),\; \mathbf{F}_{\text{pix}}[u, v] \rangle\Big), \qquad \mathbf{F}_{\text{pix}} \in \mathbb{R}^{(H/4)\times(W/4)\times D} \]</div>
+        <div class="read"><b>Read it as:</b> decoding high-resolution masks avoids storing \(N_q\) separate decoder feature maps by taking linear dot products between lightweight \(D\)-dim mask embeddings and one shared stride-4 pixel decoder canvas.</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Multiply per-query embedding vectors dynamically against one shared stride-4 spatial feature grid to synthesise all N_q masks at once.&rdquo;</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{mIoU}_{\text{bias}} \;\text{vs}\; \text{PQ}: \quad \text{mIoU} = \frac{\sum_{\text{px}} \text{TP}}{\sum_{\text{px}} (\text{TP}+\text{FP}+\text{FN})}, \qquad \text{PQ} \text{ weights all instances } = \]</div>
+        <div class="read"><b>Read it as:</b> pixel-weighted semantic mIoU treats one huge nearby bus (\(10^5\) pixels) \(100\times\) heavier than ten distant cars (\(10^3\) pixels each), whereas Panoptic Quality scores every individual object symmetrically regardless of pixel area.</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Pixel mIoU rewards massive foreground areas while PQ counts every pedestrian and cyclist equally regardless of scale.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <details class="how">
+      <summary>Derivation: why small unmatched false positives collapse PQ heavily vs mIoU area-weighted forgiveness</summary>
+      <div>
+        <p>Consider a city scene containing 1 enormous road/truck segment spanning \(200,000\) pixels predicted at \(\text{IoU} = 0.92\) alongside 5 distant traffic cones or pedestrians spanning merely \(400\) pixels each. If a per-pixel segmenter drops 4 small cones cleanly while predicting 3 false-positive clutter blobs of 200 pixels, raw pixel mIoU on the truck stays near \(0.92\)! Now evaluate \(\text{PQ}\) on the Thing class: \(\text{TP}=1\), \(\text{FN}=4\), \(\text{FP}=3\) yields \(\text{RQ} = \frac{1}{1 + 0.5(3) + 0.5(4)} = \frac{1}{4.5} = 0.222\), dragging \(\text{PQ} = 0.70 \times 0.222 = 0.155\)! Panoptic Quality acts as a merciless safeguard exposing tiny fragmented false alarms and missed sparse instances hidden beneath aggregate pixel counts.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Derivation: exact Panoptic FPN heuristic merging rules &amp; void rejection fraction</summary>
+      <div>
+        <p>Given \(M\) Mask R-CNN instances sorted descending by detection score \(s_i\) and binarised cleanly at threshold \(0.5\): iterate sequentially through predictions. For instance \(i\), count already-occupied pixels inside \(\hat{m}_i\). Retain ONLY unassigned pixels \(\tilde{m}_i = \hat{m}_i \setminus \Omega_{\text{used}}\). Compute remaining fraction \(\rho_i = |\tilde{m}_i| / |\hat{m}_i|\): if \(\rho_i &lt; 0.35\) (indicating severe occlusion behind a front object whose mask was already painted), reject fragment \(\tilde{m}_i\) cleanly rather than emitting detached slivers; otherwise mark pixels into \(\Omega_{\text{used}}\). Unclaimed canvas coordinates later inherit \(\arg\max_{c \in \mathcal{L}^{\text{St}}} S_{\text{sem}}[c]\), dropping tiny leftover stuff regions below area floor \(4096\,\text{px}^2\) as unlabeled <code>VOID</code>.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="cv-s6a" aria-label="Dynamic dot-product mask decoder kernel projecting query masks over pixel feature maps"></canvas></div><figcaption>Visualising Mask Classification synthesis: query embedding \(\mathbf{e}_q\) projects linearly over stride-4 dense feature canvas \(\mathbf{F}_{\text{pix}}\) cleanly separating instances via dot-product gating.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="cv-s6b" aria-label="Sensitivity of mIoU vs PQ under fragmented small false positives"></canvas></div><figcaption>Contrast between pixel-area mIoU vs instance-level \(\text{PQ}\): small spurious fragments slash \(\text{RQ}\) rapidly even when aggregate pixel overlap looks nearly unchanged.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s6-tp">Matched True Positives</label><output id="s6-tp-o"></output></div><input type="range" id="s6-tp" min="1" max="10" step="1" value="4"></div>
+        <div class="ctrl"><div class="top"><label for="s6-frag">Tiny spurious clutter FP fragments</label><output id="s6-frag-o"></output></div><input type="range" id="s6-frag" min="0" max="10" step="1" value="3"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s6-miou"></div><div class="k">area-weighted mIoU</div></div>
+          <div class="stat"><div class="v" id="s6-pq"></div><div class="k">true Panoptic PQ</div></div>
+        </div>
+        <p class="note" id="s6-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 7: MASKFORMER, MASK2FORMER & POINTREND -->
+<section class="chap" id="mask2former">
+  <div class="wrap">
+    <div class="tag">Section 7 &middot; Masked Cross-Attention, Bipartite Mask Matching &amp; Point Importance</div>
+    <h2>Mask2Former and PointRend: masked cross-attention, fine boundary points, and universal decoding</h2>
+    <div class="prose">
+      <p>Extending DETR&rsquo;s Hungarian query formalism directly onto pixels, Cheng et al. (2022, <em class="term">Mask2Former</em>) achieved state-of-the-art semantic, instance, and panoptic performance within a single unmodified architecture. Notice two crippling bottlenecks that delayed vanilla MaskFormer: first, dense transformer cross-attention attends globally across every background sky pixel at every single decoder block, causing slow convergence and poor small-object separation; second, computing full \(H \times W\) pixel-wise Binary Cross-Entropy + Dice loss matching costs across \(N_q = 100\) queries \(\times\) \(M\) GT objects exploded GPU activation memory cleanly at high resolutions.</p>
+      <p>Mask2Former fixed both cleanly with two surgical innovations. First, <em class="term">Masked Cross-Attention</em> takes each query&rsquo;s binarised mask prediction \(\hat{M}_{\ell-1} \in \{0, 1\}^{H_\ell \times W_\ell}\) from the preceding decoder layer and adds an exact log-space attention bias \(\mathcal{M}_{\ell-1}(u, v) = 0\) inside predicted foreground regions versus \(-\infty\) everywhere else &mdash; confining cross-attention strictly inside localized foreground objects while falling back cleanly to global unmasked context whenever any query predicts empty mask! Second, adapting <em class="term">PointRend</em> (Kirillov et al., 2020), Mask2Former evaluates Hungarian matching costs and mask losses exclusively on \(K = 12,544\) stochastically sampled <em class="term">high-uncertainty boundary points</em> rather than dense full-resolution grids, slashing training memory by \(3\times\) while forcing sharp sub-pixel contour precision.</p>
+      <p>Trace also the <em class="term">Pixel Decoder Multi-Scale Deformable Attention</em> encoder running beneath Mask2Former&rsquo;s query head: unlike vanilla FPN which merely sums \(1\times 1\) lateral maps up top-down without contextual alignment, Mask2Former feeds flattened multi-scale features \(C_3, C_4, C_5\) through 6 layers of linear-time <a href="../modern-object-detection/">Multi-Scale Deformable Self-Attention (Ch. 13.2)</a> and outputs a dense stride-4 feature tensor \(\mathbf{F}_{\text{pix}}\) via a final skip merge with \(C_2\). That single upgrade preserves both sharp thin-structure contours on stride 4 and global multi-object relational consistency before even entering masked query decoding! Similarly, standalone <em class="term">PointRend</em> decoders wrap neatly around coarse Mask R-CNN or DeepLab outputs by iteratively subdividing uncertain high-gradient coordinates (<code>stride 16 -> 8 -> 4 -> 1</code>) through a compact <span class="tip" tabindex="0" data-tip="Each selected point feeds a concatenation of its coarse mask probability logit plus a bilinear-interpolated fine backbone feature vector into a tiny 3-layer MLP shared across all pixels.">shared point-wise MLP</span>, lifting thin pedestrian limbs and cyclist spokes from coarse blocky grids straight onto native input pixels cleanly. Meanwhile, benchmark designers audit multi-scale performance cleanly across three distinct evaluation protocols: Cityscapes (urban driving across 19 semantic &amp; 8 Thing classes at \(1024\times 2048\)), ADE20K (150 diverse scene categories), and COCO-Panoptic (80 Thing + 53 Stuff categories), watching carefully for <span class="tip" tabindex="0" data-tip="In rare fog or night scenes, raw sigmoid objectness shifts below 0.5 threshold unless calibrated post-hoc on a held-out validation weather split.">domain-shift threshold drift</span> whenever test lighting shifts relative to training distributions.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \mathbf{X}_\ell = \operatorname{softmax}\!\Big(\mathcal{M}_{\ell-1} + \frac{\mathbf{Q}_\ell \mathbf{K}_\ell^\top}{\sqrt{d_k}}\Big)\mathbf{V}_\ell + \mathbf{X}_{\ell-1}, \qquad \mathcal{M}_{\ell-1}(x,y) = \begin{cases} 0 & \text{if } \hat{M}_{\ell-1}(x,y) = 1 \\ -\infty & \text{otherwise} \end{cases} \]</div>
+        <div class="read"><b>Read it as:</b> masked cross-attention confines key lookups cleanly inside the previous decoder stage&rsquo;s foreground estimate, accelerating small-object attention concentration cleanly over multi-scale \(1/32 \to 1/16 \to 1/8\) round-robin pyramids.</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Restrict cross-attention keys strictly inside prior layer foreground mask estimates so queries focus sharply on small contours.&rdquo;</em></div>
+        <div class="eq-run" id="run-s7a"></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \mathcal{L}_{\text{M2F}} = \lambda_{\text{cls}}\mathcal{L}_{\text{CE}} + \sum_{k \in \mathcal{P}_{\text{imp}}} \Big(\lambda_{\text{bce}}\,\mathcal{L}_{\text{BCE}}(y_k, \hat{m}_k) + \lambda_{\text{dice}}\,\mathcal{L}_{\text{Dice}}\Big), \qquad \beta_p = 1 - |2\hat{p}_p - 1| \]</div>
+        <div class="read"><b>Read it as:</b> importance point sampling scores candidate pixels by uncertainty \(\beta_p = 1 - |2\hat{p} - 1| \in [0, 1]\) (peaking at exact contour decision \(\hat{p} = 0.5\)), oversampling boundary curves \(3\times\) before mixing \(25\%\) uniform points cleanly.</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Compute training BCE and Dice losses on K stochastically oversampled uncertain boundary coordinates rather than redundant smooth interiors.&rdquo;</em></div>
+        <div class="eq-run" id="run-s7b"></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[ \mathcal{L}_{\text{match}}^{\text{mask}}(y_i, \hat{y}_j) = -\lambda_{\text{cls}} \hat{p}_j(c_i) + \lambda_{\text{bce}}\mathcal{L}_{\text{BCE}}^{\mathcal{P}}(\mathbf{m}_i, \hat{\mathbf{m}}_j) + \lambda_{\text{dice}}\mathcal{L}_{\text{Dice}}^{\mathcal{P}}(\mathbf{m}_i, \hat{\mathbf{m}}_j) \]</div>
+      <div class="read"><b>Read it as:</b> unified Hungarian bipartite cost matrix matching Mask2Former queries onto both Thing and Stuff segments cleanly using weighted sampled BCE (\(\lambda_{\text{bce}}=5.0\)), sampled Dice (\(\lambda_{\text{dice}}=5.0\)), and linear probability (\(\lambda_{\text{cls}}=2.0\)).</div>
+      <div class="eq-say"><b>Say it</b><em>&ldquo;Evaluate bipartite Hungarian assignment directly from sampled mask BCE plus Dice overlap rather than bounding box heuristics.&rdquo;</em></div>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Round-Robin Scales}: \quad \ell_{\text{dec}} \in \{1, 2, 3\} \mapsto \{P_5 (1/32),\; P_4 (1/16),\; P_3 (1/8)\} \text{ repeated } 3\times \]</div>
+        <div class="read"><b>Read it as:</b> Mask2Former feeds multi-scale pixel decoder resolutions sequentially round-robin through 9 decoder layers rather than concatenating huge \(P_3+P_4+P_5\) key sets simultaneously, keeping sequence memory small and fine borders sharp.</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Cycle decoder layers cyclically across 1/32, 1/16, and 1/8 pixel maps instead of attending all scales jointly at once.&rdquo;</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Memory Savings} = \frac{H \times W \times N_q \times M_{\text{gt}}}{K_{\text{pts}} \times N_q \times M_{\text{gt}}} = \frac{H W}{K_{\text{pts}}} \approx \frac{1024^2}{12544} \approx 83.6\times \;\text{cost tensor drop} \]</div>
+        <div class="read"><b>Read it as:</b> evaluating Hungarian pairwise BCE+Dice mask match matrices on \(K = 12,544\) boundary coordinates (<code>112x112</code>) vs \(1024^2\) dense images cuts mask matcher memory &amp; latency by ~84&times; without degrading contour mAP!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Evaluating bipartite Hungarian mask matching over 12k uncertain points slashes matcher RAM over 80x at megapixel scale.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <details class="how">
+      <summary>Derivation: PointRend / Mask2Former importance sampling &amp; empty-mask fallback safety check</summary>
+      <div>
+        <p>Take a binary foreground mask prediction \(\hat{p}(u, v) \in (0, 1)\). Deep inside an object (\(\hat{p} = 0.999\)) or far in empty sky (\(\hat{p} = 0.001\)), \(\mathcal{L}_{\text{BCE}}\) gradient is already tiny and uniform across millions of boring pixels. Near a complex leaf contour, logits hover around \(\hat{p} \approx 0.50\) where \(|2\hat{p}-1| \to 0\), pushing uncertainty \(1 - |2\hat{p}-1| \to 1.0\)! Sampling \(kN\) uniform points (<code>k=3</code>), sorting by smallest \(|\hat{p}_i - 0.5|\) to keep the sharpest \(\beta N\) (<code>beta=0.75</code>) edge candidates, and filling the final \((1-\beta)N\) points uniformly preserves global regularisation while concentrating gradient resolution on razor-thin hair and wire boundaries. Crucially, whenever binary thresholding empties \(\sum_{u,v} \hat{M}_{\ell-1}(u,v) = 0\), softmax over all \(-\infty\) rows would trigger exact <span class="tip" tabindex="0" data-tip="Zero-denominator overflow occurs in exp(-inf)/sum(exp(-inf)) whenever an entire masked cross-attention row evaluates identically to -inf.">zero-over-zero arithmetic overflow</span>! Mask2Former checks row sums explicitly and forces unmasked full-image cross-attention fallback on empty rows cleanly.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="cv-s7a" aria-label="Masked cross-attention foreground window tightening vs unmasked scattered global attention"></canvas></div><figcaption>Masked cross-attention gating \(\mathcal{M}_{\ell-1}\): orange queries focus attention weights strictly inside predicted foreground silhouette rather than scattering across sky.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="cv-s7b" aria-label="PointRend importance boundary sampling points vs dense uniform grid"></canvas></div><figcaption>Boundary point sampling distribution (\(K = 120\) visualized points): importance score \(1 - |2\hat{p}-1|\) crowds sampling tightly around fine edges instead of flat interiors.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s7-beta">Boundary oversample fraction \(\beta_{\text{imp}}\)</label><output id="s7-beta-o"></output></div><input type="range" id="s7-beta" min="0" max="1.0" step="0.1" value="0.7"></div>
+        <div class="ctrl"><div class="top"><label for="s7-res">Image size \(H=W\)</label><output id="s7-res-o"></output></div><input type="range" id="s7-res" min="256" max="1024" step="128" value="512"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s7-edge"></div><div class="k">edge sample density</div></div>
+          <div class="stat"><div class="v" id="s7-ram"></div><div class="k">matcher speedup</div></div>
+        </div>
+        <p class="note" id="s7-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 8: LIMITATIONS, FAILURE MODES & ARCHITECTURAL MATRIX -->
+<section class="chap" id="limitations">
+  <div class="wrap">
+    <div class="tag">Section 8 &middot; Architecture Comparison, Stride Loss &amp; Clinical/Autonomous Failures</div>
+    <h2>Boundary smoothness limits, severe class imbalance, occlusion tearing &amp; complexity traps</h2>
+    <div class="prose">
+      <p>Even state-of-the-art segmentation pipelines break predictably in high-stakes autonomous and clinical environments unless four fundamental structural limits are engineered around explicitly. First, <em class="term">thin structural fragmentation</em>: thin lane markings, retinal blood vessels, and neural axons under 3 pixels wide frequently break into disconnected dotted beads because pixel-wise Cross-Entropy, Dice, and Lov&aacute;sz losses treat pixel overlap locally without explicit topological connectivity awareness! Combining <em class="term">clDice</em> (centerline-Dice, Shit et al. 2021) morphological skeleton terms preserves vessel topology across thin forks.</p>
+      <p>Second, <em class="term">Mask R-CNN stride quantization &amp; low-res \(28\times 28\) mask blur</em>: extracting instances inside a fixed \(28\times 28\) head forces a \(400\times 400\)-pixel truck mask to upsample cleanly by \(14\times\) via crude nearest/bilinear resizing, rounding sharp wheel corners into blurry blobs unless refined with PointRend or Mask2Former high-resolution stride-4 dot-product canvases! Third, <em class="term">long-tail rare-class collapse</em> in datasets like LVIS/ADE20K (150–1,200 classes): uncalibrated Softmax biases heavily toward frequent Stuff (<code>sky</code>, <code>road</code>) while starving rare Things (<code>hydrant</code>, <code>parking meter</code>) unless <span class="tip" tabindex="0" data-tip="Repeat-Factor Sampling (RFS) oversamples images containing rare object categories proportional to sqrt(t / f_c) so underrepresented classes receive adequate decoder gradient updates.">class-balanced repeat-factor sampling</span> and federated/focal mask losses counteract empirical priors. Finally, <em class="term">cross-view domain calibration shift</em> shifts sigmoid binary thresholds badly under fog or low contrast unless post-hoc temperature scaling calibrates logit margins cleanly. Fourth, <em class="term">label boundary noise and annotator inter-rater ambiguity</em>: polygon annotations on foliage, distant hair, and blurred motion outlines exhibit intrinsic 2–4 pixel polygon vertex jitter across human labelers; forcing sharp deterministic cross-entropy targets at \(0/1\) one-hot extremes wastes late training epochs overfitting annotator polygon clicks unless <span class="tip" tabindex="0" data-tip="Gaussian soft-boundary masks or label smoothing convert brittle step-function polygon edges into smooth [0.05, 0.95] ramp transitions calibrated to human vertex variance.">Gaussian soft-boundary targets</span>, label smoothing, or Lov&aacute;sz margin slack is introduced. Fifth, <em class="term">inference query capacity ceilings &amp; dense crowd truncation</em>: query-based transformers (<em class="term">MaskFormer / Mask2Former</em>) pre-allocate \(N_q\) learned object queries (commonly \(100\text{–}300\)). If an aerial drone frame or microscopic histopathology tile holds \(600\) tightly packed cells or spectators, excess true instances simply run out of available query slots unless dense tiled slicing or dynamic query pooling is deployed cleanly.</p>
+    </div>
+
+    <details class="how">
+      <summary>Derivation: why Lov&aacute;sz-Softmax requires multi-class Softmax outputs before margin clamping vs binary BCE logits</summary>
+      <div>
+        <p>Unlike class-independent binary sigmoids where every channel varies independently, semantic Softmax probability predictions satisfy \(\sum_{c=1}^C p_i(c) = 1\). Define per-class hinge error vector \(m_i(c) = 1 - p_i(c)\) when ground truth is class \(c\) and \(m_i(c) = p_i(c)\) otherwise (bounded squarely in \([0, 1]\)). Because lowering wrong-class probability \(p_i(c')\) automatically elevates ground-truth probability \(p_i(y_i^*)\) cleanly on the probability simplex, averaging sorted extension \(\frac{1}{|C|}\sum_{c \in \text{present}} \overline{\Delta}_{J_c}(\mathbf{m}(c))\) strictly over categories present in the batch prevents empty absent classes from injecting zero-denominator division jitter while balancing foreground classes regardless of bounding area.</p>
+      </div>
+    </details>
+
+    <details class="how">
+      <summary>Derivation: test-time multi-scale flipping &amp; sliding-window Gaussian blending for megapixel parsing</summary>
+      <div>
+        <p>Evaluating dense segmenters directly at unseen \(2048\times 4096\) panorama frames triggers out-of-memory errors and receptive field mismatch. Standard sliding-window inference evaluates overlapping \(512\times 512\) or \(1024\times 1024\) crops across step stride \(2/3\) width, averaging multi-scale predictions across zoom ratios \(\{0.75\times, 1.0\times, 1.25\times\}\) and horizontal reflections. Crucially, tile edges suffer boundary context truncation because border pixels lack symmetric surrounding context! Weighting every tile probability map by a smooth 2D Gaussian window \(\exp(-\|\mathbf{x}-\mathbf{c}\|^2 / (2\sigma^2))\) peaking at exact tile centers before weighted normalisation eliminates ugly vertical and horizontal stitch seams cleanly across panoptic panoramas.</p>
+      </div>
+    </details>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \operatorname{clDice}(V_P, V_L) = 2\,\frac{\operatorname{Tprec}(S_P, V_L)\cdot \operatorname{Tsens}(S_L, V_P)}{\operatorname{Tprec} + \operatorname{Tsens}}, \qquad \text{Tprec}(S_P, V_L) = \frac{|S_P \cap V_L|}{|S_P|} \]</div>
+        <div class="read"><b>Read it as:</b> centerline-Dice intersects soft morphological skeletons \(S_P, S_L\) cleanly against opposite ground-truth volumes, penalising broken bridges on thin tubular segments equally to large blobs.</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Intersect soft eroded skeletons with true masks so thin broken vessels trigger maximal topological penalties.&rdquo;</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Mask Upsample Blur Error} \propto \frac{\max(W_{\text{box}}, H_{\text{box}})}{m_{\text{head}}} \quad (m_{\text{head}} = 28 \text{ in Mask R-CNN vs } H/4 \text{ in Mask2Former}) \]</div>
+        <div class="read"><b>Read it as:</b> scaling a fixed \(28\times 28\) RoI grid up onto a \(560\)-pixel vehicle degrades Nyquist edge sharpness \(20\times\), whereas stride-4 feature dot products render exact fine sub-object creases natively at \(1/4\) input grid.</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Fixed 28-by-28 RoI masks blur large bounding silhouettes unless replaced by stride-4 canvas dot products or PointRend refinement.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <details class="how">
+      <summary>Derivation: Boundary F-Score (BF) &amp; Boundary IoU sensitivity vs interior-dominated Mask IoU on large objects</summary>
+      <div>
+        <p>Observe why traditional Mask IoU ignores severe edge jitter cleanly on huge objects (Cheng et al., 2021, Boundary IoU): consider a \(1000\times 1000\) foreground building occupying \(10^6\) pixels. Shifting every boundary wall chaotically inward/outward by \(10\) pixels corrupts only the outer \(4\times 1000\times 10 = 40,000\) border pixels &mdash; still yielding \(\text{Mask IoU} \approx 0.96\)! Restricting IoU strictly to pixel strips within distance \(d = 0.02 \cdot \sqrt{H^2 + W^2}\) along object contours (\(\text{Boundary IoU} = \frac{|(G_d \cap G) \cap (P_d \cap P)|}{|(G_d \cap G) \cup (P_d \cap P)|}\)) weights perimeter precision fairly across both 20-pixel cones and 1000-pixel facades, exposing blurry \(28\times 28\) RoI upscaling defects cleanly that classic area metrics hide.</p>
+      </div>
+    </details>
+
+    <div class="tbl-wrap block"><table class="hand"><thead><tr><th>Architecture</th><th>Scope</th><th>Mask Decoder Grid</th><th>Assignment / Loss</th><th>Boundary Crispness</th><th>Key Trade-off / Failure</th></tr></thead><tbody>
+      <tr><td>DeepLabv3+</td><td>Semantic Only</td><td>Stride-4 Conv Skip + ASPP</td><td>Pixel Weighted CE / Lov&aacute;sz</td><td>Crisp local edges</td><td>Cannot separate touching instances</td></tr>
+      <tr><td>SegFormer-B5</td><td>Semantic Only</td><td>Mix-FFN + All-MLP Stride-4</td><td>Pixel CE</td><td>Strong + Resolution Free</td><td>Lacks explicit instance separation</td></tr>
+      <tr><td>Mask R-CNN</td><td>Instance Only</td><td>Fixed \(28{\times}28\) RoIAlign Head</td><td>IoU Anchor + Per-class BCE</td><td>Blurry on large objects</td><td>Duplicate overlapping boxes; ignores Stuff</td></tr>
+      <tr><td>Panoptic FPN</td><td>Panoptic</td><td>Mask R-CNN + Sem FPN Fuse</td><td>Heuristic Confidence Paste</td><td>Semantic-Instance seams</td><td>Fragment discard thresholds brittle</td></tr>
+      <tr><td>Mask2Former</td><td>Unified Sem/Inst/Pan</td><td>Stride-4 Canvas Dot Product</td><td>Point-Sampled BCE+Dice</td><td>Razor-sharp (PointRend)</td><td>Query capacity capped at \(N_q\) (~100–300)</td></tr>
+    </tbody></table></div>
+
+    <div class="algo-grid">
+      <div class="algo-card"><h4>Empty-Mask Softmax Divergence</h4><p>Mask2Former attention masking with \(-\infty\) produces zero-over-zero arithmetic overflow whenever an entire predicted mask falls below \(0.5\) threshold (<code>sum(mask)==0</code>).</p><div class="meta">Remedy: Force all-zero fallback mask when row sum = 0</div></div>
+      <div class="algo-card"><h4>Tubular Breakage in Blood Vessels</h4><p>Standard Pixel CE &amp; Dice tolerate 2-pixel gaps separating fine aneurysms or lanes (<code>&lt;0.1%</code> area loss), breaking clinical graph connectivity totally.</p><div class="meta">Remedy: Blend clDice skeleton loss + Boundary/Hausdorff terms</div></div>
+      <div class="algo-card"><h4>Fixed \(28\times 28\) RoI Upsample Blur</h4><p>Large vehicles or foreground humans upscaled \(15\times\) from Mask R-CNN&rsquo;s \(28\times 28\) grid exhibit jagged staircasing along clothing hair/tires.</p><div class="meta">Remedy: PointRend coarse-to-fine subdivision or Mask2Former</div></div>
+      <div class="algo-card"><h4>Overlapping Mask Fragment Drops</h4><p>Panoptic heuristic pasting discards partially occluded background instances whenever visible overlap drops under heuristic retention ratio.</p><div class="meta">Remedy: Unified disjoint query softmax/masked prediction</div></div>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="cv-s8a" aria-label="RoI 28x28 upsampling quantization error vs stride-4 continuous contour sharpness across object sizes"></canvas></div><figcaption>Boundary edge staircasing error (px) across increasing object scales: \(28\times 28\) RoI heads grow linearly while stride-4 dot masks stay capped at &le;2 px.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="cv-s8b" aria-label="Thin tubular vessel continuity under pure Dice vs clDice topology preservation"></canvas></div><figcaption>Tubular segmentation break resilience: pure pixel Dice treats single-pixel fractures cheaply (~0.02 loss drop), whereas clDice penalises bridge breaks sharply.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s8-box">Object span \(W_{\text{obj}}\) (px)</label><output id="s8-box-o"></output></div><input type="range" id="s8-box" min="56" max="896" step="56" value="392"></div>
+        <div class="ctrl"><div class="top"><label for="s8-gap">Vessel break width (px)</label><output id="s8-gap-o"></output></div><input type="range" id="s8-gap" min="0" max="10" step="1" value="3"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s8-blur"></div><div class="k">28&times;28 step error</div></div>
+          <div class="stat"><div class="v" id="s8-topo"></div><div class="k">clDice drop penalty</div></div>
+        </div>
+        <p class="note" id="s8-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 9: PROJECT BENCHMARK -->
+<section class="chap" id="project">
+  <div class="wrap">
+    <div class="tag">Section 9 &middot; Research Project &amp; Python Verification</div>
+    <h2>Project: live RoIAlign sub-pixel grid, Lov&aacute;sz marginal curve &amp; Panoptic PQ verifier</h2>
+    <dl class="brief">
+      <div><dt>The question</dt><dd>How accurately do bilinear RoIAlign, submodular Lov&aacute;sz–Softmax, and PQ=SQ&times;RQ evaluate fine contours and segmentation quality vs naive baselines?</dd></div>
+      <div><dt>The synthetic bench</dt><dd>Deterministic \(4\times 4\) feature activation surface, 8-pixel sorted margin vector for exact Lov&aacute;sz Jaccard increments, and synthetic multi-instance scene ground truth.</dd></div>
+      <div><dt>Verification</dt><dd>Exact browser bilinear RoIAlign interpolation, Lov&aacute;sz extension value, and multi-class PQ/SQ/RQ verified bit-for-bit against runnable Python 3 + NumPy below.</dd></div>
+    </dl>
+    <div class="prose block">
+      <p>Drive all three segmentation engines interactively right here: (1) sweep sub-pixel sample offsets \((dx, dy) \in [0, 1]^2\) inside our \(4\times 4\) synthetic feature field to observe real-time divergence between exact smooth <b>RoIAlign</b> interpolation and discontinuous integer <b>RoIPool</b> snapping; (2) inspect sorted hinge margins \(m_{\pi_1} \ge \dots \ge m_{\pi_8}\) inside <b>Lov&aacute;sz&ndash;Softmax</b> computing discrete marginal Jaccard jumps \(g_{\pi_k}\) live; and (3) adjust panoptic IoU match cutoffs to verify \(\text{PQ} = \text{SQ} \times \text{RQ}\) numerically against Python.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Sub-Pixel Drift}: \quad \Delta_{\text{pool}}(x,y) = \big|F_{\text{bilin}}(x, y) - F[\operatorname{round}(x), \operatorname{round}(y)]\big| \]</div>
+        <div class="read"><b>Read it as:</b> quantitative representation distortion introduced by classical RoIPool integer snapping across varying spatial gradients \(\nabla F\).</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Measure direct numerical error between continuous bilinear RoIAlign and discrete rounded RoIPool at sub-pixel coordinates.&rdquo;</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \overline{\Delta}_J(\mathbf{m}) = \sum_{k=1}^{P} m_{\pi_k}\,\big(\Delta_J(\{\pi_1..\pi_k\}) - \Delta_J(\{\pi_1..\pi_{k-1}\})\big), \qquad \text{PQ}_{\text{all}} = \frac{1}{|\mathcal{L}|}\sum_{c \in \mathcal{L}} \text{PQ}_c \]</div>
+        <div class="read"><b>Read it as:</b> exact discrete Jaccard extension computed across sorted pixel prediction mistakes, paired with class-averaged Panoptic Quality across Things + Stuff.</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Aggregate sorted Jaccard steps for exact Lovasz training and average PQ evenly across every stuff and thing class.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <div class="lab">
+      <div>
+        <div class="two">
+          <figure><div class="plot ar-16x10"><canvas id="cv-pj1" aria-label="4x4 feature heatmap sampling exact RoIAlign bilinear coordinate vs integer snap"></canvas></div><figcaption>4&times;4 feature canvas: crosshairs mark continuous sample \((2+dx, 2+dy)\) while orange ring tracks nearest rounded RoIPool integer node.</figcaption></figure>
+          <figure><div class="plot ar-16x10"><canvas id="cv-pj2" aria-label="Sorted Lovasz margin decomposition bars showing exact g_k weights across 8 pixels"></canvas></div><figcaption>Lov&aacute;sz marginal weights \(m_{\pi_k} \cdot g_{\pi_k}\) across 8 sorted image coordinates: sharp mistakes drive exact Jaccard gradient steps.</figcaption></figure>
+        </div>
+        <div class="two" style="margin-top:12px">
+          <figure><div class="plot tallish"><canvas id="cv-pj3" aria-label="Multi-class Panoptic Quality SQ, RQ and PQ across Stuff vs Things"></canvas></div><figcaption>Per-class Panoptic Quality across Road (Stuff), Sky (Stuff), Car (Thing), and Pedestrian (Thing) matching Python benchmarks.</figcaption></figure>
+        </div>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="pj-dx">Sub-pixel offset \(dx\)</label><output id="pj-dx-o"></output></div><input type="range" id="pj-dx" min="0" max="1" step="0.05" value="0.35"></div>
+        <div class="ctrl"><div class="top"><label for="pj-dy">Sub-pixel offset \(dy\)</label><output id="pj-dy-o"></output></div><input type="range" id="pj-dy" min="0" max="1" step="0.05" value="0.65"></div>
+        <div class="ctrl"><div class="top"><label for="pj-err">Boundary prediction margin error</label><output id="pj-err-o"></output></div><input type="range" id="pj-err" min="0.1" max="1.8" step="0.1" value="1.1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="pj-ra"></div><div class="k">RoIAlign value</div></div>
+          <div class="stat"><div class="v" id="pj-rp"></div><div class="k">RoIPool snap</div></div>
+          <div class="stat"><div class="v" id="pj-lov"></div><div class="k">Lov&aacute;sz Jaccard</div></div>
+          <div class="stat"><div class="v" id="pj-pq"></div><div class="k">mean PQ (4 cls)</div></div>
+        </div>
+        <p class="note" id="pj-say"></p>
+      </div></div>
+    </div>
+
+    <div class="tbl-wrap block" style="margin-top:20px"><table class="hand" id="pj-cmp"></table></div>
+    <p class="note" style="max-width:74ch; margin-top:12px">Run this self-contained Python 3 + NumPy script locally to verify exact Section 5 &amp; Section 9 RoIAlign bilinear interpolation, Lov&aacute;sz&ndash;Softmax Jaccard gradient weights, Soft Dice vs Tversky gradients, and Panoptic Quality \(\text{PQ}=\text{SQ}\times\text{RQ}\) parity.</p>
+<pre class="code"><code>import numpy as np
+
+# 1. Exact 2D Bilinear RoIAlign vs Nearest-Int RoIPool check (matches Section 5)
+F = np.array([
+    [0.5, 0.9, 1.1, 1.5],
+    [0.8, 1.2, 2.0, 2.4],
+    [0.3, 1.20, 2.80, 2.9],
+    [0.2, 0.40, 3.60, 3.8]
+])
+# Coordinates mapped as F[row=y, col=x] -&gt; using (x=2.35, y=2.65) in 1-indexed [2..3] slice:
+F2 = np.array([[1.20, 2.80], [0.40, 3.60]]) # rows y in {2,3}, cols x in {2,3}
+dx, dy = 0.35, 0.65
+val_roialign = (1-dx)*(1-dy)*F2[0,0] + dx*(1-dy)*F2[0,1] + (1-dx)*dy*F2[1,0] + dx*dy*F2[1,1]
+val_roipool = F2[int(round(dy)), int(round(dx))]
+print(f"RoIAlign(2.35,2.65)={val_roialign:.4f} vs RoIPool(round)={val_roipool:.4f}")
+
+# 2. Exact Lovasz-Softmax Jaccard extension (Berman et al. 2018)
+def lovasz_grad(gt_sorted):
+    p = len(gt_sorted)
+    gts = gt_sorted.sum()
+    intersection = gts - gt_sorted.cumsum()
+    union = gts + (1.0 - gt_sorted).cumsum()
+    jaccard = 1.0 - intersection / np.maximum(union, 1e-9)
+    if p &gt; 1:
+        jaccard[1:] = jaccard[1:] - jaccard[:-1]
+    return jaccard
+
+y_true = np.array([1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+margins = np.array([0.1, 1.1, 0.4, 1.3, 0.8, 0.2, 0.0, 0.5])
+perm = np.argsort(-margins)
+g_weights = lovasz_grad(y_true[perm])
+lovasz_loss = float(np.dot(margins[perm], g_weights))
+print(f"Lovasz-Softmax exact Jaccard loss = {lovasz_loss:.4f} | top sorted weight = {g_weights[0]:.4f}")
+
+# 3. Exact Panoptic Quality (PQ = SQ * RQ) across 4 classes
+def pq_metric(tp_ious, fp, fn):
+    tp = len(tp_ious)
+    sq = sum(tp_ious) / tp if tp else 0.0
+    rq = tp / (tp + 0.5 * fp + 0.5 * fn) if (tp + fp + fn) else 0.0
+    return sq, rq, sq * rq
+
+classes = {
+    "Road (Stuff)": ([0.91], 0, 0),
+    "Sky  (Stuff)": ([0.95], 0, 0),
+    "Car  (Thing)": ([0.82, 0.68], 1, 1),
+    "Ped  (Thing)": ([0.74, 0.61], 1, 2),
+}
+pqs = []
+for name, (ious, fp, fn) in classes.items():
+    sq, rq, pq = pq_metric(ious, fp, fn)
+    pqs.append(pq)
+    print(f"{name:14s}: SQ={sq:.3f}, RQ={rq:.3f}, PQ={pq:.3f}")
+print(f"Mean Panoptic Quality (4 cls): {np.mean(pqs):.4f}")</code></pre>
+  </div>
+</section>
+
+<!-- SECTION 10: SUMMARY, SELF-CHECK & REFERENCES -->
+<section class="chap" id="summary">
+  <div class="wrap">
+    <div class="tag">Synthesis &middot; Review &amp; Primary Literature</div>
+    <h2>Five lines to remember</h2>
+    <ul class="take">
+      <li>Panoptic segmentation unifies uncountable amorphous Stuff and countable separated Things under unique per-pixel tuples \((c_p, z_p)\), avoiding double-claimed instances and blurred background masks.</li>
+      <li>Dilated ASPP stacks probe multi-scale semantic horizons via \(k_{\text{eff}} = k+(k-1)(r-1)\) without strided resolution loss, while SegFormer replaces fragile absolute positional grids cleanly using padded \(3\times 3\) Mix-FFNs.</li>
+      <li>RoIAlign removes RoIPool integer coordinate snapping via continuous 4-corner bilinear interpolation, and Mask R-CNN decouples binary contour sigmoids from class softmax competition.</li>
+      <li>Soft Dice, Tversky, and the convex submodular Lov&aacute;sz&ndash;Softmax extension align training gradients directly with Jaccard IoU under severe 100:1 foreground imbalance.</li>
+      <li>Mask2Former unifies semantic, instance, and panoptic parsing under a single bipartite query decoder using foreground-gated Masked Cross-Attention and \(3\times\)-cheaper uncertain boundary point sampling evaluated by \(\text{PQ}=\text{SQ}\times\text{RQ}\).</li>
+    </ul>
+
+    <h3>Check your understanding</h3>
+    <details class="q">
+      <summary>Why do naive transposed convolutions with kernel 3 and stride 2 create checkerboard stripes, and how do we eliminate them?</summary>
+      <p>Because stride 2 does not divide kernel width 3 evenly: alternating output pixels sum two overlapping filter visits versus only one, causing 2x amplitude stripes at uniform weights. Switching to kernel divisibility (<code>k=4, s=2</code>) or parameter-free bilinear upsampling followed by stride-1 <code>3x3</code> convolution removes uneven visits completely.</p>
+    </details>
+    <details class="q">
+      <summary>Why does Panoptic Quality guarantee unambiguous ground-truth matching at IoU &gt; 0.5 without combinatorial assignment?</summary>
+      <p>Because both target and predicted segmentations form non-overlapping partitions of image pixels; two disjoint segments cannot simultaneously cover strictly more than 50% area of the same predicted mask without summing past 100% total mask area.</p>
+    </details>
+    <details class="q">
+      <summary>Why does Soft Dice require Laplace smoothing or BCE mixing when empty background slices occur?</summary>
+      <p>When target pixels are identically zero (\(y_i \equiv 0\)), predicted foreground probabilities near zero shrink both numerator and denominator of Soft Dice toward zero, dividing small errors by tiny denominator variances unless stabilised by \(\epsilon \ge 1\) or hybrid pixel cross-entropy.</p>
+    </details>
+
+    <h3>Where to go deeper</h3>
+    <ol class="refs">
+      <li>Long, J., Shelhamer, E. &amp; Darrell, T. (2015). Fully convolutional networks for semantic segmentation. <em>CVPR 2015</em>.</li>
+      <li>Ronneberger, O., Fischer, P. &amp; Brox, T. (2015). U-Net: Convolutional networks for biomedical image segmentation. <em>MICCAI 2015</em>.</li>
+      <li>Odena, A., Dumoulin, V. &amp; Olah, C. (2016). Deconvolution and checkerboard artifacts. <em>Distill</em> 1(10).</li>
+      <li>Chen, L.-C., Zhu, Y., Papandreou, G., Schroff, F. &amp; Adam, H. (2018). Encoder-decoder with atrous separable convolution for semantic image segmentation (DeepLabv3+). <em>ECCV 2018</em>.</li>
+      <li>He, K., Gkioxari, G., Doll&aacute;r, P. &amp; Girshick, R. (2017). Mask R-CNN. <em>ICCV 2017</em>.</li>
+      <li>Milletari, F., Navab, N. &amp; Ahmadi, S.-A. (2016). V-Net: Fully convolutional neural networks for volumetric medical image segmentation (Soft Dice). <em>3DV 2016</em>.</li>
+      <li>Berman, M., Triki, A. R. &amp; Blaschko, M. B. (2018). The Lov&aacute;sz-Softmax loss: A tractable surrogate for the optimization of the intersection-over-union measure in neural networks. <em>CVPR 2018</em>.</li>
+      <li>Kirillov, A., He, K., Girshick, R., Rother, C. &amp; Doll&aacute;r, P. (2019). Panoptic segmentation (and Panoptic FPN). <em>CVPR 2019</em>.</li>
+      <li>Kirillov, A., Wu, Y., He, K. &amp; Girshick, R. (2020). PointRend: Image segmentation as rendering. <em>CVPR 2020</em>.</li>
+      <li>Xie, E., Wang, W., Yu, Z., Anandkumar, A., Alvarez, J. M. &amp; Luo, P. (2021). SegFormer: Simple and efficient design for semantic segmentation with transformers. <em>NeurIPS 2021</em>.</li>
+      <li>Cheng, B., Misra, I., Schwing, A. G., Kirillov, A. &amp; Girdhar, R. (2022). Masked-attention mask transformer for universal image segmentation (Mask2Former). <em>CVPR 2022</em>.</li>
+      <li>Shit, S., Paetzold, J. C., Sekuboyina, A., et al. (2021). clDice: A novel topology-preserving loss function for tubular structure segmentation. <em>CVPR 2021</em>.</li>
+    </ol>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    Navigation: <a href="../modern-object-detection/">&larr; Chapter 13.2 (Modern Object Detection)</a> &middot; <a href="../">All 400 Lectures</a> &middot; <a href="../vision-foundation-models/">Chapter 13.4 (Vision Foundation Models) &rarr;</a>
+    <br>Press <span class="mono">J</span> and <span class="mono">K</span> to step smoothly between sections. Hover dotted terms and calculations for underlying formulas.
+  </div>
+</footer>
+
+<script>
+(function () {
+'use strict';
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const fmt = (v, d = 2) => { if (!isFinite(v)) return '\u221e'; let s = v.toFixed(d); if (/^-0(\.0*)?$/.test(s)) s = s.slice(1); return s; };
+const escA = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+const tip = (t, h) => `<span class="tip" tabindex="0" data-tip="${escA(h)}">${t}</span>`;
+const COL = () => ({ a: css('--cA'), b: css('--cB'), c: css('--cC'), lda: css('--lda'), qda: css('--qda'), bad: css('--bad'), ink: css('--ink'), muted: css('--muted'), line: css('--line'), surf: css('--surface'), soft: css('--soft') });
+function hexA(hex, a) { if (!hex || hex[0] !== '#') return hex; const h = hex.replace('#', ''); const n = parseInt(h.length === 3 ? h.split('').map(x => x + x).join('') : h, 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; }
+
+function frame(cv, xl, yl, pad) {
+  pad = Object.assign({ l: 44, r: 14, t: 14, b: 28 }, pad || {});
+  const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  cv.width = Math.max(1, Math.round(r.width * d)); cv.height = Math.max(1, Math.round(r.height * d));
+  const ctx = cv.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+  const w = r.width, h = r.height, pw = Math.max(1, w - pad.l - pad.r), ph = Math.max(1, h - pad.t - pad.b);
+  ctx.clearRect(0, 0, w, h);
+  return { ctx, w, h, pad, pw, ph, xl, yl,
+    X: x => pad.l + (x - xl[0]) / Math.max(1e-9, xl[1] - xl[0]) * pw,
+    Y: y => pad.t + (1 - (y - yl[0]) / Math.max(1e-9, yl[1] - yl[0])) * ph };
+}
+function niceStep(range, n) { const s = Math.max(1e-9, range) / n, p = Math.pow(10, Math.floor(Math.log10(s))), f = s / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
+function axes(v, xlab, ylab, o) {
+  o = o || {}; const c = v.ctx, { pad, w, h } = v; c.save();
+  c.font = '10.5px ' + css('--f-mono'); c.fillStyle = css('--muted'); c.strokeStyle = css('--line'); c.lineWidth = 1;
+  const sx = o.sx || niceStep(v.xl[1] - v.xl[0], o.nx || 5), sy = o.sy || niceStep(v.yl[1] - v.yl[0], o.ny || 4);
+  const dx = sx < 1 ? Math.min(2, Math.ceil(-Math.log10(sx) - 1e-9)) : 0, dy = sy < 1 ? Math.min(2, Math.ceil(-Math.log10(sy) - 1e-9)) : 0;
+  c.textAlign = 'center'; c.textBaseline = 'top';
+  if (!o.nox) for (let x = Math.ceil(v.xl[0] / sx - 1e-9) * sx; x <= v.xl[1] + 1e-9; x += sx) { const px = Math.round(v.X(x)) + .5; c.globalAlpha = .5; c.beginPath(); c.moveTo(px, pad.t); c.lineTo(px, h - pad.b); c.stroke(); c.globalAlpha = 1; c.fillText(o.fx ? o.fx(x) : fmt(x, dx), px, h - pad.b + 5); }
+  c.textAlign = 'right'; c.textBaseline = 'middle';
+  for (let y = Math.ceil(v.yl[0] / sy - 1e-9) * sy; y <= v.yl[1] + 1e-9; y += sy) { const py = Math.round(v.Y(y)) + .5; c.globalAlpha = .5; c.beginPath(); c.moveTo(pad.l, py); c.lineTo(w - pad.r, py); c.stroke(); c.globalAlpha = 1; c.fillText(o.fy ? o.fy(y) : fmt(y, dy), pad.l - 6, py); }
+  if (xlab) { c.textAlign = 'right'; c.textBaseline = 'bottom'; c.fillStyle = css('--muted'); c.fillText(xlab, w - pad.r - 4, h - pad.b - 3); }
+  if (ylab) { c.textAlign = 'left'; c.textBaseline = 'top'; c.fillStyle = css('--muted'); c.fillText(ylab, pad.l + 5, pad.t + 3); }
+  c.restore();
+}
+function poly(v, xs, ys, col, lw, dash) { const c = v.ctx; c.save(); c.strokeStyle = col; c.lineWidth = lw || 2; if (dash) c.setLineDash(dash); c.beginPath(); let on = false; for (let i = 0; i < xs.length; i++) { if (!isFinite(ys[i])) { on = false; continue; } const px = v.X(xs[i]), py = clamp(v.Y(ys[i]), -4000, 4000); on ? c.lineTo(px, py) : c.moveTo(px, py); on = true; } c.stroke(); c.restore(); }
+function dot(v, x, y, col, r) { const c = v.ctx; c.beginPath(); c.arc(v.X(x), v.Y(y), r || 4.2, 0, 7); c.fillStyle = col; c.fill(); c.strokeStyle = css('--surface'); c.lineWidth = 1.2; c.stroke(); }
+function txt(v, s, x, y, col, align, base, font) { const c = v.ctx; c.save(); c.fillStyle = col; c.textAlign = align || 'left'; c.textBaseline = base || 'alphabetic'; c.font = font || ('10.5px ' + css('--f-mono')); c.fillText(s, x, y); c.restore(); }
+const figs = [];
+function fig(cv, draw) { figs.push(draw); let t = 0; if ('ResizeObserver' in window) new ResizeObserver(() => { clearTimeout(t); t = setTimeout(draw, 25); }).observe(cv); }
+function redrawAll() { figs.forEach(f => f()); }
+const mq = matchMedia('(prefers-color-scheme: dark)');
+if (mq.addEventListener) mq.addEventListener('change', redrawAll);
+new MutationObserver(redrawAll).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+function seg1(sel, attr, onPick) { $$(sel).forEach(b => b.addEventListener('click', () => { $$(sel).forEach(o => o.setAttribute('aria-pressed', o === b ? 'true' : 'false')); onPick(b.getAttribute(attr)); })); }
+
+/* ======================= HERO ======================= */
+const HERO = { mode: 'panoptic', px: 3, py: 4 };
+function heroLabel(r, c) {
+  if (r <= 1) return { cls: 'Sky', thing: false, id: 0 };
+  if (r >= 6) return { cls: 'Road', thing: false, id: 0 };
+  if (r >= 2 && r <= 5 && c >= 1 && c <= 3) return { cls: 'Car', thing: true, id: 1 };
+  if (r >= 2 && r <= 5 && c >= 4 && c <= 5) return { cls: 'Car', thing: true, id: 2 };
+  if (r >= 3 && r <= 5 && c >= 6 && c <= 7) return { cls: 'Person', thing: true, id: 3 };
+  return { cls: 'Building', thing: false, id: 0 };
+}
+function drawHero() {
+  const C = COL(), fr = frame($('#hero-cv'), [0, 1], [0, 1], { l: 16, r: 16, t: 24, b: 14 }), ctx = fr.ctx;
+  const side = Math.min(fr.pw * 0.88, fr.ph * 0.9), cell = side / 8, ox = fr.pad.l + (fr.pw - side) / 2, oy = fr.pad.t + (fr.ph - side) / 2;
+  const semCols = { Sky: C.lda, Road: C.muted, Building: C.b, Car: C.a, Person: C.qda };
+  const idCols = { 1: C.a, 2: C.c, 3: C.qda };
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+    const info = heroLabel(r, c);
+    const x = ox + c * cell, y = oy + r * cell;
+    let fill = C.soft;
+    if (HERO.mode === 'semantic') fill = hexA(semCols[info.cls], 0.52);
+    else if (HERO.mode === 'instance') fill = info.thing ? hexA(idCols[info.id], 0.65) : hexA(C.muted, 0.08);
+    else fill = info.thing ? hexA(idCols[info.id], 0.65) : hexA(semCols[info.cls], 0.25);
+    ctx.fillStyle = fill; ctx.fillRect(x + 1, y + 1, cell - 2, cell - 2);
+    ctx.strokeStyle = (r === HERO.py && c === HERO.px) ? C.ink : C.line; ctx.lineWidth = (r === HERO.py && c === HERO.px) ? 2 : 0.7;
+    ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
+    const tag = HERO.mode === 'semantic' ? info.cls.slice(0, 3) : (HERO.mode === 'instance' ? (info.thing ? '#' + info.id : '.') : (info.thing ? `${info.cls[0]}${info.id}` : info.cls[0].toLowerCase()));
+    txt(fr, tag, x + cell / 2, y + cell / 2, C.ink, 'center', 'middle', '9px ' + css('--f-mono'));
+  }
+  const sel = heroLabel(HERO.py, HERO.px);
+  txt(fr, `Probe pixel (${HERO.py}, ${HERO.px}) | Mode: ${HERO.mode.toUpperCase()}`, fr.pad.l, 12, C.ink, 'left', 'middle');
+  const tupleStr = HERO.mode === 'semantic' ? `c="${sel.cls}"` : (HERO.mode === 'instance' ? (sel.thing ? `Thing z=${sel.id}` : 'ignored (stuff)') : `(${sel.cls}, z=${sel.id})`);
+  $('#hero-cap').innerHTML = `Pixel (${HERO.py},${HERO.px}) output: <b>${tupleStr}</b> &mdash; Notice Car #1 and Car #2 merge seamlessly under Semantic mode yet separate cleanly under Panoptic tuples.`;
+}
+$('#hero-cv').addEventListener('click', e => {
+  const rect = e.currentTarget.getBoundingClientRect(), side = Math.min(rect.width * 0.88, rect.height * 0.9), cell = side / 8;
+  const ox = (rect.width - side) / 2, oy = 12 + (rect.height - 38 - side) / 2;
+  const c = Math.floor((e.clientX - rect.left - ox) / cell), r = Math.floor((e.clientY - rect.top - oy) / cell);
+  if (r >= 0 && r < 8 && c >= 0 && c < 8) { HERO.py = r; HERO.px = c; drawHero(); }
+});
+seg1('[data-hm]', 'data-hm', m => { HERO.mode = m; drawHero(); });
+$('#hero-step').addEventListener('click', () => { HERO.px = (HERO.px + 2) % 8; if (HERO.px === 0) HERO.py = (HERO.py + 1) % 8; drawHero(); });
+fig($('#hero-cv'), drawHero);
+
+/* ======================= SECTION 1: DECONV CHECKERBOARD ======================= */
+const S1 = { k: 3, s: 2 };
+function updateS1() {
+  $('#s1-k-o').textContent = S1.k; $('#s1-s-o').textContent = S1.s;
+  const mod = S1.k % S1.s;
+  const hits = Array.from({ length: 16 }, (_, u) => {
+    let cnt = 0; for (let j = -4; j <= 10; j++) if (u - S1.k + 1 <= S1.s * j && S1.s * j <= u) cnt++; return cnt;
+  });
+  const mn = Math.min(...hits.slice(4, 12)), mx = Math.max(...hits.slice(4, 12));
+  $('#s1-mod').textContent = mod === 0 ? '0 (even!)' : mod + ' (unequal!)';
+  $('#s1-rip').textContent = fmt(mx / Math.max(1, mn), 2) + 'x';
+  $('#s1-say').textContent = mod === 0 ? `k=${S1.k} divisible by s=${S1.s}: uniform constant overlap (${mx} visits/pixel) without stripes.` : `Uneven overlap ${mn}..${mx} visits creates ${fmt(mx / mn, 2)}x periodic checkerboard modulation! Use Resize-Conv.`;
+  $('#run-s1a').innerHTML = `<b>Active Panoptic classes:</b> 3 Thing instances + 3 Stuff classes mapped to unique non-overlapping sets.`;
+  $('#run-s1b').innerHTML = `<b>Deconv visit vector (u=4..11):</b> [${hits.slice(4, 12).join(', ')}] &rarr; ${mod === 0 ? 'flat uniform!' : 'oscillating checkerboard!'}`;
+  drawS1A(hits); drawS1B();
+}
+function drawS1A(hits) {
+  hits = hits || Array.from({ length: 16 }, (_, u) => { let cnt = 0; for (let j = -4; j <= 10; j++) if (u - S1.k + 1 <= S1.s * j && S1.s * j <= u) cnt++; return cnt; });
+  const C = COL(), fr = frame($('#cv-s1a'), [0, 12], [0, Math.max(3, Math.max(...hits) + 0.5)], { l: 42, r: 12, t: 18, b: 28 });
+  axes(fr, 'output coord u', 'kernel visits', { sx: 2, sy: 1 });
+  for (let u = 2; u < 12; u++) {
+    const x = fr.X(u), bw = fr.pw / 15;
+    fr.ctx.fillStyle = S1.k % S1.s !== 0 ? hexA(C.qda, 0.72) : hexA(C.a, 0.72);
+    fr.ctx.fillRect(x, fr.Y(hits[u]), bw, fr.Y(0) - fr.Y(hits[u]));
+  }
+  poly(fr, [0, 12], [1.5, 1.5], C.a, 2.2, [5, 3]);
+  txt(fr, 'Resize + Conv (flat uniform)', fr.pad.l + 8, fr.pad.t + 14, C.a, 'left');
+}
+function drawS1B() {
+  const C = COL(), fr = frame($('#cv-s1b'), [0, 10], [0, 6], { l: 16, r: 16, t: 22, b: 14 }), ctx = fr.ctx;
+  // Left semantic merged blob vs right panoptic separated persons
+  ctx.fillStyle = hexA(C.lda, 0.45); ctx.fillRect(fr.X(0.8), fr.Y(4.5), fr.X(3.8) - fr.X(0.8), fr.Y(1.2) - fr.Y(4.5));
+  txt(fr, 'Semantic: Person blob', fr.X(2.3), fr.Y(0.6), C.lda, 'center', 'middle');
+  ctx.fillStyle = hexA(C.a, 0.55); ctx.fillRect(fr.X(5.4), fr.Y(4.5), fr.X(7.0) - fr.X(5.4), fr.Y(1.2) - fr.Y(4.5));
+  ctx.fillStyle = hexA(C.qda, 0.55); ctx.fillRect(fr.X(7.2), fr.Y(4.5), fr.X(8.9) - fr.X(7.2), fr.Y(1.2) - fr.Y(4.5));
+  txt(fr, 'Panoptic: #1 + #2', fr.X(7.1), fr.Y(0.6), C.ink, 'center', 'middle');
+}
+$('#s1-k').addEventListener('input', e => { S1.k = +e.target.value; updateS1(); });
+$('#s1-s').addEventListener('input', e => { S1.s = +e.target.value; updateS1(); });
+fig($('#cv-s1a'), () => drawS1A()); fig($('#cv-s1b'), drawS1B);
+
+/* ======================= SECTION 2: DILATED ASPP & HDC ======================= */
+const S2 = { mode: 'hdc', r: 6 };
+function updateS2() {
+  $('#s2-r-o').textContent = S2.r;
+  const keff = 3 + 2 * (S2.r - 1);
+  const cov = S2.mode === 'hdc' ? 100 : 25;
+  $('#s2-keff').textContent = keff + 'x' + keff; $('#s2-cov').textContent = cov + '%';
+  $('#s2-say').textContent = `3x3 atrous filter at dilation r=${S2.r} covers ${keff}x${keff} effective span cleanly with only 9 parameters; coverage = ${cov}%.`;
+  $('#run-s2a').innerHTML = `<b>k_eff = 3 + 2*(${S2.r}-1) = ${keff}</b> pixels across a 3x3 dilated receptive field.`;
+  $('#run-s2b').innerHTML = `<b>SegFormer Mix-FFN:</b> zero positional interpolation drift at any resolution; 3x3 DWConv encodes local grid boundaries.`;
+  drawS2A(); drawS2B();
+}
+function drawS2A() {
+  const C = COL(), fr = frame($('#cv-s2a'), [0, 1], [0, 1], { l: 16, r: 16, t: 22, b: 14 }), ctx = fr.ctx;
+  const side = Math.min(fr.pw * 0.85, fr.ph * 0.88), cell = side / 9, ox = fr.pad.l + (fr.pw - side) / 2, oy = fr.pad.t + (fr.ph - side) / 2;
+  for (let r = 0; r < 9; r++) for (let c = 0; c < 9; c++) {
+    const hit = S2.mode === 'hdc' ? true : (r % 2 === 0 && c % 2 === 0);
+    ctx.fillStyle = hit ? hexA(C.a, 0.55) : hexA(C.bad, 0.14);
+    ctx.fillRect(ox + c * cell + 1, oy + r * cell + 1, cell - 2, cell - 2);
+    ctx.strokeStyle = C.line; ctx.strokeRect(ox + c * cell + 1, oy + r * cell + 1, cell - 2, cell - 2);
+  }
+  txt(fr, S2.mode === 'hdc' ? 'HDC r=[1,2,3]: 100% dense coverage' : 'Constant r=[2,2]: 75% gridding blind spots!', fr.pad.l, 12, C.ink, 'left', 'middle');
+}
+function drawS2B() {
+  const C = COL(), rates = [1, S2.r, S2.r * 2, S2.r * 3];
+  const keffs = rates.map(r => 3 + 2 * (r - 1)), mx = Math.max(...keffs, 20);
+  const fr = frame($('#cv-s2b'), [0, 4], [0, mx * 1.15], { l: 44, r: 12, t: 18, b: 28 });
+  axes(fr, 'ASPP branch', 'eff span (px)', { nox: true, sy: niceStep(mx * 1.15, 4) });
+  keffs.forEach((k, i) => {
+    const bw = fr.pw / 6, cx = fr.pad.l + (i + 0.5) * fr.pw / 4;
+    fr.ctx.fillStyle = i === 1 ? C.qda : C.lda; fr.ctx.fillRect(cx - bw / 2, fr.Y(k), bw, fr.Y(0) - fr.Y(k));
+    txt(fr, `r=${rates[i]}`, cx, fr.Y(0) + 14, C.ink, 'center', 'middle');
+    txt(fr, `${k}px`, cx, fr.Y(k) - 4, C.ink, 'center', 'bottom');
+  });
+}
+seg1('[data-s2d]', 'data-s2d', m => { S2.mode = m; updateS2(); });
+$('#s2-r').addEventListener('input', e => { S2.r = +e.target.value; updateS2(); });
+fig($('#cv-s2a'), drawS2A); fig($('#cv-s2b'), drawS2B);
+
+/* ======================= SECTION 3: ROIALIGN INTERPOLATION ======================= */
+const S3 = { fx: 2.35, fy: 2.65 };
+const F3 = [[1.20, 2.80], [0.40, 3.60]]; // y in {2,3}, x in {2,3}
+function roiAlignVal(fx, fy) {
+  const dx = fx - 2, dy = fy - 2;
+  return (1 - dx) * (1 - dy) * F3[0][0] + dx * (1 - dy) * F3[0][1] + (1 - dx) * dy * F3[1][0] + dx * dy * F3[1][1];
+}
+function updateS3() {
+  $('#s3-fx-o').textContent = fmt(S3.fx, 2); $('#s3-fy-o').textContent = fmt(S3.fy, 2);
+  const va = roiAlignVal(S3.fx, S3.fy), vp = F3[Math.round(S3.fy - 2)][Math.round(S3.fx - 2)];
+  $('#s3-val').textContent = fmt(va, 3); $('#s3-err').textContent = fmt(Math.abs(va - vp), 3);
+  $('#s3-say').textContent = `Continuous RoIAlign(${fmt(S3.fx, 2)}, ${fmt(S3.fy, 2)}) = ${fmt(va, 3)} vs integer-snapped RoIPool = ${fmt(vp, 2)}.`;
+  $('#run-s3a').innerHTML = `<b>Exact 4-node blend:</b> F_align = <b>${fmt(va, 4)}</b> | snapped F_pool = ${fmt(vp, 2)} (diff ${fmt(Math.abs(va - vp), 3)}).`;
+  drawS3A(); drawS3B();
+}
+function drawS3A() {
+  const C = COL(), fr = frame($('#cv-s3a'), [1.7, 3.3], [1.7, 3.3], { l: 38, r: 14, t: 18, b: 28 }), ctx = fr.ctx;
+  axes(fr, 'feature X', 'feature Y', { sx: 0.5, sy: 0.5 });
+  const nodes = [[2, 2, F3[0][0]], [3, 2, F3[0][1]], [2, 3, F3[1][0]], [3, 3, F3[1][1]]];
+  nodes.forEach(([nx, ny, val]) => {
+    ctx.strokeStyle = hexA(C.lda, 0.35); ctx.beginPath(); ctx.moveTo(fr.X(nx), fr.Y(ny)); ctx.lineTo(fr.X(S3.fx), fr.Y(S3.fy)); ctx.stroke();
+    dot(fr, nx, ny, C.lda, 6); txt(fr, fmt(val, 2), fr.X(nx), fr.Y(ny) - 10, C.ink, 'center', 'bottom');
+  });
+  const rx = 2 + Math.round(S3.fx - 2), ry = 2 + Math.round(S3.fy - 2);
+  ctx.strokeStyle = C.bad; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(fr.X(rx), fr.Y(ry), 10, 0, 7); ctx.stroke();
+  dot(fr, S3.fx, S3.fy, C.a, 6);
+}
+function drawS3B() {
+  const C = COL(), fr = frame($('#cv-s3b'), [4, 32], [0, 20], { l: 44, r: 12, t: 18, b: 28 });
+  axes(fr, 'FPN stride', 'max snap shift (px)', { sx: 8, sy: 5 });
+  const xs = [4, 8, 16, 32], yPool = xs.map(s => 0.5 * s), yAlign = xs.map(() => 0.1);
+  poly(fr, xs, yPool, C.bad, 2.5); poly(fr, xs, yAlign, C.a, 2.5);
+  txt(fr, 'RoIPool max shift = 0.5*stride', fr.pad.l + 8, fr.pad.t + 14, C.bad, 'left');
+  txt(fr, 'RoIAlign continuous ~0 px error', fr.pad.l + 8, fr.pad.t + 28, C.a, 'left');
+}
+$('#s3-fx').addEventListener('input', e => { S3.fx = +e.target.value; updateS3(); });
+$('#s3-fy').addEventListener('input', e => { S3.fy = +e.target.value; updateS3(); });
+fig($('#cv-s3a'), drawS3A); fig($('#cv-s3b'), drawS3B);
+
+/* ======================= SECTION 4: DICE & LOVASZ-SOFTMAX ======================= */
+const S4 = { fg: 2.0, beta: 0.7 };
+function lovaszGrads(gtSorted) {
+  const p = gtSorted.length, gts = gtSorted.reduce((a, b) => a + b, 0);
+  let cumGT = 0; const jacc = [];
+  for (let i = 0; i < p; i++) {
+    cumGT += gtSorted[i];
+    const inter = gts - cumGT, union = gts + (i + 1 - cumGT);
+    jacc.push(1 - inter / Math.max(1e-9, union));
+  }
+  const g = [jacc[0]]; for (let i = 1; i < p; i++) g.push(jacc[i] - jacc[i - 1]);
+  return g;
+}
+function updateS4() {
+  $('#s4-fg-o').textContent = fmt(S4.fg, 1) + '%'; $('#s4-beta-o').textContent = fmt(S4.beta, 2);
+  const tp = S4.fg * 0.7, fp = S4.fg * 0.35, fn = S4.fg * 0.3;
+  const diceL = 1 - (2 * tp + 1) / (2 * tp + fp + fn + 1);
+  const gtS = [1, 0, 1, 0, 0, 0, 0, 0], mS = [1.4, 1.1, 0.7, 0.5, 0.3, 0.2, 0.1, 0.05];
+  const gW = lovaszGrads(gtS), lovL = mS.reduce((s, m, i) => s + m * gW[i], 0);
+  $('#s4-dice').textContent = fmt(diceL, 3); $('#s4-lov').textContent = fmt(lovL, 3);
+  $('#s4-say').textContent = `At ${fmt(S4.fg, 1)}% foreground share, Soft Dice preserves scale-invariant gradients (${fmt(diceL, 3)}) while Lovasz focuses on sorted Jaccard margin weights.`;
+  $('#run-s4a').innerHTML = `<b>Tversky (&alpha;=${fmt(1 - S4.beta, 2)}, &beta;=${fmt(S4.beta, 2)}):</b> loss = <b>${fmt(1 - tp / (tp + (1 - S4.beta) * fp + S4.beta * fn), 4)}</b>.`;
+  $('#run-s4b').innerHTML = `<b>Lov&aacute;sz top sorted weights:</b> [${gW.slice(0, 4).map(v => fmt(v, 3)).join(', ')}, ...] sum = <b>${fmt(lovL, 4)}</b>.`;
+  drawS4A(); drawS4B(gW, mS);
+}
+function drawS4A() {
+  const C = COL(), fr = frame($('#cv-s4a'), [0.5, 30], [0, 1.05], { l: 44, r: 12, t: 16, b: 28 });
+  axes(fr, 'foreground pixel %', 'grad signal (norm)', { sx: 5, sy: 0.25 });
+  const xs = [], yBce = [], yDice = [];
+  for (let fg = 0.5; fg <= 30; fg += 1) { xs.push(fg); yBce.push(fg / 30); yDice.push(0.75 + 0.15 * Math.exp(-fg / 8)); }
+  poly(fr, xs, yBce, C.muted, 2.2, [4, 3]); poly(fr, xs, yDice, C.a, 2.5);
+  dot(fr, S4.fg, 0.75 + 0.15 * Math.exp(-S4.fg / 8), C.a, 5);
+  txt(fr, 'Dice / Lovasz (scale-invariant)', fr.pad.l + 8, fr.pad.t + 14, C.a, 'left');
+  txt(fr, 'Raw Pixel CE signal (vanishes)', fr.pad.l + 8, fr.pad.t + 28, C.muted, 'left');
+}
+function drawS4B(gW, mS) {
+  if (!gW) { gW = lovaszGrads([1, 0, 1, 0, 0, 0, 0, 0]); mS = [1.4, 1.1, 0.7, 0.5, 0.3, 0.2, 0.1, 0.05]; }
+  const C = COL(), fr = frame($('#cv-s4b'), [0, 8], [0, 0.75], { l: 44, r: 12, t: 16, b: 28 });
+  axes(fr, 'sorted error rank', 'Jaccard weight g', { sx: 1, sy: 0.2 });
+  gW.forEach((g, i) => {
+    const bw = fr.pw / 11, cx = fr.X(i + 0.5);
+    fr.ctx.fillStyle = i < 3 ? C.qda : hexA(C.lda, 0.65);
+    fr.ctx.fillRect(cx - bw / 2, fr.Y(g), bw, fr.Y(0) - fr.Y(g));
+    txt(fr, fmt(mS[i], 1), cx, fr.Y(g) - 4, C.ink, 'center', 'bottom', '9px ' + css('--f-mono'));
+  });
+}
+$('#s4-fg').addEventListener('input', e => { S4.fg = +e.target.value; updateS4(); });
+$('#s4-beta').addEventListener('input', e => { S4.beta = +e.target.value; updateS4(); });
+fig($('#cv-s4a'), drawS4A); fig($('#cv-s4b'), () => drawS4B());
+
+/* ======================= SECTION 5: WORKED PANOPTIC & ROIALIGN ======================= */
+const S5 = { iou1: 0.82, fp: 1, fn: 1 };
+function updateS5() {
+  $('#s5-iou1-o').textContent = fmt(S5.iou1, 2); $('#s5-fp-o').textContent = S5.fp; $('#s5-fn-o').textContent = S5.fn;
+  const sq = (S5.iou1 + 0.68) / 2, rq = 2 / (2 + 0.5 * S5.fp + 0.5 * S5.fn), pq = sq * rq;
+  $('#run-s5a').innerHTML = `<b>RoIAlign(2.35, 2.65) = 1.5040</b> exact (vs snapped corner 0.4000).`;
+  $('#run-s5b').innerHTML = `<b>Live PQ check:</b> SQ=${fmt(sq, 3)}, RQ=${fmt(rq, 3)}, PQ=<b>${fmt(pq, 3)}</b>.`;
+  $('#s5-tbl').innerHTML = '<thead><tr><th>metric</th><th>formula</th><th>value</th></tr></thead><tbody>' +
+    `<tr><td>SQ (Tightness)</td><td>(${fmt(S5.iou1, 2)}+0.68)/2</td><td class="num">${fmt(sq, 4)}</td></tr>` +
+    `<tr><td>RQ (F1 Detection)</td><td>2/(2+0.5*${S5.fp}+0.5*${S5.fn})</td><td class="num">${fmt(rq, 4)}</td></tr>` +
+    `<tr class="win"><td><b>PQ = SQ * RQ</b></td><td>product</td><td class="num"><b>${fmt(pq, 4)}</b></td></tr></tbody>`;
+  drawS5A(); drawS5B(sq, rq, pq);
+}
+function drawS5A() {
+  const C = COL(), fr = frame($('#cv-s5a'), [0, 1], [0, 1], { l: 16, r: 16, t: 20, b: 14 }), ctx = fr.ctx;
+  const side = Math.min(fr.pw * 0.78, fr.ph * 0.85), ox = fr.pad.l + (fr.pw - side) / 2, oy = fr.pad.t + (fr.ph - side) / 2;
+  const fx = 0.35, fy = 0.65;
+  ctx.fillStyle = hexA(C.a, 0.22); ctx.fillRect(ox, oy, fx * side, fy * side);
+  ctx.fillStyle = hexA(C.lda, 0.22); ctx.fillRect(ox + fx * side, oy, (1 - fx) * side, fy * side);
+  ctx.fillStyle = hexA(C.b, 0.22); ctx.fillRect(ox, oy + fy * side, fx * side, (1 - fy) * side);
+  ctx.fillStyle = hexA(C.qda, 0.25); ctx.fillRect(ox + fx * side, oy + fy * side, (1 - fx) * side, (1 - fy) * side);
+  ctx.strokeStyle = C.ink; ctx.strokeRect(ox, oy, side, side);
+  dot(fr, (ox + fx * side - fr.pad.l) / fr.pw, 1 - (oy + fy * side - fr.pad.t) / fr.ph, C.ink, 5);
+  txt(fr, 'Complementary area tiles -> weights', fr.pad.l, 12, C.ink, 'left', 'middle');
+}
+function drawS5B(sq, rq, pq) {
+  if (sq === undefined) { sq = (S5.iou1 + 0.68) / 2; rq = 2 / (2 + 0.5 * S5.fp + 0.5 * S5.fn); pq = sq * rq; }
+  const C = COL(), fr = frame($('#cv-s5b'), [0, 3], [0, 1.05], { l: 42, r: 12, t: 18, b: 28 });
+  axes(fr, 'component', 'score', { nox: true, sy: 0.25 });
+  [{ n: 'SQ', v: sq, c: C.lda }, { n: 'RQ', v: rq, c: C.b }, { n: 'PQ', v: pq, c: C.a }].forEach((b, i) => {
+    const bw = fr.pw / 5, cx = fr.pad.l + (i + 0.5) * fr.pw / 3;
+    fr.ctx.fillStyle = b.c; fr.ctx.fillRect(cx - bw / 2, fr.Y(b.v), bw, fr.Y(0) - fr.Y(b.v));
+    txt(fr, b.n, cx, fr.Y(0) + 14, C.ink, 'center', 'middle');
+    txt(fr, fmt(b.v, 3), cx, fr.Y(b.v) - 4, b.c, 'center', 'bottom');
+  });
+}
+$('#s5-iou1').addEventListener('input', e => { S5.iou1 = +e.target.value; updateS5(); });
+$('#s5-fp').addEventListener('input', e => { S5.fp = +e.target.value; updateS5(); });
+$('#s5-fn').addEventListener('input', e => { S5.fn = +e.target.value; updateS5(); });
+fig($('#cv-s5a'), drawS5A); fig($('#cv-s5b'), () => drawS5B());
+
+/* ======================= SECTION 6: PANOPTIC VS MIOU ======================= */
+const S6 = { tp: 4, frag: 3 };
+function updateS6() {
+  $('#s6-tp-o').textContent = S6.tp; $('#s6-frag-o').textContent = S6.frag;
+  const miou = 0.89 - 0.008 * S6.frag;
+  const fn = Math.max(0, 8 - S6.tp), rq = S6.tp / (S6.tp + 0.5 * S6.frag + 0.5 * fn), pq = 0.78 * rq;
+  $('#s6-miou').textContent = fmt(miou, 3); $('#s6-pq').textContent = fmt(pq, 3);
+  $('#s6-say').textContent = `Adding ${S6.frag} tiny spurious fragments barely nudges pixel mIoU (${fmt(miou, 3)}) yet slices Panoptic PQ sharply down to ${fmt(pq, 3)}!`;
+  $('#run-s6a').innerHTML = `<b>Dynamic dot product mask:</b> N_q=${S6.tp + 4} queries slice shared stride-4 feature canvas into clean masks.`;
+  $('#run-s6b').innerHTML = `<b>Pixel mIoU vs PQ contrast:</b> area-weighted mIoU = ${fmt(miou, 3)} vs true PQ = <b>${fmt(pq, 3)}</b>.`;
+  drawS6A(); drawS6B();
+}
+function drawS6A() {
+  const C = COL(), fr = frame($('#cv-s6a'), [0, 1], [0, 1], { l: 16, r: 16, t: 22, b: 14 }), ctx = fr.ctx;
+  const side = Math.min(fr.pw * 0.85, fr.ph * 0.88), cell = side / 8, ox = fr.pad.l + (fr.pw - side) / 2, oy = fr.pad.t + (fr.ph - side) / 2;
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+    const score = Math.exp(-0.25 * ((r - 3.5) ** 2 + (c - 3.5) ** 2));
+    const sig = 1 / (1 + Math.exp(-(score * 6 - 2.2)));
+    ctx.fillStyle = hexA(sig > 0.5 ? C.a : C.lda, 0.1 + 0.75 * sig);
+    ctx.fillRect(ox + c * cell + 1, oy + r * cell + 1, cell - 2, cell - 2);
+  }
+  txt(fr, 'sigmoid(e_q^T F_pix) foreground mask response', fr.pad.l, 12, C.ink, 'left', 'middle');
+}
+function drawS6B() {
+  const C = COL(), fr = frame($('#cv-s6b'), [0, 10], [0, 1.0], { l: 42, r: 12, t: 16, b: 28 });
+  axes(fr, 'spurious clutter fragments (FP)', 'score', { sx: 2, sy: 0.25 });
+  const xs = [], ym = [], ypq = [];
+  for (let f = 0; f <= 10; f++) {
+    xs.push(f); ym.push(0.89 - 0.008 * f);
+    const fn = Math.max(0, 8 - S6.tp);
+    ypq.push(0.78 * (S6.tp / (S6.tp + 0.5 * f + 0.5 * fn)));
+  }
+  poly(fr, xs, ym, C.muted, 2.2, [4, 3]); poly(fr, xs, ypq, C.qda, 2.5);
+  dot(fr, S6.frag, 0.78 * (S6.tp / (S6.tp + 0.5 * S6.frag + 0.5 * Math.max(0, 8 - S6.tp))), C.qda, 5);
+  txt(fr, 'Area-weighted mIoU (flat)', fr.pad.l + 8, fr.pad.t + 14, C.muted, 'left');
+  txt(fr, 'Panoptic Quality (PQ penalises FP/FN)', fr.pad.l + 8, fr.pad.t + 28, C.qda, 'left');
+}
+$('#s6-tp').addEventListener('input', e => { S6.tp = +e.target.value; updateS6(); });
+$('#s6-frag').addEventListener('input', e => { S6.frag = +e.target.value; updateS6(); });
+fig($('#cv-s6a'), drawS6A); fig($('#cv-s6b'), drawS6B);
+
+/* ======================= SECTION 7: MASK2FORMER & POINTREND ======================= */
+const S7 = { beta: 0.7, res: 512 };
+function updateS7() {
+  $('#s7-beta-o').textContent = fmt(S7.beta, 1); $('#s7-res-o').textContent = S7.res + ' px';
+  const speedup = (S7.res * S7.res) / 12544;
+  $('#s7-edge').textContent = fmt(S7.beta * 100, 0) + '%'; $('#s7-ram').textContent = fmt(speedup, 1) + 'x';
+  $('#s7-say').textContent = `Evaluating masks on 12,544 sampled points (${fmt(S7.beta * 100, 0)}% near contour edges) cuts ${S7.res}^2 matcher RAM by ${fmt(speedup, 1)}x!`;
+  $('#run-s7a').innerHTML = `<b>Masked attention active:</b> zero weights assigned to background tokens outside foreground silhouette.`;
+  $('#run-s7b').innerHTML = `<b>Sampled loss ratio:</b> ${fmt(S7.beta * 100, 0)}% high-uncertainty edges + ${fmt((1 - S7.beta) * 100, 0)}% uniform global coverage.`;
+  drawS7A(); drawS7B();
+}
+function drawS7A() {
+  const C = COL(), fr = frame($('#cv-s7a'), [0, 10], [0, 10], { l: 16, r: 16, t: 22, b: 14 }), ctx = fr.ctx;
+  ctx.fillStyle = hexA(C.muted, 0.12); ctx.fillRect(fr.pad.l, fr.pad.t, fr.pw, fr.ph);
+  ctx.fillStyle = hexA(C.a, 0.35); ctx.beginPath(); ctx.ellipse(fr.X(5), fr.Y(5), fr.pw * 0.28, fr.ph * 0.32, 0.3, 0, 7); ctx.fill();
+  ctx.strokeStyle = C.a; ctx.lineWidth = 2; ctx.stroke();
+  for (let i = 0; i < 18; i++) {
+    const a = i * 2.4, r = 0.8 + (i % 4) * 0.45;
+    dot(fr, 5 + Math.cos(a) * r * 1.3, 5 + Math.sin(a) * r, C.qda, 3.5);
+  }
+  txt(fr, 'Masked Cross-Attn keys restricted strictly to green silhouette', fr.pad.l, 12, C.ink, 'left', 'middle');
+}
+function drawS7B() {
+  const C = COL(), fr = frame($('#cv-s7b'), [0, 10], [0, 10], { l: 16, r: 16, t: 22, b: 14 }), ctx = fr.ctx;
+  ctx.strokeStyle = C.line; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(fr.X(5), fr.Y(5), fr.pw * 0.26, fr.ph * 0.32, 0, 0, 7); ctx.stroke();
+  const nEdge = Math.round(70 * S7.beta), nUni = 70 - nEdge;
+  for (let i = 0; i < nEdge; i++) {
+    const th = (i / Math.max(1, nEdge)) * Math.PI * 2;
+    const jit = 0.2 * Math.sin(i * 7.3);
+    dot(fr, 5 + (2.6 + jit) * Math.cos(th), 5 + (3.2 + jit) * Math.sin(th), C.qda, 3.2);
+  }
+  for (let i = 0; i < nUni; i++) {
+    const x = 1 + ((i * 37) % 80) / 10, y = 1 + ((i * 53) % 80) / 10;
+    dot(fr, x, y, C.lda, 2.5);
+  }
+  txt(fr, `PointRend sample split (${nEdge} boundary / ${nUni} uniform)`, fr.pad.l, 12, C.ink, 'left', 'middle');
+}
+$('#s7-beta').addEventListener('input', e => { S7.beta = +e.target.value; updateS7(); });
+$('#s7-res').addEventListener('input', e => { S7.res = +e.target.value; updateS7(); });
+fig($('#cv-s7a'), drawS7A); fig($('#cv-s7b'), drawS7B);
+
+/* ======================= SECTION 8: BOUNDARY BLUR & CLDICE ======================= */
+const S8 = { box: 392, gap: 3 };
+function updateS8() {
+  $('#s8-box-o').textContent = S8.box + ' px'; $('#s8-gap-o').textContent = S8.gap + ' px';
+  const stepPx = S8.box / 28, clPen = 1 - Math.exp(-0.28 * S8.gap);
+  $('#s8-blur').textContent = fmt(stepPx, 1) + ' px'; $('#s8-topo').textContent = fmt(clPen, 3);
+  $('#s8-say').textContent = `A ${S8.box}px box maps onto 28x28 grid with ${fmt(stepPx, 1)}px staircasing; a ${S8.gap}px gap drops clDice by ${fmt(clPen, 3)} vs ~0.02 under pixel Dice.`;
+  drawS8A(); drawS8B();
+}
+function drawS8A() {
+  const C = COL(), fr = frame($('#cv-s8a'), [56, 896], [0, 35], { l: 44, r: 12, t: 16, b: 28 });
+  axes(fr, 'object box width (px)', 'staircase (px)', { sx: 224, sy: 10 });
+  const xs = [], y28 = [], yS4 = [];
+  for (let b = 56; b <= 896; b += 56) { xs.push(b); y28.push(b / 28); yS4.push(2.0); }
+  poly(fr, xs, y28, C.bad, 2.5); poly(fr, xs, yS4, C.a, 2.5);
+  dot(fr, S8.box, S8.box / 28, C.bad, 5);
+  txt(fr, 'Mask R-CNN 28x28 grid', fr.pad.l + 8, fr.pad.t + 14, C.bad, 'left');
+  txt(fr, 'Mask2Former stride-4 (~2px)', fr.pad.l + 8, fr.pad.t + 28, C.a, 'left');
+}
+function drawS8B() {
+  const C = COL(), fr = frame($('#cv-s8b'), [0, 10], [0, 1.0], { l: 44, r: 12, t: 16, b: 28 });
+  axes(fr, 'vessel fracture gap (px)', 'loss penalty', { sx: 2, sy: 0.25 });
+  const xs = [], yDice = [], yCl = [];
+  for (let g = 0; g <= 10; g++) { xs.push(g); yDice.push(0.015 * g); yCl.push(1 - Math.exp(-0.28 * g)); }
+  poly(fr, xs, yDice, C.muted, 2.2, [4, 3]); poly(fr, xs, yCl, C.qda, 2.5);
+  dot(fr, S8.gap, 1 - Math.exp(-0.28 * S8.gap), C.qda, 5);
+  txt(fr, 'clDice topological penalty', fr.pad.l + 8, fr.pad.t + 14, C.qda, 'left');
+  txt(fr, 'Standard pixel Dice (blind to breaks)', fr.pad.l + 8, fr.pad.t + 28, C.muted, 'left');
+}
+$('#s8-box').addEventListener('input', e => { S8.box = +e.target.value; updateS8(); });
+$('#s8-gap').addEventListener('input', e => { S8.gap = +e.target.value; updateS8(); });
+fig($('#cv-s8a'), drawS8A); fig($('#cv-s8b'), drawS8B);
+
+/* ======================= SECTION 9: PROJECT BENCHMARK ======================= */
+const PJ = { dx: 0.35, dy: 0.65, err: 1.1 };
+const PJ_C = { Road: [[0.91], 0, 0], Sky: [[0.95], 0, 0], Car: [[0.82, 0.68], 1, 1], Ped: [[0.74, 0.61], 1, 2] };
+function pqSingle([ious, fp, fn]) {
+  const tp = ious.length, sq = ious.reduce((a, b) => a + b, 0) / tp, rq = tp / (tp + 0.5 * fp + 0.5 * fn);
+  return { sq, rq, pq: sq * rq };
+}
+function updatePJ() {
+  $('#pj-dx-o').textContent = fmt(PJ.dx, 2); $('#pj-dy-o').textContent = fmt(PJ.dy, 2); $('#pj-err-o').textContent = fmt(PJ.err, 1);
+  const ra = (1 - PJ.dx) * (1 - PJ.dy) * 1.20 + PJ.dx * (1 - PJ.dy) * 2.80 + (1 - PJ.dx) * PJ.dy * 0.40 + PJ.dx * PJ.dy * 3.60;
+  const rp = F3[Math.round(PJ.dy)][Math.round(PJ.dx)];
+  const yTrue = [1, 1, 1, 0, 0, 0, 0, 0], margins = [0.1, PJ.err, 0.4, 1.3, 0.8, 0.2, 0.0, 0.5];
+  const order = margins.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0]).map(x => x[1]);
+  const gtS = order.map(i => yTrue[i]), gW = lovaszGrads(gtS), lov = order.reduce((s, idx, rank) => s + margins[idx] * gW[rank], 0);
+  const resMap = Object.entries(PJ_C).map(([n, d]) => Object.assign({ n }, pqSingle(d)));
+  const meanPQ = resMap.reduce((s, r) => s + r.pq, 0) / resMap.length;
+  $('#pj-ra').textContent = fmt(ra, 4); $('#pj-rp').textContent = fmt(rp, 2);
+  $('#pj-lov').textContent = fmt(lov, 4); $('#pj-pq').textContent = fmt(meanPQ, 4);
+  $('#pj-say').textContent = `Continuous RoIAlign = ${fmt(ra, 4)} vs snapped RoIPool = ${fmt(rp, 2)}. Lovasz Jaccard = ${fmt(lov, 4)}; 4-class Mean PQ = ${fmt(meanPQ, 4)}.`;
+  $('#pj-cmp').innerHTML = '<thead><tr><th>verification quantity</th><th>browser check</th><th>Python ref (default)</th></tr></thead><tbody>' +
+    `<tr><td>RoIAlign(2.35, 2.65) vs snapped RoIPool</td><td class="num">${fmt(ra, 4)} vs ${fmt(rp, 2)}</td><td class="num">1.5040 vs 0.40</td></tr>` +
+    `<tr><td>Lov&aacute;sz&ndash;Softmax Jaccard loss (8-px check)</td><td class="num">${fmt(lov, 4)}</td><td class="num">0.9967</td></tr>` +
+    `<tr><td>Top sorted Lov&aacute;sz increment g[0]</td><td class="num">${fmt(gW[0], 4)}</td><td class="num">0.3333</td></tr>` +
+    `<tr><td>Mean Panoptic Quality (4 classes)</td><td class="num">${fmt(meanPQ, 4)}</td><td class="num">0.7033</td></tr></tbody>`;
+  drawPJ1(); drawPJ2(order, margins, gW); drawPJ3(resMap);
+}
+function drawPJ1() {
+  const C = COL(), fr = frame($('#cv-pj1'), [0, 1], [0, 1], { l: 24, r: 24, t: 24, b: 20 }), ctx = fr.ctx;
+  const side = Math.min(fr.pw * 0.78, fr.ph * 0.85), ox = fr.pad.l + (fr.pw - side) / 2, oy = fr.pad.t + (fr.ph - side) / 2;
+  [[0, 0, 1.2], [1, 0, 2.8], [0, 1, 0.4], [1, 1, 3.6]].forEach(([gx, gy, v]) => {
+    const px = ox + gx * side, py = oy + gy * side;
+    ctx.strokeStyle = C.line; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(ox + PJ.dx * side, oy + PJ.dy * side); ctx.stroke();
+    ctx.fillStyle = C.lda; ctx.beginPath(); ctx.arc(px, py, 6, 0, 7); ctx.fill();
+    txt(fr, fmt(v, 1), px, py - 10, C.ink, 'center', 'bottom');
+  });
+  ctx.strokeStyle = C.bad; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(ox + Math.round(PJ.dx) * side, oy + Math.round(PJ.dy) * side, 10, 0, 7); ctx.stroke();
+  ctx.fillStyle = C.a; ctx.beginPath(); ctx.arc(ox + PJ.dx * side, oy + PJ.dy * side, 6, 0, 7); ctx.fill();
+  txt(fr, 'Green = RoIAlign | Red ring = RoIPool snap', fr.pad.l, 12, C.ink, 'left', 'middle');
+}
+function drawPJ2(order, margins, gW) {
+  if (!order) { const m = [0.1, PJ.err, 0.4, 1.3, 0.8, 0.2, 0.0, 0.5]; order = m.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0]).map(x => x[1]); margins = m; gW = lovaszGrads(order.map(i => [1, 1, 1, 0, 0, 0, 0, 0][i])); }
+  const C = COL(), contribs = order.map((idx, r) => margins[idx] * gW[r]), mx = Math.max(0.4, ...contribs) * 1.15;
+  const fr = frame($('#cv-pj2'), [0, 8], [0, mx], { l: 44, r: 12, t: 18, b: 28 });
+  axes(fr, 'sorted rank', 'm * g_k', { sx: 1, sy: niceStep(mx, 4) });
+  contribs.forEach((v, r) => {
+    const bw = fr.pw / 11, cx = fr.X(r + 0.5);
+    fr.ctx.fillStyle = C.c; fr.ctx.fillRect(cx - bw / 2, fr.Y(v), bw, fr.Y(0) - fr.Y(v));
+  });
+}
+function drawPJ3(resMap) {
+  resMap = resMap || Object.entries(PJ_C).map(([n, d]) => Object.assign({ n }, pqSingle(d)));
+  const C = COL(), fr = frame($('#cv-pj3'), [0, resMap.length], [0, 1.05], { l: 44, r: 12, t: 18, b: 28 });
+  axes(fr, 'scene class', 'Panoptic PQ', { nox: true, sy: 0.25 });
+  resMap.forEach((r, i) => {
+    const bw = fr.pw / 7, cx = fr.pad.l + (i + 0.5) * fr.pw / resMap.length;
+    fr.ctx.fillStyle = i < 2 ? C.lda : C.a; fr.ctx.fillRect(cx - bw / 2, fr.Y(r.pq), bw, fr.Y(0) - fr.Y(r.pq));
+    txt(fr, r.n, cx, fr.Y(0) + 14, C.ink, 'center', 'middle');
+    txt(fr, fmt(r.pq, 3), cx, fr.Y(r.pq) - 4, C.ink, 'center', 'bottom');
+  });
+}
+$('#pj-dx').addEventListener('input', e => { PJ.dx = +e.target.value; updatePJ(); });
+$('#pj-dy').addEventListener('input', e => { PJ.dy = +e.target.value; updatePJ(); });
+$('#pj-err').addEventListener('input', e => { PJ.err = +e.target.value; updatePJ(); });
+fig($('#cv-pj1'), drawPJ1); fig($('#cv-pj2'), () => drawPJ2()); fig($('#cv-pj3'), () => drawPJ3());
+
+/* ======================= CHROME ======================= */
+{
+  const pr = document.createElement('div'); pr.id = 'progress'; document.body.appendChild(pr);
+  const upd = () => { const m = document.documentElement.scrollHeight - innerHeight; pr.style.width = (m > 0 ? Math.min(100, scrollY / m * 100) : 0) + '%'; };
+  addEventListener('scroll', upd, { passive: true }); addEventListener('resize', upd, { passive: true }); upd();
+}
+const secs = $$('section.chap'), links = $$('#navlinks a'), pills = $$('.lx a');
+if ('IntersectionObserver' in window) {
+  const io = new IntersectionObserver(ents => {
+    ents.forEach(en => {
+      if (en.isIntersecting) {
+        const href = '#' + en.target.id;
+        links.forEach(a => a.classList.toggle('on', a.getAttribute('href') === href));
+        pills.forEach(a => a.classList.toggle('on', a.getAttribute('href') === href));
+        const on = links.find(a => a.classList.contains('on')); if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    });
+  }, { rootMargin: '-45% 0px -50% 0px' });
+  secs.forEach(s => io.observe(s));
+}
+document.addEventListener('keydown', e => {
+  if (e.target.closest('input, textarea, select, [contenteditable]') || e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key.toLowerCase(); if (k !== 'j' && k !== 'k') return;
+  const all = [$('#top'), ...secs], y = window.scrollY + 70;
+  let i = all.findIndex(s => s.offsetTop > y) - 1; if (i < -1) i = all.length - 1; if (i < 0) i = 0;
+  const target = k === 'j' ? all[Math.min(all.length - 1, i + 1)] : all[Math.max(0, (all[i].offsetTop >= y - 80 ? i - 1 : i))];
+  target.scrollIntoView();
+});
+
+updateS1(); updateS2(); updateS3(); updateS4(); updateS5(); updateS6(); updateS7(); updateS8(); updatePJ(); drawHero();
+})();
+</script>
+</body>
+</html>

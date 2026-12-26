@@ -317,7 +317,7 @@ ul.bullets li + li { margin-top: 6px; }
       <div><b>Layer 1: Infrastructure</b>GPU cluster autoscaling, PagedAttention vLLM, vector stores &amp; telemetry.</div>
     </div>
     <div class="two">
-      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Total Server Memory Ceiling:} \quad M_{\text{VRAM}} = M_{\text{Weights}} + M_{\text{KV\_Cache}}(B, S) + M_{\text{Activations}} \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Proves why static weight size alone (`e.g. 16GB FP16`) fails to predict GPU OOM crashes once concurrent user KV caches surge!">Capacity Planning Constraint</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;GPU serving capacity limits depend jointly on model weights plus concurrent dynamic user KV caches.&rdquo;</em></div><div class="eq-run" id="run-sl1"></div></div>
+      <div class="eq" style="margin-top:0"><div class="m">\[ \text{Total Server Memory Ceiling:} \quad M_{\text{VRAM}} = M_{\text{Weights}} + M_{\text{KV\_Cache}}(B, S) + M_{\text{Activations}} \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Proves why static weight size alone (<code>e.g. 16GB FP16</code>) fails to predict GPU OOM crashes once concurrent user KV caches surge!">Capacity Planning Constraint</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;GPU serving capacity limits depend jointly on model weights plus concurrent dynamic user KV caches.&rdquo;</em></div><div class="eq-run" id="run-sl1"></div></div>
       <div class="eq" style="margin-top:0"><div class="m">\[ \text{Layer Ownership Separation:} \quad \text{Accuracy} \in L_2/L_3, \qquad \text{TTFT \&amp; Throughput} \in L_1/L_2 \]</div><div class="read"><b>Read it as:</b> <span class="tip" tabindex="0" data-tip="Assigns semantic hallucinations systematically to context/adaptation teams and tail latency spikes cleanly to continuous serving infra teams!">Clean Debugging Boundary</span>.</div><div class="eq-say"><b>Say it</b><em>&ldquo;Separate quality failures in context and alignment layers cleanly from infrastructure batching bottlenecks.&rdquo;</em></div><div class="eq-run" id="run-sl2"></div></div>
     </div>
     <div class="two">
@@ -777,6 +777,70 @@ lora_w = 4 * L * (2 * d * r)                       # 16,777,216 params
 print(f"KV/tok={kv_bytes_tok//1024}KB | 16x8K={kv_gb_16x8k:.1f}GB | LoRA Ratio={full_w/lora_w:.1f}x")
 # Exact verified output: KV/tok=128KB | 16x8K=16.0GB | LoRA Ratio=128.0x!</code></pre>
   </div>
+  <div class="wrap" style="margin-top:32px">
+    <div class="tag">Extended Systems Architecture &middot; Model Engineering</div>
+    <h2>KV-Cache Memory Scaling, Roofline Decode Bottlenecks &amp; AWQ vs. RAG Specialization</h2>
+    <div class="prose">
+      <p>Architecting production inference clusters requires shifting mental focus away from pure parameter weight counts toward <strong>dynamic KV-cache memory saturation</strong> and <strong>memory-bandwidth decode ceilings</strong>. During Transformer autoregressive token generation, computing each newly decoded token must read EVERY parameter tensor plus every cached historical Key and Value tensor across all batch queries \(B\) and context sequence positions \(S\) from HBM into tensor-core SRAM. Formally, standard Multi-Head Attention allocates \(M_{\mathrm{KV}}(B, S) = 2 \cdot B \cdot S \cdot L \cdot n_{\mathrm{kv}} \cdot d_{\mathrm{head}} \cdot b_{\mathrm{dtype}}\) bytes: even for an \(8\text{B}\) model with \(L=32\) layers, \(n_{\mathrm{head}} = 32\) (\(d_{\mathrm{head}}=128\)), storing FP16 ungrouped keys and values requires \(2 \times 32 \times 4{,}096 \times 2 = 524\text{ KB/token}\)—meaning just \(16\) concurrent \(8{,}192\)-token requests under ungrouped attention or large \(32\text{K}\) enterprise windows consume \(16\text{–}68\text{ GB}\) strictly for KV state alone! Introducing <strong>Grouped-Query Attention (GQA, grouping \(4:1\) or \(8:1\) heads cleanly)</strong> cuts per-token cache pressure directly down to \(128\text{ KB/token}\) (\(16.0\text{ GB}\) for \(16 \times 8\text{K}\) sessions), while PagedAttention eliminates external heap fragmentation across concurrent virtual block tables.</p>
+      <p>Equally decisive in inference economics is comparing <strong>compute-bound Prefill</strong> against <strong>memory-bandwidth-bound Token Decode</strong> under Williams' Roofline Model. Evaluating arithmetic intensity \(\mathcal{I} = \frac{\mathrm{FLOPs}}{\mathrm{Bytes\;Read}}\): processing \(N_{\mathrm{prompt}} = 4{,}096\) input prompt tokens in parallel multiplies matrices of size \([4096, d] \times [d, d_{\mathrm{ff}}]\), achieving \(\mathcal{I} \approx 4{,}096\) FLOPs/byte—saturating NVIDIA H100 FP8/BF16 Tensor Cores cleanly (\(\mathcal{I} \gg \mathcal{I}_{\mathrm{ridge}} \approx 295\) FLOPs/byte). Conversely, generating token \(t+1\) at batch size \(B = 1\) loads full weight tensor \(\mathbf{W}\) once per scalar vector multiply (\(\mathcal{I} \approx 1\)), pinning generation throughput strictly to DRAM HBM bandwidth ceiling \(\mathrm{BW}_{\mathrm{HBM}} / M_{\mathrm{weights}}\)! Consequently, compressing \(70\text{B}\) weights from \(\text{FP16}\) (\(140\text{ GB}\)) cleanly down to \(\text{INT4}\) (\(35\text{ GB}\)) multiplies single-stream decode speed by \(4\times\), while speculative draft-verify batching (\(K=4\) parallel draft checks verified in one target forward pass) elevates arithmetic intensity directly toward compute efficiency.</p>
+
+      <details class="how">
+      <summary>Worked Derivation — Build-vs-Buy Crossover Equilibrium, LoRA Parameter Compression &amp; AWQ Outlier Channel Protection</summary>
+      <p><strong>1. Exact Build-vs-Buy Monthly Breakeven Volume (\(V^*\) Billion Tokens):</strong> Let managed frontier API pricing equal \(c_{\mathrm{API}} = \$400\) per billion blended tokens, while self-hosted private GPU VPC hardware reserves cluster leasing \(F_{\mathrm{GPU}} = \$4{,}500/\text{mo}\) plus engineering SRE/MLOps maintenance allocation \(F_{\mathrm{ops}} = \$3{,}500/\text{mo}\) (\(F_{\mathrm{tot}} = \$8{,}000/\text{mo}\)). Solving linear breakeven \(c_{\mathrm{API}} V^* = F_{\mathrm{GPU}} + F_{\mathrm{ops}}\) determines exact switching scale:
+<div style="overflow-x:auto;max-width:100%">\[V^* = \frac{4{,}500 + 3{,}500}{400} = 20.0\text{ Billion Tokens / Month}.\]</div>
+      Below \(15\text{B}\) monthly tokens (\(c_{\mathrm{API}} = \$6{,}000 &lt; \$8{,}000\)), calling managed cloud APIs saves \(\$2{,}000/\text{mo}\) AND avoids provisioning/pager maintenance cleanly; once sustained volume reaches \(30\text{B}\) tokens/mo (\(c_{\mathrm{API}} = \$12{,}000 &gt; \$8{,}000\)), self-hosted vLLM/SGLang VPC clusters deliver strict positive margin returns plus zero third-party data retention.</p>
+      <p><strong>2. LoRA Rank Compression Ratio Formula:</strong> In a 32-layer Transformer (\(d = 4{,}096\)) adapting four attention projections (\(\mathbf{W}_Q, \mathbf{W}_K, \mathbf{W}_V, \mathbf{W}_O\)) via rank-\(r\) adapters \(\Delta\mathbf{W} = \mathbf{B}\mathbf{A}\) with \(\mathbf{A}\in\mathbb{R}^{r\times d}\), \(\mathbf{B}\in\mathbb{R}^{d\times r}\) (\(r=16\)):
+<div style="overflow-x:auto;max-width:100%">\[\text{Compression Ratio} = \frac{d^2}{2 \cdot r \cdot d} = \frac{d}{2r} = \frac{4{,}096}{32} = \mathbf{128.0\times},\]</div>
+      shrinking active trainable optimizer parameters from \(2.15\text{B}\) cleanly down to \(16.78\text{M}\) (\(&lt;1\%\) weights)—cutting optimizer VRAM \(\approx 30\times\) while allowing multi-tenant per-customer hot-swapped adapter serving atop one frozen base tensor!</p>
+      <p><strong>3. Activation-Aware Weight Quantization (AWQ) Outlier Salience Derivation:</strong> Naive 4-bit Round-To-Nearest (RTN) clipping distorts strict JSON formatting (\(99\% \to 84\%\)) because \(\sim 0.1\%\text{–}1\%\) systematically large hidden activation channels amplify minor weight rounding errors \(|\Delta w \cdot x_j|\). AWQ (Lin et al., 2023) rescales salient weight rows \(\mathbf{W}' = \mathbf{W}\operatorname{diag}(\mathbf{s})\) and inverse activations \(\mathbf{x}' = \operatorname{diag}(\mathbf{s})^{-1}\mathbf{x}\) where scale \(s_j \propto (\frac{1}{n}\sum |x_j|)^\alpha\) preserves exact dynamic precision across critical salient channels without mixed-precision hardware dequantization branching.</p>
+      </details>
+
+      <h3>Adaptation Ladder Routing (Prompt &rarr; RAG &rarr; LoRA) &amp; Vendor Gateway Portability</h3>
+      <div class="tbl-wrap"><table class="hand">
+        <thead><tr><th>Engineering Choice</th><th>Knowledge Mutable / Dynamic?</th><th>Behavioral Style / JSON Strict?</th><th>Latency &amp; VRAM Impact</th><th>Common Anti-Pattern Failure</th></tr></thead>
+        <tbody>
+          <tr><td>Pure In-Context Few-Shot Prompting</td><td>Only short session attachments</td><td>Fragile above \(30+\) schema constraints</td><td>Zero GPU ops; high per-turn prefill cost</td><td>Stuffing \(20\text{K}\) redundant instructions repeatedly</td></tr>
+          <tr><td>Vector + Hybrid BM25 RAG Index</td><td>Ideal (real-time corpus mutations)</td><td>Moderate (needs citation grounding)</td><td>\(\sim 35\text{ ms}\) HNSW lookup + short top-\(5\) chunks</td><td>Attempting SFT weight tuning for dynamic HR policies</td></tr>
+          <tr><td>Task-Specific LoRA SFT (\(r=16\))</td><td>Poor (\(35\%\) unseen fact memorization)</td><td>Outstanding (\(99\%+\) syntax adherence)</td><td>Multi-tenant hot adapter (\(&lt;32\text{ MB}\)/tenant)</td><td>Over-tuning small specialist destroying zero-shot IQ</td></tr>
+          <tr><td>Hybrid Tiered RAG + LoRA \(8\text{B}\)</td><td>Dynamic via fresh RAG context</td><td>Strict via distilled specialist weights</td><td>\(25\times\) cheaper, \(8.7\times\) faster vs frontier API</td><td>Missing vendor-agnostic fallback LLM gateway router</td></tr>
+        </tbody>
+      </table></div>
+      <p>Never hard-code single-provider proprietary SDK endpoints deep inside application handlers: interposing a standardized <strong>OpenAI-Compatible LLM Gateway Router</strong> enforces unified schema validation, semantic response caching, shadow A/B parity logging, and deterministic automatic failover to alternate open-weight VPC replicas whenever upstream API outages or silent pricing shifts occur cleanly.</p>
+      <h3>End-to-End Inference Cluster Sizing: Continuous Batching, Prefix Sharing &amp; Distillation Specs</h3>
+      <p>Translating GPU memory bounds and AWQ quantization insights into production cluster topologies requires sizing concurrency limits jointly across prompt lengths, output burst tails, and specialization accuracy guarantees. Naive static request batching pads all active requests cleanly out to the single longest output inside the minibatch—wasting \(60\%\text{–}80\%\) of Tensor Core capacity waiting for one rambling generation to emit EOS while finished \(50\)-token JSON responses sit idle!</p>
+      <p><strong>1. Iteration-Level Continuous Batching &amp; PagedAttention Block Allocation:</strong> Modern serving engines (<code>Orca</code> / <code>vLLM</code> / <code>SGLang RadixAttention</code>) schedule batch membership strictly at individual forward-step iteration boundaries: the instant request \(i\) emits an End-of-Sequence token, its KV cache pages free immediately back into physical VRAM pools and a queued request seamlessly steps into the open compute slot! Simultaneously, mapping logical sequence KV blocks onto non-contiguous \(16\)-token physical GPU pages slashes pre-allocated external memory waste from \(\approx 60\%\) cleanly down below \(&lt;4\%\), while Radix-Tree Prefix Caching shares read-only physical KV blocks across concurrent sessions querying identical system instructions or RAG source chunks—doubling or tripling real warehouse serving throughput on identical GPU silicon cleanly.</p>
+      <p><strong>2. Synthetic Knowledge Distillation: Turning \(400\text{B}\) Teachers Into Fast \(8\text{B}\) VPC Specialists:</strong> Why does well-executed domain fine-tuning beat massive frontier generalist APIs cleanly across strict extraction tasks (<code>94.5%</code> at <code>$0.20/1M</code> vs. <code>91.2%</code> at <code>$5.00/1M</code>)? Frontier models allocate capacity across hundreds of global languages, mathematical Olympiad logic, and poetry; narrow enterprise schemas (invoice line extraction, triage classification, SQL table dialect translation) need deep memorization strictly of domain conventions paired with rigid JSON formatting. Generating \(5{,}000\text{–}20{,}000\) high-confidence teacher rationales verified by downstream unit tests or deterministic validators—filtering out noisy synthetic generations prior to training—distills domain performance onto an INT4/FP8 quantized \(8\text{B}\) LoRA specialist fitting comfortably on a single H100/L40S node (\(25\times\) cheaper per token, \(8\times\text{–}10\times\) lower latency, strictly zero external cloud data leakage!).</p>
+      <p><strong>3. Hardware Compute-to-Memory Sizing Heuristic (\(O(\text{Batch} \times \text{KV}) + M_{\mathrm{W}}\)):</strong> Before signing reserved cloud GPU cluster contracts, calculate peak concurrent memory headroom under \(99\text{th}\)-percentile long contexts: reserve static quantized model weights \(M_{\mathrm{weights}}\) + CUDA graph/activation workspace buffer (\(\sim 10\%\text{–}15\%\) GPU VRAM) FIRST, then divide strictly remaining free HBM bytes cleanly by per-token GQA KV footprint (\(128\text{ KB/tok}\) or compressed FP8 KV \(64\text{ KB/tok}\)) to derive hard max concurrent tokens \(S_{\mathrm{total}}\) guaranteeing zero mid-spike OOM eviction storms during traffic surges.</p>
+      <div class="tbl-wrap"><table class="hand">
+        <thead><tr><th>Infrastructure / Serving Hazard</th><th>Production Symptom</th><th>Roofline / Memory Root Cause</th><th>Verified System Mitigation</th></tr></thead>
+        <tbody>
+          <tr><td>Static Padding Request Batching</td><td>Throughput stalls \(\sim 3\times\) below spec</td><td>Short JSON replies block behind long prose tail</td><td>vLLM iteration-level continuous batching + Paged KV</td></tr>
+          <tr><td>Contiguous Fixed-Max Pre-Alloc KV</td><td>GPU OOM crash @ merely \(B=8\) users</td><td>Reserves \(S_{\max}\) per slot wasting \(>60\%\) HBM</td><td>\(16\)-token paged virtual blocks + FP8 KV compress</td></tr>
+          <tr><td>Naive 4-bit RTN Weight Rounding</td><td>Schema JSON breaks (\(99\% \to 84\%\))</td><td>Top \(1\%\) salient activation outliers clip violently</td><td>AWQ per-channel scaling preserves salient pathways</td></tr>
+          <tr><td>Multi-Tenant Adapter Cold Swap</td><td>Tail latency spikes \(>4\text{ s}\) per customer</td><td>Separate full base model copies swap VRAM</td><td>Punica / S-LoRA fused batch kernels over 1 base tensor</td></tr>
+        </tbody>
+      </table></div>
+      <p>With hardware stack boundaries, quantization safety tolerances, and continuous serving efficiency firmly established, <strong>Chapter <code>11.3</code></strong> next isolates how automated offline regression suites, LLM-as-a-Judge bias controls, and statistical power tests verify quality before any model variant ever touches live customer traffic.</p>
+
+<h3>Multi-GPU Parallelism Scaling (TP vs. PP), FP8 Calibration &amp; Speculative Decoding Proofs</h3>
+<p>When target open-weight Transformer architectures grow past single-GPU HBM memory capacity (\(70\text{B}\text{–}405\text{B}\) parameters across multi-node H100/B200 pods), cluster architects must select tensor partitioning strategies aligned strictly to physical interconnect bandwidths and real-time Time-Per-Output-Token (TPOT) SLA targets.</p>
+<p><strong>1. Tensor Parallelism (TP) vs. Pipeline Parallelism (PP) Communication Geometry:</strong> <strong>Tensor Parallelism (Megatron-LM column/row MLP + head slicing)</strong> partitions every weight matrix horizontally/vertically across \(K\) GPUs within one node, demanding two AllReduce collectives across fast NVLink/NVSwitch interconnects (\(900\text{ GB/s}\) bi-directional) inside EVERY Transformer layer (\(2L\) global barrier synchronizations per forward pass!). Consequently, TP cuts per-token decode latency almost linearly (\(\propto 1/K\)) inside an \(8\)-GPU NVLink server node, yet degrades catastrophically over slow cross-node Ethernet switches (\(&lt;50\text{ GB/s}\)). Conversely, <strong>Pipeline Parallelism</strong> assigns disjoint layer chunks sequentially across server nodes, transmitting merely thin activation vectors \([B, S, d]\) over point-to-point interconnects once per stage boundary (\(10\times\) lower network bandwidth!), expanding batch throughput horizontally while keeping single-stream latency slightly elevated due to micro-batch pipeline fill bubbles.</p>
+<p><strong>2. Lossless Exact Distribution Verification in Speculative Decoding (Leviathan et al., 2023):</strong> How can a lightweight \(1\text{B}\) draft model propose \(\gamma = 4\) future tokens cleanly without ever altering the statistical probability distribution \(p(x)\) of the \(70\text{B}\) target verifier? Execute ALL \(\gamma + 1\) target logits strictly in ONE parallel batched prefill-like forward pass (saturating Tensor Cores cheaply along the memory roofline!) and apply stochastic <strong>Speculative Rejection Sampling</strong> per draft index \(t = 1..\gamma\): accept draft token \(x_t\) unconditionally whenever target density exceeds draft density (\(p(x_t) \ge q(x_t)\)), otherwise accept with probability \(\frac{p(x_t)}{q(x_t)}\) and resample residual normalized positive difference \(\operatorname{norm}(\max(0, p - q))\) upon first rejection! Multiplying transition probabilities proves unconditionally that output distribution equals exact \(p(x)\) token-for-token with ZERO quality loss while doubling or tripling decode speed on structured JSON, code completion, and template summaries (\(\alpha_{\mathrm{accept}} \approx 0.70\text{–}0.85\)).</p>
+
+<details class="how">
+<summary>Worked Complexity &amp; Quantitative Calculation — FlashAttention SRAM Tiling vs. Speculative Speedup Multiplier</summary>
+<p><strong>1. FlashAttention HBM Bandwidth Reduction (\(O(N^2)\) to \(O(N)\) HBM Reads):</strong> Standard PyTorch self-attention writes intermediate \(N\times N\) matrices \(\mathbf{S} = \mathbf{Q}\mathbf{K}^\top\) and \(\mathbf{P} = \operatorname{softmax}(\mathbf{S})\) back to slow off-chip HBM memory (\(\mathrm{bandwidth} \approx 3.35\text{ TB/s}\) on H100) before reading them back for \(\mathbf{P}\mathbf{V}\) (\(4\times N^2\) slow memory hops!). FlashAttention-2/3 fuses query blocks \(\mathbf{Q}_i\) and streaming key/value tiles \(\mathbf{K}_j, \mathbf{V}_j\) inside fast on-chip \(19\text{ TB/s}\) SRAM via exact online running-max softmax rescaling—materializing ZERO \(N^2\) attention matrices in HBM and achieving \(\approx 3\times\text{–}5\times\) real wall-clock training &amp; prefill speedup across \(8\text{K–}128\text{K}\) document windows cleanly.</p>
+<p><strong>2. Analytical Expected Tokens-Per-Step Gain Under Speculative Acceptance \(\alpha\):</strong> Given draft acceptance probability \(\alpha \in (0, 1)\), draft window length \(\gamma\), and relative draft pass cost \(c = T_{\mathrm{draft}}/T_{\mathrm{target}} \ll 1\), expected accepted tokens per verification cycle equal \(\frac{1 - \alpha^{\gamma+1}}{1 - \alpha}\), giving analytical wall-clock throughput speedup
+<div style="overflow-x:auto;max-width:100%">\[\text{Speedup}(\alpha, \gamma, c) = \frac{1 - \alpha^{\gamma+1}}{(1 - \alpha)(1 + c\gamma)}.\]</div>
+With structured Enterprise Code/SQL completion (\(\alpha = 0.80\), \(\gamma = 4\), \(c = 0.05\)): numerator yields \((1 - 0.80^5)/(1 - 0.80) = 0.6723/0.20 = 3.36\) verified tokens per cycle at cost \(1.20\times \implies \mathbf{2.80\times}\) exact lossless inference speedup cleanly over single-token decoding!</p>
+</details>
+
+<p>Mastering roofline arithmetic, KV memory headroom constraints, quantization precision boundaries, and unified serving schedulers equips engineering architects directly to design reliable automated evaluation benchmarks and continuous regression safety harnesses examined next in <strong>Chapter <code>11.3</code></strong>.</p>
+<p>Evaluate equally two critical production architecture trade-offs governing multi-region resilience and fine-tuning lifecycle governance before finalizing enterprise model topologies. First examine <strong>Static Context KV-Cache Reuse vs. Dynamic Vector-RAG Top-\(K\) Assembly</strong>: whenever compliance teams maintain relatively stable domain policy manuals (\(30\text{K–}80\text{K}\) tokens) queried across thousands of daily agent decisions, pinning the entire normalized reference corpus inside Long-Context Vendor/Radix KV Caches guarantees zero chunk-boundary truncation errors cleanly while billed cached read tokens drop cost by \(80\%\text{–}90\%\); conversely, once multi-million-document dynamic catalogs mutate continuously per minute, hybrid sparse BM25 + dense bi-encoder + cross-encoder reranking pipelines remain indispensable cleanly to control prefill latency and prevent obsolete stale chunks from poisoning generations.</p>
+<p>Second enforce disciplined <strong>Base-Model Upgrade Replay Harnessing</strong> prior to deploying any distilled \(8\text{B}\) LoRA specialist or updated proprietary snapshot: verify backward behavioral regression across pinned production slices alongside inference-engine numerical equivalence (\(\text{FP16}\) baseline vs. \(\text{FP8}/\text{AWQ 4-bit}\) quantized schema JSON validation rates) inside isolated GPU shadow runs before shifting live load-balancer traffic cleanly across model gateways.</p>
+<p>Examine additionally how <strong>Mixture-of-Experts (MoE) Sparse Activation Sizing</strong> alters deployment VRAM-to-compute trade-offs fundamentally compared against dense Transformer checkpoints. Whereas a dense \(70\text{B}\) model executes \(140\text{ GFLOP}\) per single decoded token AND must stream \(35\text{–}140\text{ GB}\) parameter weights per forward pass, a sparse Mixtral-style \(8\times 22\text{B}\) (\(141\text{B}\) total / \(39\text{B}\) active) or DeepSeek MoE model evaluates strictly top-\(2\) routed expert feed-forward pathways per token—holding compute FLOPs constant at compact model speeds while requiring ALL experts' total parameters resident inside aggregated cluster HBM VRAM (\(M_{\mathrm{VRAM}} \ge M_{\mathrm{total\_experts}}\)). Consequently, MoE architectures lower Time-Per-Output-Token latency substantially at high batch utilization ONLY once NVLink node capacity accommodates the full parameter shard cleanly; forcing MoE weights over slow PCIe CPU offloading destroys decode speeds catastrophically via expert-swapping PCIe stalls.</p>
+    </div>
+  </div>
 </section>
 
 <!-- SECTION 10: SUMMARY, SELF-CHECK & REFERENCES -->
@@ -974,8 +1038,12 @@ function drawRoles() {
     bar(f1, f1.X(b[0]) - 16, f1.Y(b[1]), 32, Math.max(2, f1.Y(0) - f1.Y(b[1])), C.lda);
     txt(f1, b[2], f1.X(b[0]), f1.h - 6, C.ink, 'center', 'bottom', '7px ' + css('--f-mono'));
   });
-  const f2 = frame($('#am-tm-cv'), [0, 10], [0, 10], { l: 18, r: 18, t: 14, b: 14 });
-  txt(f2, `Role (${AM.r.toUpperCase()}): ${specs[0]}`, f2.pw / 2 + 12, f2.h / 2, C.a, 'center', 'middle', '700 8px ' + css('--f-mono'));
+  const f2 = frame($('#am-tm-cv'), [0, 10], [0, 10], { l: 18, r: 18, t: 16, b: 14 });
+  txt(f2, `Role (${AM.r.toUpperCase()}): ${specs[0]}`, f2.pw / 2 + 12, 13, C.a, 'center', 'middle', '700 7.5px ' + css('--f-mono'));
+  const fCols = [C.qda, C.lda, C.a];
+  specs[2].forEach((val, idx) => {
+    boxW(f2, f2.X(1.2), f2.Y(6.2 - idx * 1.7), (f2.X(9.0) - f2.X(1.2)) * (val / 100), 11, hexA(fCols[idx], 0.3), fCols[idx]);
+  });
   $('#am-foc').textContent = specs[0];
   $('#am-cst').textContent = specs[1];
   $('#am-say').textContent = `${specs[0]} -- Primary bottleneck: ${specs[1]}.`;
@@ -1013,8 +1081,11 @@ function drawSelection() {
   dot(f1, 5.0, 91.2, C.qda, 6);
   dot(f1, 0.9, 92.0, C.lda, 6);
   if (MS.ft) dot(f1, 0.2, 94.5, C.a, 8);
-  const f2 = frame($('#ms-fn-cv'), [0, 10], [0, 10], { l: 18, r: 18, t: 14, b: 14 });
-  txt(f2, `Winner: ${win}`, f2.pw / 2 + 12, f2.h / 2, C.a, 'center', 'middle', '700 8px ' + css('--f-mono'));
+  const f2 = frame($('#ms-fn-cv'), [0, 10], [0, 10], { l: 18, r: 18, t: 16, b: 14 });
+  txt(f2, `Selected: ${win}`, f2.pw / 2 + 12, 13, C.a, 'center', 'middle', '700 7.4px ' + css('--f-mono'));
+  boxW(f2, f2.X(1.0), f2.Y(5.6), f2.X(9.0) - f2.X(1.0), 16, hexA(C.muted, 0.16), C.muted);
+  boxW(f2, f2.X(1.0), f2.Y(5.6), (f2.X(9.0) - f2.X(1.0)) * (MS.ft ? 0.945 : (MS.prv ? 0.92 : 0.912)), 16, hexA(C.a, 0.32), C.a);
+  txt(f2, MS.ft ? 'Private VPC Distill ($0.20/1M)' : (MS.prv ? 'Private 70B VPC' : 'Public Cloud Frontier'), f2.X(5.0), f2.Y(2.2), C.a, 'center', 'middle', '7px ' + css('--f-mono'));
   $('#ms-win').textContent = win;
   $('#ms-sav').textContent = sav;
   $('#ms-say').textContent = `Applying Privacy=${MS.prv} & Distill=${MS.ft} selects ${win} cleanly off Private Pareto frontier!`;
@@ -1035,8 +1106,11 @@ function drawBvB() {
   curve(f1, [1, 10, 20, 30, 50].map(v => [v, v * 400]), C.qda, 2.5);
   line(f1, [f1.X(1), f1.Y(self)], [f1.X(50), f1.Y(self)], C.lda, 2.5);
   dot(f1, BB.v, Math.min(22000, api), C.ink, 5.5);
-  const f2 = frame($('#bb-ctl-cv'), [0, 10], [0, 10], { l: 18, r: 18, t: 14, b: 14 });
-  txt(f2, `At ${BB.v}B tok/mo: API=$${api.toLocaleString()} vs SelfHost=$${self.toLocaleString()}`, f2.pw / 2 + 12, f2.h / 2, selfWin ? C.lda : C.a, 'center', 'middle', '700 8px ' + css('--f-mono'));
+  const f2 = frame($('#bb-ctl-cv'), [0, 10], [0, 10], { l: 18, r: 18, t: 16, b: 14 });
+  txt(f2, `${BB.v}B/mo: API=$${api.toLocaleString()} vs Self=$${self.toLocaleString()}`, f2.pw / 2 + 12, 13, selfWin ? C.lda : C.a, 'center', 'middle', '700 7.4px ' + css('--f-mono'));
+  const maxB = Math.max(api, self, 1000);
+  boxW(f2, f2.X(1.2), f2.Y(5.8), (f2.X(8.8) - f2.X(1.2)) * (api / maxB), 12, hexA(C.qda, 0.3), C.qda);
+  boxW(f2, f2.X(1.2), f2.Y(3.4), (f2.X(8.8) - f2.X(1.2)) * (self / maxB), 12, hexA(C.lda, 0.3), C.lda);
   $('#bb-v-o').textContent = BB.v;
   $('#bb-rec').textContent = selfWin ? 'BUILD (Self-Host Wins!)' : 'BUY (Cloud API Cheaper!)';
   $('#bb-del').textContent = `$${del.toLocaleString()} / mo Saved`;
@@ -1057,7 +1131,10 @@ function drawAdapt() {
     bth: [AL.hyb ? 'Hybrid RAG + LoRA Specialist' : 'Un-grounded Prompt Only', AL.hyb ? 96 : 64, 'Combines fresh facts cleanly with tight JSON style!']
   }[AL.l];
   const f1 = frame($('#al-ld-cv'), [0, 10], [0, 10], { l: 18, r: 18, t: 20, b: 18 });
-  txt(f1, `Route: ${specs[0]}  ==>  ${specs[1]}% Acc`, f1.pw / 2 + 12, f1.h / 2, specs[1] > 80 ? C.a : C.qda, 'center', 'middle', '700 8px ' + css('--f-mono'));
+  txt(f1, `${specs[0]} -> ${specs[1]}% Acc`, f1.pw / 2 + 12, 14, specs[1] > 80 ? C.a : C.qda, 'center', 'middle', '700 7.5px ' + css('--f-mono'));
+  boxW(f1, f1.X(1.0), f1.Y(5.6), f1.X(9.0) - f1.X(1.0), 18, hexA(C.muted, 0.16), C.muted);
+  boxW(f1, f1.X(1.0), f1.Y(5.6), (f1.X(9.0) - f1.X(1.0)) * (specs[1] / 100), 18, hexA(specs[1] > 80 ? C.a : C.qda, 0.32), specs[1] > 80 ? C.a : C.qda);
+  txt(f1, `${specs[1]}% End-to-End Task Match`, f1.X(5.0), f1.Y(2.2), specs[1] > 80 ? C.a : C.qda, 'center', 'middle', '7px ' + css('--f-mono'));
   const f2 = frame($('#al-kn-cv'), [-0.5, 1.5], [0, 100], { l: 44, r: 12, t: 12, b: 22 });
   axes(f2, '', 'Fact Recall %', { nox: true, ny: 3 });
   bar(f2, f2.X(0) - 20, f2.Y(35), 40, Math.max(2, f2.Y(0) - f2.Y(35)), C.qda);
@@ -1086,8 +1163,10 @@ function drawHardware() {
     bar(f1, f1.X(b[0]) - 16, f1.Y(b[1]), 32, Math.max(2, f1.Y(0) - f1.Y(b[1])), i === 2 ? C.a : C.lda);
     txt(f1, b[2], f1.X(b[0]), f1.h - 6, C.ink, 'center', 'bottom', '7px ' + css('--f-mono'));
   });
-  const f2 = frame($('#hs-sp-cv'), [0, 10], [0, 10], { l: 18, r: 18, t: 14, b: 14 });
-  txt(f2, `70B Weights=${ram}GB  |  Bandwidth Speed = ${effTps} tok/s`, f2.pw / 2 + 12, f2.h / 2, C.a, 'center', 'middle', '700 8px ' + css('--f-mono'));
+  const f2 = frame($('#hs-sp-cv'), [0, 10], [0, 10], { l: 18, r: 18, t: 16, b: 14 });
+  txt(f2, `70B=${ram}GB  |  Decode=${effTps} tok/s`, f2.pw / 2 + 12, 13, C.a, 'center', 'middle', '700 7.5px ' + css('--f-mono'));
+  boxW(f2, f2.X(1.2), f2.Y(5.6), (f2.X(8.8) - f2.X(1.2)) * (ram / 140), 14, hexA(C.lda, 0.28), C.lda);
+  txt(f2, `${ram}GB VRAM Footprint`, f2.X(5.0), f2.Y(2.2), C.lda, 'center', 'middle', '7px ' + css('--f-mono'));
   $('#hs-tps').textContent = `${effTps} tok/s`;
   $('#hs-ram').textContent = `${ram} GB Weights`;
   $('#hs-say').textContent = `${HS.p.toUpperCase()} (${ram} GB) ${HS.spc ? '+ Speculative Draft' : ''} streams ~${effTps} tokens/sec lossless!`;
@@ -1108,8 +1187,13 @@ function drawLimits() {
   bar(f1, f1.X(1) - 20, f1.Y(jsn), 40, Math.max(2, f1.Y(70) - f1.Y(jsn)), LM.q === 'awq' ? C.a : C.qda);
   txt(f1, 'RTN 4b (84%)', f1.X(0), f1.h - 6, C.qda, 'center', 'bottom', '7px ' + css('--f-mono'));
   txt(f1, LM.q === 'awq' ? 'AWQ 4b (99.1%)' : 'Clipped(84%)', f1.X(1), f1.h - 6, C.a, 'center', 'bottom', '7px ' + css('--f-mono'));
-  const f2 = frame($('#lm-sw-cv'), [0, 10], [0, 10], { l: 18, r: 18, t: 14, b: 14 });
-  txt(f2, LM.por ? 'Gateway Portable: Hot-Swap Vendor in 0 Config Lines!' : 'Vendor SDK Locked-In: Outage Freezes System!', f2.pw / 2 + 12, f2.h / 2, LM.por ? C.a : C.qda, 'center', 'middle', '700 8px ' + css('--f-mono'));
+  const f2 = frame($('#lm-sw-cv'), [0, 10], [0, 10], { l: 18, r: 18, t: 16, b: 14 });
+  txt(f2, LM.por ? 'Gateway Portable: 0-Line Failover' : 'SDK Locked-In Single Vendor!', f2.pw / 2 + 12, 13, LM.por ? C.a : C.qda, 'center', 'middle', '700 7.4px ' + css('--f-mono'));
+  boxW(f2, f2.X(0.9), f2.Y(5.6), 44, 18, hexA(C.lda, 0.2), C.lda);
+  boxW(f2, f2.X(3.9), f2.Y(5.6), 44, 18, hexA(LM.por ? C.a : C.qda, 0.24), LM.por ? C.a : C.qda);
+  boxW(f2, f2.X(6.9), f2.Y(5.6), 44, 18, hexA(LM.por ? C.a : C.muted, 0.2), LM.por ? C.a : C.muted);
+  line(f2, [f2.X(2.7), f2.Y(4.7)], [f2.X(3.9), f2.Y(4.7)], C.ink, 1.5);
+  if (LM.por) line(f2, [f2.X(5.7), f2.Y(4.7)], [f2.X(6.9), f2.Y(4.7)], C.a, 1.8);
   $('#lm-jsn').textContent = `${jsn.toFixed(1)}% Valid`;
   $('#lm-lck').textContent = LM.por ? 'Zero-Rewrite Failover Ready' : 'Locked Into Single Vendor';
   $('#lm-say').textContent = `${LM.q.toUpperCase()} holds ${jsn.toFixed(1)}% strict JSON structure; Gateway=${LM.por ? 'Portable' : 'Locked-In'}.`;
