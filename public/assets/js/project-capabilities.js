@@ -482,7 +482,11 @@ class ProjectCapabilitiesExplorer {
 		const nextRelative = `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`;
 		const currentRelative = `${window.location.pathname}${window.location.search}${window.location.hash}`;
 		if (nextRelative !== currentRelative) {
-			window.history.pushState({ compare: selected }, "", nextRelative);
+			window.history.pushState(
+				{ ...(window.history.state || {}), compare: selected, inPageNav: true },
+				"",
+				nextRelative,
+			);
 		}
 	}
 
@@ -511,7 +515,7 @@ class ProjectCapabilitiesExplorer {
 				url.searchParams.delete("compare");
 			}
 			window.history.replaceState(
-				{ compare: valid },
+				{ ...(window.history.state || {}), compare: valid },
 				"",
 				`${url.pathname}${url.search}${url.hash}`,
 			);

@@ -50,7 +50,9 @@ export function createDisplayTitle(title) {
 }
 
 export function splitLabelText(label, maximumLength = 19) {
-	const words = String(label || "").split(" ").filter(Boolean);
+	const words = String(label || "")
+		.split(" ")
+		.filter(Boolean);
 	const lines = [];
 	let current = "";
 	for (const word of words) {
@@ -98,8 +100,9 @@ export function updateExplorerUrl(state, push = false) {
 		{
 			...(window.history.state || {}),
 			impactExplorer: true,
+			...(push ? { inPageNav: true } : {}),
 		},
 		"",
-		url,
+		`${url.pathname}${url.search}${url.hash}`,
 	);
 }

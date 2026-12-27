@@ -45,6 +45,25 @@ export default defineConfig({
 			updateHead: true,
 			updateBodyClass: false,
 			globalInstance: true,
+			loadOnIdle: false,
+			reloadScripts: false,
+			ignore: (rawUrl, context) => {
+				if (context?.el?.closest("[data-no-swup]")) return true;
+				const pathOnly = String(rawUrl || "").split(/[?#]/)[0];
+				if (/\.(?:html?|pdf|json|xml|txt|csv|png|jpe?g|webp|svg|woff2?|wasm|bin)$/i.test(pathOnly)) {
+					return true;
+				}
+				const normalized = pathOnly.endsWith("/") ? pathOnly : `${pathOnly}/`;
+				if (normalized.includes("/downloads/")) return true;
+				const lectureMatch = normalized.match(/^(?:\/projects)?\/lectures\/(.+)$/);
+				if (lectureMatch) {
+					const rest = lectureMatch[1] || "";
+					if (rest && rest !== "books/" && !rest.startsWith("books/")) {
+						return true;
+					}
+				}
+				return false;
+			},
 		}),
 		icon({
 			include: {

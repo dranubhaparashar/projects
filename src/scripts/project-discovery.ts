@@ -1,3 +1,4 @@
+import { updateHistoryQueryState } from "../utils/history-utils";
 import type {
 	ProjectDiscoveryData,
 	ProjectSearchSuggestion,
@@ -992,8 +993,7 @@ class ProjectDiscoveryController {
 		const href = `${next.pathname}${next.search}${next.hash}`;
 		const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
 		if (href === current) return;
-		if (mode === "push") window.history.pushState({}, "", href);
-		else window.history.replaceState({}, "", href);
+		updateHistoryQueryState(mode === "push" ? "push" : "replace", href);
 	}
 
 	optionalParam(url: URL, key: string, value: string) {
@@ -1187,7 +1187,10 @@ class ProjectDiscoveryController {
 
 let mountedController: ProjectDiscoveryController | null = null;
 
-export function mountProjectDiscovery(root: HTMLElement) {
+export function mountProjectDiscovery(
+	root: HTMLElement,
+): ProjectDiscoveryController {
+	if (mountedController?.root === root) return mountedController;
 	mountedController?.destroy();
 	mountedController = new ProjectDiscoveryController(root);
 	return mountedController;

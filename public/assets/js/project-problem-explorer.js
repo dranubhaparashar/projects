@@ -419,7 +419,11 @@ class ProjectProblemExplorer {
 			url.searchParams.delete("problemSearch");
 		}
 
-		window.history.replaceState({}, "", url);
+		window.history.replaceState(
+			{ ...(window.history.state || {}) },
+			"",
+			`${url.pathname}${url.search}${url.hash}`,
+		);
 	}
 
 	setOptionalParam(url, key, value) {
