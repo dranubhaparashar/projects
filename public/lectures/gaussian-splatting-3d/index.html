@@ -1,0 +1,1535 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Comprehensive research lecture on 3D Gaussian Splatting (3DGS): positive semi-definite R S S^T R^T 3D ellipsoid covariances, EWA projective Jacobian 2D splats, spherical harmonics view-dependence, GPU tile-based radix alpha-blending rasterisation, adaptive clone/split densification, Mip-Splatting and 2DGS surfels, and Python verification.">
+<style>html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>3D Gaussian Splatting</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+<style>
+:root {
+  --bg: #F3F5F6;
+  --surface: #FFFFFF;
+  --ink: #16202A;
+  --muted: #586572;
+  --line: #D6DCE1;
+  --soft: #E8ECEF;
+  --lda: #2747C9;
+  --qda: #BE2F48;
+  --cA: #0F8278;
+  --cB: #CF7F12;
+  --cC: #7848A4;
+  --lx: #2747C9;
+  --bad: #BE2F48;
+  --f-display: "STIX Two Text", Cambria, Georgia, "Times New Roman", serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+    --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+  --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 64px; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) var(--bg); }
+::-webkit-scrollbar { width: 12px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border-radius: 999px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+#progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cA), var(--lda)); z-index: 40; pointer-events: none; border-radius: 0 2px 2px 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.prose { max-width: 68ch; }
+.prose > * + * { margin-top: 0.9em; }
+p { margin: 0; }
+a { color: var(--lda); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--lda); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; line-height: 1.12; }
+h2 { font-size: clamp(1.85rem, 4vw, 2.7rem); }
+h3 { font-size: 1.32rem; margin-top: 2.2em; }
+em.term { font-family: var(--f-display); font-style: italic; font-size: 1.08em; }
+.a-c { color: var(--cA); } .b-c { color: var(--cB); }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.back { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.back:hover { color: var(--ink); background: var(--soft); }
+.brand { font-family: var(--f-display); font-weight: 600; font-size: 1.15rem; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.brand span { color: var(--muted); font-weight: 400; }
+.navlinks { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; }
+.navlinks::-webkit-scrollbar { display: none; }
+.navlinks a { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border-radius: 999px; }
+.navlinks a:hover { color: var(--ink); background: var(--soft); }
+.navlinks a.on { color: var(--ink); background: var(--soft); font-weight: 500; }
+.hero { padding-block: 56px 40px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 48px; align-items: center; }
+.hero-grid > * { min-width: 0; }
+.kicker { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.prereq-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.prereq-bar a { font-family: var(--f-mono); font-size: 0.76rem; text-decoration: none; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.prereq-bar a:hover { border-color: var(--lda); color: var(--ink); }
+.hero h1 { font-size: clamp(2.4rem, 5.8vw, 4.15rem); line-height: 1.02; margin-top: 14px; letter-spacing: -0.02em; }
+.hero .sub { font-family: var(--f-display); font-style: italic; font-size: 1.32rem; color: var(--muted); margin-top: 10px; }
+.hero .lead { margin-top: 20px; font-size: 1.1rem; max-width: 52ch; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 28px; border-top: 1px solid var(--line); }
+.facts div { padding: 12px 14px 0 0; }
+.facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+.facts dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 4px 0 0; font-size: 0.94rem; line-height: 1.4; }
+figure { margin: 0; }
+.plot { position: relative; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plot canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.plot.herofig { aspect-ratio: 1.45 / 1; cursor: pointer; }
+.plot.ar-16x10 { aspect-ratio: 16 / 10; }
+.plot.ar-3x1 { aspect-ratio: 3.1 / 1; }
+.plot.tallish { aspect-ratio: 2.2 / 1; }
+figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; line-height: 1.5; max-width: 72ch; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 500; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button { font: inherit; font-size: 0.82rem; border: 1px solid var(--line); background: var(--surface); color: var(--muted); padding: 4px 10px; border-radius: 999px; cursor: pointer; }
+.chips button[aria-pressed="true"] { border-color: var(--lda); color: var(--ink); background: color-mix(in srgb, var(--lda) 12%, var(--surface)); font-weight: 600; }
+section.chap { padding-block: 72px; border-top: 1px solid var(--line); }
+.tag { display: inline-flex; align-items: center; gap: 8px; font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; margin-bottom: 14px; color: var(--muted); }
+.tag::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
+.chap > .wrap > h2 + .prose { margin-top: 18px; }
+.block { margin-top: 30px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.two > * { min-width: 0; }
+.eq { margin-top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px 14px; max-width: 780px; }
+.eq .m { overflow-x: auto; overflow-y: hidden; font-size: 1.04rem; }
+.eq .read { font-size: 0.9rem; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq .read b { color: var(--ink); font-weight: 600; }
+.eq-say { font-size: 0.92rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq-say b { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cC); font-weight: 700; margin-right: 6px; }
+.eq-say em { font-family: var(--f-display); font-size: 1.04em; }
+.eq-run { font-size: 0.9rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; line-height: 1.75; overflow-wrap: anywhere; }
+.eq-run:empty { display: none; }
+.eq-run b:first-child { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cA); font-weight: 700; margin-right: 4px; }
+mjx-container[display="true"] { margin: 0.5em 0 !important; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+mjx-container:not([display="true"]) { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+mjx-container { color: var(--ink); }
+.tip { border-bottom: 1.5px dotted color-mix(in srgb, var(--lda) 65%, transparent); cursor: help; position: relative; outline: none; border-radius: 2px; }
+.tip:hover, .tip:focus { background: color-mix(in srgb, var(--lda) 10%, transparent); }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 9px); background: var(--ink); color: var(--bg); padding: 9px 12px; border-radius: 7px; font-size: 0.8rem; font-family: var(--f-mono); line-height: 1.55; font-weight: 400; white-space: pre-line; width: max-content; max-width: min(78vw, 360px); z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.22); pointer-events: none; }
+.ctrl { display: grid; gap: 4px; }
+.ctrl .top { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); gap: 8px; }
+.ctrl .top output { font-family: var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
+.btn { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 13px; border-radius: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.num { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 24px; margin-top: 24px; }
+.lab > * { min-width: 0; }
+.panel { display: grid; gap: 18px; align-content: start; }
+.panel h4 { margin: 0; font-size: 0.78rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.panel .grp { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.panel .grp:last-child { border-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; max-width: 100%; }
+table.hand td, table.hand th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.hand td.wrap, table.hand th.wrap { white-space: normal; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-size: 1.12rem; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.stat .k { font-size: 0.74rem; color: var(--muted); letter-spacing: 0.04em; }
+details.how { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 820px; }
+details.how summary { cursor: pointer; padding: 10px 14px; font-weight: 500; font-size: 0.93rem; list-style: none; display: flex; gap: 10px; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how summary::before { content: "+"; font-family: var(--f-mono); color: var(--cC); width: 12px; flex: none; }
+details.how[open] summary::before { content: "\2212"; }
+details.how > div { padding: 0 16px 14px 36px; font-size: 0.93rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; line-height: 1.6; }
+details.how > div > * { min-width: 0; }
+.codehdr { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; max-width: 860px; }
+.codehdr b { font-size: 0.82rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 14px 0 0; max-width: 860px; max-height: 520px; }
+.take { list-style: none; padding: 0; margin: 22px 0 0; display: grid; gap: 0; max-width: 820px; border-top: 1px solid var(--line); counter-reset: t; }
+.take li { padding: 14px 0 14px 40px; border-bottom: 1px solid var(--line); font-size: 1.02rem; position: relative; counter-increment: t; }
+.take li::before { content: counter(t); position: absolute; left: 0; top: 14px; font-family: var(--f-mono); font-size: 0.8rem; width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; color: var(--muted); background: var(--surface); }
+details.q { border-bottom: 1px solid var(--line); padding: 14px 0; max-width: 820px; }
+details.q summary { cursor: pointer; font-weight: 500; list-style: none; display: flex; gap: 12px; }
+details.q summary::-webkit-details-marker { display: none; }
+details.q summary::before { content: "+"; font-family: var(--f-mono); color: var(--muted); width: 14px; flex: none; }
+details.q[open] summary::before { content: "\2212"; }
+details.q p { margin-top: 8px; padding-left: 26px; color: var(--muted); }
+.refs { font-size: 0.92rem; padding-left: 1.2em; max-width: 820px; }
+.refs li + li { margin-top: 6px; }
+footer { padding-block: 32px 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+.lx { padding-block: 22px 26px; border-top: 1px solid var(--line); }
+.lx-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
+.lx-head b { font-size: 0.72rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--lx); font-weight: 600; }
+.lx-head span { font-size: 0.82rem; color: var(--muted); }
+.lx ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.lx a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.88rem; line-height: 1.3; transition: border-color .15s ease, background .15s ease; }
+.lx a:hover, .lx a:focus-visible { border-color: var(--lx); }
+.lx a.on { border-color: var(--lx); background: color-mix(in srgb, var(--lx) 8%, var(--surface)); }
+.lx i { font-style: normal; font-family: var(--f-mono); font-size: 0.7rem; font-weight: 500; color: var(--lx); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--lx) 13%, transparent); }
+@media (max-width: 920px) {
+  .hero-grid, .lab { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  body { font-size: 1rem; }
+  section.chap { padding-block: 52px; }
+  .two { grid-template-columns: minmax(0, 1fr); }
+  .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts div + div { border-left: 0; padding-left: 0; }
+  .brand span { display: none; }
+  .plot.herofig, .plot.tallish, .plot.ar-3x1 { aspect-ratio: 1.45 / 1; }
+  table.hand { font-size: 0.8rem; }
+}
+</style>
+</head>
+<body>
+
+<nav class="topbar" aria-label="Sections">
+  <div class="wrap">
+    <a class="back" href="../" aria-label="Back to all lectures">&larr; Lectures</a>
+    <a class="brand" href="#top">3D Gaussian Splatting <span>&middot; Ellipsoids, EWA &amp; Tile Raster</span></a>
+    <div class="navlinks" id="navlinks">
+      <a href="#anisotropic-ellipsoids">3D Covariances</a>
+      <a href="#ewa-affine-projection">EWA Projection</a>
+      <a href="#worked">By hand (EWA &amp; SH)</a>
+      <a href="#spherical-harmonics-color">Spherical Harmonics</a>
+      <a href="#tile-rasterization-alpha">Tile Radix Raster</a>
+      <a href="#adaptive-densification">Clone &amp; Split</a>
+      <a href="#dynamic-4d-2dgs-compress">2DGS, 4D &amp; Compact</a>
+      <a href="#limitations">Spikes, Pop &amp; Limits</a>
+      <a href="#project">3DGS Lab &amp; Python</a>
+      <a href="#summary">Summary</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker">Part XIII &middot; Advanced Computer Vision &middot; Chapter 13.18</div>
+      <h1>3D Gaussian Splatting</h1>
+      <div class="sub">Anisotropic covariance ellipsoids, projective EWA splats, spherical harmonics, tile radix sorting, and adaptive densification</div>
+      <p class="lead">Continuous NeRFs (<a href="../neural-radiance-fields/">Ch. 13.17</a>) deliver crisp novel views yet crawl during backward pixel ray marching (<code>hundreds of neural MLP calls per screen pixel</code>!). Kerbl et al. (SIGGRAPH 2023, <em class="term">3D Gaussian Splatting</em>) united the continuous differentiable alpha-blending optics of NeRF cleanly with lightning-fast forward GPU <strong>rasterization</strong>: replace black-box neural weights completely with millions of explicitly positioned anisotropic 3D Gaussian blobs radiating view-dependent Spherical Harmonic colors directly into sorted screen tiles at <code>120+ FPS @ 1080p</code>!</p>
+      <div class="prereq-bar">
+        <a href="../linear-algebra/">0.2 Linear Algebra</a>
+        <a href="../classical-vision/">2.4b Image Formation</a>
+        <a href="../depth-estimation-stereo-vision/">13.15 Stereo Depth</a>
+        <a href="../point-clouds-pointnet/">13.16 Point Clouds</a>
+        <a href="../neural-radiance-fields/">13.17 NeRF</a>
+      </div>
+      <dl class="facts">
+        <div><dt>PSD Covariance</dt><dd>Decomposing R S S^T R^T keeps 3x3 ellipsoid matrices positive definite.</dd></div>
+        <div><dt>Tile Radix Raster</dt><dd>Sorts splats by 16x16 tiles globally bypassing ray marching completely.</dd></div>
+        <div><dt>Live Density Ctrl</dt><dd>Clones holes and splits blurry blobs purely by screen position gradients.</dd></div>
+      </dl>
+    </div>
+    <figure>
+      <div class="plot herofig"><canvas id="hero-cv" aria-label="Interactive 3D Gaussian Splatting diagram toggling anisotropic R S S^T R^T ellipsoids, EWA screen projection, Spherical Harmonics, and Adaptive Clone/Split Densification"></canvas></div>
+      <figcaption id="hero-cap"></figcaption>
+      <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:12px;">
+        <div class="seg" role="group" aria-label="3DGS mechanism view">
+          <button type="button" data-hm="ellip" aria-pressed="true">3D Ellipsoids</button>
+          <button type="button" data-hm="ewa" aria-pressed="false">EWA 2D Splat</button>
+          <button type="button" data-hm="tile" aria-pressed="false">Tile Radix Sort</button>
+          <button type="button" data-hm="dens" aria-pressed="false">Clone vs Split</button>
+        </div>
+        <button type="button" class="btn" id="hero-step">Toggle Needle Spike / Popping Glitch</button>
+      </div>
+    </figure>
+  </div>
+</header>
+
+<main>
+<!-- SECTION 1: ANISOTROPIC 3D ELLIPSOIDS & PSD FACTORISATION -->
+<section class="chap" id="anisotropic-ellipsoids">
+  <div class="wrap">
+    <div class="tag">Section 1 &middot; Differentiable Explicit Primitives: 3D Covariance Parameterisation</div>
+    <h2>Anisotropic 3D Gaussian primitives and why gradient descent demands R S S^T R^T</h2>
+    <div class="prose">
+      <p>Notice what separated early discrete point-cloud splatting from crisp volumetric radiance fields (<a href="../neural-radiance-fields/">Ch. 13.17</a>): round isotropic point disks look jagged and hole-ridden like confetti whenever cameras walk close onto flat painted walls, whereas continuous ray marching melts every single empty space query cleanly through expensive neural weights! Kerbl et al. (SIGGRAPH 2023) captured the exact physical sweet spot cleanly: parameterize every scene strictly with a learnable set of \(M \approx 10^6\text{–}5\times 10^6\) continuous <span class="tip" tabindex="0" data-tip="Anisotropic 3D Gaussian Splat models local volumetric matter cleanly around centroid mu via symmetric positive semi-definite covariance ellipsoid Sigma, squeezing flat along walls like pancake discs and stretching narrowly along powerlines or grass blades.">Anisotropic 3D Gaussians</span> centered at physical 3D position \(\boldsymbol{\mu}_k \in \mathbb{R}^3\), carrying scalar sigmoid opacity \(\alpha_k \in (0, 1)\), directional Spherical Harmonic color coefficients, and a symmetric \(3\times 3\) world covariance matrix \(\boldsymbol{\Sigma}_k \in \mathbb{R}^{3\times 3}\) stretching and rotating tightly onto local brick facets, curved chairs, and needle-thin cable wires!</p>
+      <p>Yet pause immediately before hand-optimizing raw symmetric matrix elements \(\Sigma_{ij}\) directly inside Adam gradient updates! Why? Because valid 3D Gaussian ellipsoids require strictly <strong>Positive Semi-Definite (PSD) covariances</strong> (\(\mathbf{v}^\top \boldsymbol{\Sigma} \mathbf{v} \ge 0\)) with real non-negative radii! Naive elementwise gradient steps effortlessly break triangle inequalities (<code>creating complex imaginary determinants or degenerate flipped zero eigenvalues crashing GPU matrix inversion instantly!</code>). <span class="tip" tabindex="0" data-tip="Quaternion-Scale Factorisation parameterizes covariance explicitly via positive exponential scale diagonal matrix S = diag(exp(s)) and orthogonal unit quaternion rotation matrix R(q), forming Sigma = R S S^T R^T which guarantees strict positive semi-definiteness throughout unconstrained Adam training!">Quaternion-Scale Factorisation</span> solves matrix admissibility identically to optimizing explicit oriented mechanical parts: store a clean unconstrained 3-D log-scale vector \(\mathbf{s} = (s_x, s_y, s_z)\) exponentiated smoothly to \(S = \operatorname{diag}(e^{s_x}, e^{s_y}, e^{s_z})\) alongside a 4-D unit rotation quaternion \(\mathbf{q} \in \mathbb{R}^4\) normalized onto \(SO(3)\) rotation matrix \(\mathbf{R}(\mathbf{q})\), synthesizing \(\boldsymbol{\Sigma} = \mathbf{R} \mathbf{S} \mathbf{S}^\top \mathbf{R}^\top\) guaranteed algebraically positive definite forever!</p>
+      <p>Notice an important initialization safeguard concerning log-scale parameterization \(\mathbf{s} = (s_x, s_y, s_z)\): rather than optimizing raw Euclidean scale numbers directly (<code>where a reckless Adam momentum overshoot past 0.0 instantly throws negative axis widths!</code>), storing log-scales passes unconstrained gradients cleanly through smooth positive exponential map \(\sigma_a = \exp(s_a) &gt; 0\)! Simultaneously, normalizing unconstrained quaternion entries \(\mathbf{q} \in \mathbb{R}^4\) right ahead of rotation assembly (<code>with explicit inverse-norm derivative coupling during backprop!</code>) guarantees exact orthogonal rotation columns without accumulating floating-point shear over hundreds of thousands of gradient iterations cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ G(\mathbf{x}) = \exp\!\left(-\frac{1}{2}(\mathbf{x} - \boldsymbol{\mu})^\top \boldsymbol{\Sigma}^{-1} (\mathbf{x} - \boldsymbol{\mu})\right), \qquad \boldsymbol{\Sigma} = \mathbf{R}(\mathbf{q})\,\mathbf{S}\mathbf{S}^\top \mathbf{R}(\mathbf{q})^\top \]</div>
+        <div class="read"><b>Read it as:</b> evaluating spatial Mahalanobis decay around mean \(\boldsymbol{\mu}\) with factorized rotation \(\mathbf{R}\) and scaling matrix \(\mathbf{S} = \operatorname{diag}(e^{s_x}, e^{s_y}, e^{s_z})\) enforces strict positive definiteness for every possible unconstrained gradient step!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Build each 3D covariance from an orthogonal quaternion rotation and exponentiated scale diagonal so ellipsoids never go indefinite.&rdquo;</em></div>
+        <div class="eq-run" id="run-s1a"></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \mathbf{R}(\mathbf{q}) = \begin{bmatrix} 1 - 2(y^2 + z^2) &amp; 2(xy - rz) &amp; 2(xz + ry) \\ 2(xy + rz) &amp; 1 - 2(x^2 + z^2) &amp; 2(yz - rx) \\ 2(xz - ry) &amp; 2(yz + rx) &amp; 1 - 2(x^2 + y^2) \end{bmatrix}, \qquad \hat{\mathbf{q}} = \frac{\mathbf{q}}{\|\mathbf{q}\|_2} \]</div>
+        <div class="read"><b>Read it as:</b> normalizing raw four-element quaternion vectors onto the 4D unit hypersphere constructs smooth orthogonal \(3\times 3\) rotation matrices free from gimbal-lock singularities!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Normalize unconstrained 4D quaternions onto unit length to generate singularity-free 3D ellipsoid rotation matrices.&rdquo;</em></div>
+        <div class="eq-run" id="run-s1b"></div>
+      </div>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{PSD Proof}: \quad \mathbf{v}^\top (\mathbf{R}\mathbf{S}\mathbf{S}^\top\mathbf{R}^\top)\mathbf{v} = \big\|\mathbf{S}^\top\mathbf{R}^\top\mathbf{v}\big\|_2^2 \ge 0 \quad \forall\,\mathbf{v} \in \mathbb{R}^3 \]</div>
+        <div class="read"><b>Read it as:</b> factoring covariance into Cholesky square root \(\mathbf{M} = \mathbf{R}\mathbf{S}\) converts quadratic form evaluation straight into a strict Euclidean squared norm (<code>always strictly non-negative!</code>).</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Multiplying rotation times scale creates a Cholesky root whose outer product quadratic form is trivially non-negative.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <details class="how">
+      <summary>Bootstrapping geometry cleanly from SfM sparse point clouds vs random noise clouds</summary>
+      <div>
+        <p>Where do initial Gaussian positions \(\{\boldsymbol{\mu}_k\}\) come from at Iteration 0? Running classical Structure-from-Motion (<em class="term">COLMAP</em>, Ch. 2.4c / Ch. 13.15) already emits crisp posed cameras plus a free <code>20k–100k</code> sparse 3D triangulated point skeleton! Initializing one isotropic Gaussian centered on each sparse COLMAP vertex with initial variance set strictly from mean squared distances to its three nearest COLMAP neighbors (<code>and opacity 0.1</code>) anchors coarse walls immediately in physical coordinates cleanly, whereas random uniform fog initialization converges noticeably worse (<code>requiring denser densification passes and risking floater blooms!</code>). When COLMAP points fail on flat surfaces, dense depth priors (<code>DUSt3R / VGGT</code> or <code>InstantSplat</code>) seed dense initial pixels cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Why anisotropic ellipsoids crush round points cleanly on sharp corners and walls</summary>
+      <div>
+        <p>Notice geometrically how a flat painted plaster tabletop is approximated accurately by 3D splats: rather than spamming tens of thousands of tiny spheres packing every millimeter, merely a handful of ultra-thin, broad <strong>flattened pancake discs</strong> (<code>scale s = [0.40m, 0.40m, 0.002m]</code> aligned tangentially with the tabletop normal!) blanket gigantic clean planes effortlessly using zero stairstep jagging! Simultaneously, elongated skinny needles (<code>s = [0.003m, 0.003m, 0.25m]</code>) model window bars and leaves natively.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="cv-s1a" aria-label="Interactive rotated 2D/3D anisotropic covariance ellipse cross section rotating cleanly via quaternion angle"></canvas></div><figcaption>Rotated Covariance Ellipsoid: drag rotation angle and scale ratio \(s_x / s_y\) to orient stretched planar discs vs skinny wire needles seamlessly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="cv-s1b" aria-label="Mahalanobis intensity falloff Gaussian cross section curves across minor vs major ellipsoid axes"></canvas></div><figcaption>Directional Falloff Profiles: slicing along major vs minor axes preserves crisp narrow silhouettes across thin edges without blurry bleeds.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s1-ang">Rotation angle \(\theta\) (deg)</label><output id="s1-ang-o"></output></div><input type="range" id="s1-ang" min="-90" max="90" step="10" value="30"></div>
+        <div class="ctrl"><div class="top"><label for="s1-sx">Major scale \(s_x\)</label><output id="s1-sx-o"></output></div><input type="range" id="s1-sx" min="0.5" max="3.0" step="0.25" value="2.0"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s1-sigxx"></div><div class="k">Cov Diagonal Sigma_xx</div></div>
+          <div class="stat"><div class="v" id="s1-eig"></div><div class="k">Min / Max Radius^2</div></div>
+        </div>
+        <p class="note" id="s1-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 2: PROJECTIVE EWA SPLATTING & JACOBIAN 2D PROJECTION -->
+<section class="chap" id="ewa-affine-projection">
+  <div class="wrap">
+    <div class="tag">Section 2 &middot; Mapping 3D Covariance Onto 2D Image Pixels: EWA Splatting</div>
+    <h2>Projective EWA affine Jacobians: transforming 3D ellipsoids cleanly to 2D screen splats</h2>
+    <div class="prose">
+      <p>How do millions of angled 3D covariance blobs standing inside camera coordinates transform algebraically onto crisp 2D pixels inside a rasterizer without tracing single rays through all volumes? Notice the nonlinear hurdle: projecting points through a pinhole perspective camera (<a href="../classical-vision/">Ch. 2.4b</a>, dividing by depth \(z = t_z\): \(u = f_x \frac{t_x}{t_z} + c_x\)) is strictly <em>nonlinear</em>, meaning a perfect 3D ellipsoid strictly warps slightly into a curved non-Gaussian kidney shape across extreme wide-angle fisheye lenses! Zwicker et al. (<em class="term">EWA Splatting</em>, IEEE TVCG 2001) solved perspective projection analytically via a clean first-order local <span class="tip" tabindex="0" data-tip="EWA Affine Projection Jacobian approximates nonlinear pinhole perspective division linearly around each Gaussian mean mu using partial Jacobian derivatives J = d(pinhole)/d(cam_xyz), mapping 3D covariance analytically to 2D pixel covariance Sigma' = J W Sigma W^T J^T.">Affine Projective Jacobian Approximation</span>!</p>
+      <p>Track the exact two-step matrix chain inside screen space: first rotate world covariance \(\boldsymbol{\Sigma}\) into current camera view coordinates using extrinsics viewing matrix \(\mathbf{W} \in SO(3)\) (<code>transforming Gaussian mean to camera coordinates t = (tx, ty, tz)^T</code>); second linearize perspective division neatly around \(\mathbf{t}\) via its explicit \(2\times 3\) analytical Jacobian matrix \(\mathbf{J}\), sandwiching \(\boldsymbol{\Sigma}' = \mathbf{J} \mathbf{W} \boldsymbol{\Sigma} \mathbf{W}^\top \mathbf{J}^\top\) (<code>dropping depth row/column cleanly to yield exact 2x2 pixel covariance!</code>); and finally append tiny constant isotropic anti-aliasing blur <code>0.3 I_2</code> (<code>low-pass EWA filter</code> guaranteeing even microscopic sub-pixel distant splats span strictly positive <code>&gt;= 1 pixel</code> footprints cleanly without vanishing into moir&eacute; sparkle aliasing!).</p>
+      <p>Examine how the rasterizer adjusts accumulated scalar opacity cleanly whenever EWA dilation widens tiny distant Gaussians: adding fixed screen-space variance matrix <code>0.3 I_2</code> (<code>low-pass reconstruction filter</code>) expands geometric area slightly while dampening pixel alpha amplitude mathematically proportionally via normalized Jacobian determinant ratio \(\sqrt{\det(\boldsymbol{\Sigma}'_{2\times 2}) / \det(\boldsymbol{\Sigma}'_{2\times 2} + 0.3\mathbf{I}_2)}\)! That simple conservative area normalization step (<code>introduced cleanly in Mip-Splatting / modern EWA rasterizers</code>) prevents blurred expanded distant triangles from appearing glowing overly dense or bright whenever cameras back far away across room doors cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \boldsymbol{\Sigma}'_{2\times 2} = \mathbf{J}\,\mathbf{W}\,\boldsymbol{\Sigma}\,\mathbf{W}^\top\,\mathbf{J}^\top, \qquad \mathbf{J} = \begin{bmatrix} \frac{f_x}{t_z} &amp; 0 &amp; -\frac{f_x t_x}{t_z^2} \\ 0 &amp; \frac{f_y}{t_z} &amp; -\frac{f_y t_y}{t_z^2} \end{bmatrix} \]</div>
+        <div class="read"><b>Read it as:</b> first-order Taylor Jacobian \(\mathbf{J}\) converts world camera-space covariance smoothly into explicit 2D pixel-space ellipse matrices (<code>whose off-diagonal skew terms automatically stretch tilted camera-edge blobs naturally toward perspective borders!</code>).</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Linearize pinhole perspective division with Jacobian J around each blob center to project 3D covariances cleanly to 2D pixel ellipses.&rdquo;</em></div>
+        <div class="eq-run" id="run-s2a"></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \boldsymbol{\Sigma}'_{\text{reg}} = \boldsymbol{\Sigma}'_{2\times 2} + 0.3\,\mathbf{I}_2, \qquad r_{\text{bbox}} = \left\lceil 3 \sqrt{\lambda_{\max}\!\big(\boldsymbol{\Sigma}'_{\text{reg}}\big)} \right\rceil \]</div>
+        <div class="read"><b>Read it as:</b> adding fixed screen variance <code>0.3 px^2</code> provides minimum pixel footprint support during early training while <code>3-sigma</code> largest-eigenvalue radius cleanly bounds exactly which <code>16x16</code> screen tiles each splat touches!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Add minor subpixel damping for raster stability and bound touched screen tiles with three times maximum standard deviation radius.&rdquo;</em></div>
+        <div class="eq-run" id="run-s2b"></div>
+      </div>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \frac{\partial \Sigma'_{ij}}{\partial \Sigma_{mn}} = (\mathbf{J}\mathbf{W})_{im}(\mathbf{J}\mathbf{W})_{jn} \implies \nabla_{\mathbf{q}}, \nabla_{\mathbf{s}} \text{ analytic backprop!} \]</div>
+        <div class="read"><b>Read it as:</b> exact analytic Jacobian matrix chains backpropagate screen pixel color errors smoothly straight through 2D conic inverses back down into 3D rotation quaternions \(\mathbf{q}\) and log-scales \(\mathbf{s}\) without heavy PyTorch autograd overhead!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Backpropagate rendered pixel errors analytically through the projective Jacobian straight into 3D rotations and scales.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <details class="how">
+      <summary>Why clipping wide off-axis coordinates t_x / t_z inside J stops gigantic off-frustum blowup spikes</summary>
+      <div>
+        <p>Inspect the third column of Jacobian \(\mathbf{J}\): \(J_{0,2} = -f_x \frac{t_x}{t_z^2}\)! What happens the instant a Gaussian splat drifts smoothly outward just outside left or right extreme camera angles where ratio \(|t_x / t_z| \gg 1\) (<code>say 10 degrees past 180-deg ultra-wide edge</code>)? Linear Jacobian approximation over-stretches projected 2D ellipses into monstrous <code>10,000-pixel</code> black smear sheets crossing the entire monitor! Consequently, the CUDA projection kernel clamps \((t_x/t_z, t_y/t_z)\) smoothly within tight safe field-of-view limits (<code>1.3 * tan(fov/2)</code>) inside \(\mathbf{J}\) and culls splats strictly behind camera guard plane \(t_z &lt; 0.2\text{ m}\).</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>EWA eigenvalue extraction: computing screen 3-sigma bounding square from exact 2x2 trace &amp; determinant</summary>
+      <div>
+        <p>Notice how fast CUDA threads size bounding rectangles for millions of projected \(2\times 2\) covariances without calling heavyweight QR solvers: given symmetric matrix \(\Sigma' = \begin{bmatrix} a &amp; b \\ b &amp; c \end{bmatrix}\), compute exact closed-form midpoint \(m = \frac{a+c}{2}\), determinant \(D = ac - b^2\), and eigenvalues identically in five multiply instructions: \(\lambda_{\max, \min} = m \pm \sqrt{\max\big(0.1,\; m^2 - D\big)}\). Three standard deviations (<code>covering 99.7% splat Gaussian energy!</code>) instantly yields conservative pixel bounding circle \(3\sqrt{\lambda_{\max}}\)!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="cv-s2a" aria-label="Perspective Jacobian stretching circular 3D blobs into tilted screen ellipses away from image optical center"></canvas></div><figcaption>EWA Perspective Stretch: moving off optical center (\(t_x / t_z\) offset) tilts projected screen covariance ellipses cleanly along perspective rays.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="cv-s2b" aria-label="Projected 2D covariance ellipse diameter decay cleanly obeying inverse distance 1/z camera scaling"></canvas></div><figcaption>Apparent Depth Size Shrink: doubling camera range \(t_z\) shrinks projected pixel radius inversely until reaching minimum <code>0.3</code> floor guard.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s2-tx">Lateral offset \(t_x\) (m)</label><output id="s2-tx-o"></output></div><input type="range" id="s2-tx" min="0.0" max="3.0" step="0.5" value="1.0"></div>
+        <div class="ctrl"><div class="top"><label for="s2-tz">Camera depth \(t_z\) (m)</label><output id="s2-tz-o"></output></div><input type="range" id="s2-tz" min="1.5" max="10.0" step="0.5" value="4.0"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s2-lmax"></div><div class="k">Screen Major Eigenval</div></div>
+          <div class="stat"><div class="v" id="s2-rad"></div><div class="k">3-sigma Tile Radius px</div></div>
+        </div>
+        <p class="note" id="s2-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3: WORKED HAND CALCULATIONS (COVARIANCE R S S^T R^T & EWA J) -->
+<section class="chap" id="worked">
+  <div class="wrap">
+    <div class="tag">Section 3 &middot; Exact Manual Matrix Trace: R S S^T R^T, Projective Jacobian J &amp; Alpha Sort</div>
+    <h2>By hand: constructing PSD 3D covariance, projecting EWA screen covariance, and compositing splats</h2>
+    <div class="prose">
+      <p>Let&rsquo;s compute an exact end-to-end 3D Gaussian projection chain by hand cleanly! Consider a stretched ellipsoid with scale factors \(\mathbf{s} = (2.0,\; 0.5,\; 0.5)\) rotated strictly around the Z-axis by \(\theta = 30^\circ\) (\(\cos 30^\circ = \frac{\sqrt{3}}{2} \approx 0.86603\), \(\sin 30^\circ = 0.5000\)). Squared diagonal scale variance matrix evaluates directly to \(\mathbf{S}\mathbf{S}^\top = \operatorname{diag}(4.0,\; 0.25,\; 0.25)\). Evaluating upper \(2\times 2\) block \(\boldsymbol{\Sigma}_{xy} = \mathbf{R}\mathbf{S}\mathbf{S}^\top\mathbf{R}^\top\) analytically gives: \(\Sigma_{xx} = 4.0\cos^2 30^\circ + 0.25\sin^2 30^\circ = 4.0(0.75) + 0.25(0.25) = \mathbf{3.0625}\), off-diagonal skew \(\Sigma_{xy} = (4.0 - 0.25)\sin 30^\circ \cos 30^\circ = 3.75 \times 0.43301 = \mathbf{1.6238}\), and vertical variance \(\Sigma_{yy} = 4.0(0.25) + 0.25(0.75) = \mathbf{1.1875}\) (<code>notice trace = 3.0625 + 1.1875 = 4.2500 === 4.0 + 0.25 conservation!</code>).</p>
+      <p>Second, project this ellipsoid directly onto a calibrated \(f = 800\text{ px}\) camera (<code>assuming identity world-cam rotation W=I</code>) standing at camera coordinates \(\mathbf{t} = (1.0,\; 0.5,\; 4.0)\text{ m}\)! Compute exact \(2\times 3\) EWA projective Jacobian \(\mathbf{J}\): focal depth column \(\frac{f}{t_z} = \frac{800}{4.0} = \mathbf{200.0}\), third horizontal perspective skew \(-f\frac{t_x}{t_z^2} = -\frac{800(1.0)}{16} = \mathbf{-50.0}\), and vertical skew \(-f\frac{t_y}{t_z^2} = -\frac{800(0.5)}{16} = \mathbf{-25.0}\). Computing exact sandwitched screen matrix \(\boldsymbol{\Sigma}' = \mathbf{J}\boldsymbol{\Sigma}\mathbf{J}^\top\) (<code>including z-variance 0.25 contribution: +(-50)^2(0.25) = +625 along xx!</code>) yields exact pixel covariance \(\Sigma'_{xx} = 200^2(3.0625) + (-50)^2(0.25) = \mathbf{123,125.0}\), \(\Sigma'_{xy} = 200^2(1.6238) + (-50)(-25)(0.25) = \mathbf{65,264.4}\), and \(\Sigma'_{yy} = 200^2(1.1875) + (-25)^2(0.25) = \mathbf{47,656.2}\)! Extracting closed-form 2x2 eigenvalues cleanly gives \(\lambda_{\min} = \mathbf{10,002.8}\) and \(\lambda_{\max} = \mathbf{160,778.5}\) (<code>3-sigma screen half-width = 3 * sqrt(160778.5) = 1,203 pixels!</code> covering giant near foreground!). Finally compose two front-to-back splats (<code>opacities alpha_1 = 0.60, alpha_2 = 0.80, colors 0.90, 0.20</code>): \(\hat{C} = 0.60(0.90) + (1 - 0.60)(0.80)(0.20) = 0.540 + 0.064 = \mathbf{0.6040}\)!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \boldsymbol{\Sigma}_{xy}(30^\circ) = \begin{bmatrix} \mathbf{3.0625} &amp; \mathbf{1.6238} \\ \mathbf{1.6238} &amp; \mathbf{1.1875} \end{bmatrix} \xrightarrow{\mathbf{J}\boldsymbol{\Sigma}\mathbf{J}^\top} \boldsymbol{\Sigma}' = \begin{bmatrix} \mathbf{123,125.0} &amp; \mathbf{65,264.4} \\ \mathbf{65,264.4} &amp; \mathbf{47,656.2} \end{bmatrix} \]</div>
+        <div class="read"><b>Read it as:</b> both rotation invariance (<code>trace preserved exactly at 4.25</code>) and exact Jacobian shear projections map analytically from 3D world meters cleanly into pixel square coordinates!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Compute R S S^T R^T preserving total ellipsoid variance and sandwhich cleanly with projective Jacobian J onto screen coordinates.&rdquo;</em></div>
+        <div class="eq-run" id="run-s3a"></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \hat{C}_{\text{splat}} = \alpha_1 c_1 + (1 - \alpha_1)\alpha_2 c_2 = 0.60(0.90) + 0.40(0.80)(0.20) = \mathbf{0.6040} \]</div>
+        <div class="read"><b>Read it as:</b> sorted front-to-back alpha accumulation mirrors discrete NeRF quadrature algebraically identically (<code>except zero per-step neural MLPs!</code>).</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Accumulate pre-sorted splat opacities cleanly in front-to-back depth order identically to volumetric alpha blending.&rdquo;</em></div>
+        <div class="eq-run" id="run-s3b"></div>
+      </div>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="cv-s3a" aria-label="Interactive exact 2x2 projected EWA ellipse orientation and bounding rectangle"></canvas></div><figcaption>Live Worked Projection: drag camera rotation \(\theta\) and focal length \(f\) to monitor exact \(\Sigma_{xx}, \Sigma_{xy}, \lambda_{\max}\) shifts interactively.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="cv-s3b" aria-label="Sequential front-to-back cumulative color and transmittance early cutoff bar breakdown"></canvas></div><figcaption>Sequential Blending Trace: observe how front splat opacity \(\alpha_1\) steals transmittance weight away from deeper layers behind.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s3-th">Ellipsoid \(\theta\) (deg)</label><output id="s3-th-o"></output></div><input type="range" id="s3-th" min="0" max="90" step="15" value="30"></div>
+        <div class="ctrl"><div class="top"><label for="s3-a1">Front opacity \(\alpha_1\)</label><output id="s3-a1-o"></output></div><input type="range" id="s3-a1" min="0.1" max="0.95" step="0.05" value="0.60"></div>
+        <div class="tbl-wrap"><table class="hand" id="s3-tbl"></table></div>
+      </div></div>
+    </div>
+
+    <details class="how">
+      <summary>Checking off-axis Jacobian contribution from orthogonal depth axis z (Sigma_zz) onto 2D width</summary>
+      <div>
+        <p>Observe closely why projecting at camera offset \(t_x = 1.0\text{ m}\) shifted \(\Sigma'_{xx}\) upward by extra term \((-50)^2 \times 0.25 = +625\) strictly beyond \(200^2 \times 3.0625 = 122,500\): even though our flat pancake ellipsoid had slender thickness along depth \(z\), standing off-axis sideways projects depth thickness slightly into screen perspective horizontal perspective foreshortening (<code>the exact optical wedge stretching a coin into an oval toward lens corners!</code>). Only along dead optical image center \((t_x = 0, t_y = 0)\) does depth thickness decouple cleanly from screen extent.</p>
+      </div>
+    </details>
+  </div>
+</section>
+
+<!-- SECTION 4: SPHERICAL HARMONICS VIEW-DEPENDENT RADIANCE -->
+<section class="chap" id="spherical-harmonics-color">
+  <div class="wrap">
+    <div class="tag">Section 4 &middot; Non-Lambertian Specular Light: Degree-3 Spherical Harmonics</div>
+    <h2>Spherical harmonics view-dependent color encoding without neural MLPs</h2>
+    <div class="prose">
+      <p>Think cleanly about what makes metallic chrome watches, glazed ceramic bowls, or glass car windshields shimmer dynamically as photographers step sideways: a fixed static diffuse RGB vector <code>(R, G, B)</code> looks hopelessly flat like dull chalk clay! Yet calling even a tiny NeRF MLP for each rasterized splat pixel destroys <code>120 FPS</code> GPU cache speed completely. Kerbl et al. bypassed neural color decoders natively via closed-form polynomial <span class="tip" tabindex="0" data-tip="Spherical Harmonics (SH) form a smooth orthogonal harmonic Fourier basis cleanly on the 3D directional unit sphere S^2, approximating non-Lambertian specular highlights via fast weighted polynomial dot products without neural networks.">Spherical Harmonics (SH)</span> up to angular degree \(l = 3\) (<code>Fridovich-Keil Plenoxels / 3DGS</code>).</p>
+      <p>Count exact storage per splat carefully! Degree \(l=0\) encodes constant ambient diffuse base RGB (<code>1 harmonic Y_{0,0} x 3 channels = 3 floats</code>); degree \(l=1\) appends linear \(x, y, z\) directional shading slopes (<code>3 harmonics x 3 = 9 floats</code>); degree \(l=2\) adds quadratic specular highlight lobes (<code>5 harmonics x 3 = 15 floats</code>); and degree \(l=3\) adds sharp 7-fold lobes (<code>7 harmonics x 3 = 21 floats</code>) &mdash; summing to <strong>16 spherical harmonic bands x 3 RGB = 48 floating-point numbers per Gaussian</strong>! Notice two critical engineering insights cleanly: first, during training, 3DGS unlocks SH bands <em>progressively</em> (<code>starting strictly on DC degree 0 for initial 1000 iterations before activating l=1, 2, 3 one stage per 1000 steps</code>!) so geometry converges first on diffuse surfaces instead of hacking bad depths with shiny specular colors; second, those <code>48</code> SH floats dominate over <code>80%</code> of raw <code>59-float</code> disk checkpoint size (<code>motivating SH quantization &amp; pruning in Section 7!</code>). And notice a practical directional alignment convention inside camera-relative evaluation: because unit ray directions \(\mathbf{d} = (\boldsymbol{\mu}_k - \mathbf{o}) / \|\boldsymbol{\mu}_k - \mathbf{o}\|_2\) evaluate smoothly per-splat centroid inside global world coordinates rather than per-pixel screens, shiny planar wall highlights exhibit exact parallax consistency cleanly without costing redundant neural network evaluations per fragment pixel.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \mathbf{c}_k(\mathbf{d}) = \sum_{l=0}^{L_{\max}} \sum_{m=-l}^{+l} \mathbf{k}_{l,m}^{(k)}\; Y_l^m(\mathbf{d}), \qquad \mathbf{d} = \frac{\boldsymbol{\mu}_k - \mathbf{o}}{\|\boldsymbol{\mu}_k - \mathbf{o}\|_2} \in \mathbb{S}^2 \]</div>
+        <div class="read"><b>Read it as:</b> evaluating real-valued polynomial Cartesian SH basis functions \(Y_l^m(\mathbf{d})\) against learned per-Gaussian coefficients \(\mathbf{k}_{l,m}\) computes rich directional specular gleams strictly using pure fused multiply-adds inside raster registers!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Evaluate fixed orthogonal polynomials of unit viewing ray direction to synthesize specular glints without running any neural decoder.&rdquo;</em></div>
+        <div class="eq-run" id="run-s4a"></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ N_{\text{SH}}(L_{\max}) = 3 \sum_{l=0}^{L_{\max}} (2l + 1) = 3(L_{\max} + 1)^2 \quad \implies \quad L=3 \mapsto \mathbf{48\text{ floats!}} \]</div>
+        <div class="read"><b>Read it as:</b> SH coefficient memory swells quadratically with angular degree <code>L</code>: upgrading from dull DC matte (<code>L=0: 3 floats</code>) up to expressive <code>L=3</code> adds <code>45</code> specular floats (<code>consuming ~78% total checkpoint RAM over millions of splats!</code>).</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Spherical harmonics parameter cost scales as three times angular degree plus one squared, dominating splat checkpoint memory.&rdquo;</em></div>
+        <div class="eq-run" id="run-s4b"></div>
+      </div>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ Y_0^0(\mathbf{d}) = \frac{1}{2\sqrt{\pi}}, \qquad Y_1^{-1} = -C_1 d_y,\;\; Y_1^{0} = C_1 d_z,\;\; Y_1^{1} = -C_1 d_x \quad \left(C_1 = \sqrt{\frac{3}{4\pi}}\right) \]</div>
+        <div class="read"><b>Read it as:</b> exact Cartesian unit-vector formulas (<code>no expensive trigonometric atan2/acos needed!</code>) let CUDA registers compute angular illumination purely from unit ray ratio <code>(dx, dy, dz)</code> in nanoseconds!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Compute low-order spherical harmonics purely as simple polynomials of normalized XYZ ray direction components.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <details class="how">
+      <summary>Why SH degree must schedule progressively L = 0 -> 1 -> 2 -> 3 during optimization</summary>
+      <div>
+        <p>Spot what happens if all <code>16</code> full view-dependent harmonics unlock right at Step 1 over sparse training scenes: greedy Adam optimizes arbitrary wild degree-3 angular lobes (<code>turning an empty transparent balloon red from camera A and blue from camera B!</code>) to memorize individual camera viewpoints cleanly without actually positioning splats tightly onto real physical object geometry! Locking optimization purely on diffuse constant color \(L=0\) for the initial <code>1,000</code> steps forces multi-view consistency across angles first before gradually unlocking subtle glossy reflections.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Limitations of Degree-3 SH on sharp crisp mirror edges and wide view-extrapolation chrome</summary>
+      <div>
+        <p>Examine spectral frequency limits cleanly: real degree-3 spherical harmonics represent smooth wide gloss lobes spanning <code>30&deg;–90&deg;</code> cleanly (<code>ceramic glazes, satin wood tables, soft metallic paint</code>). However, trying to mirror crisp tiny reflected distant neon text letters across a polished bathroom chrome mirror demands spatial harmonic frequency bands reaching \(L=32+\) (<code>1000x</code> parameter memory!), forcing explicit mirror-plane splitting (<code>Mirror-3DGS</code>) or directional Gaussian radiance extensions (<em class="term">Spec-Gaussian</em> anisotropic lobes).</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="cv-s4a" aria-label="Polar angular gloss approximation precision comparing L=0 flat, L=1 dipole, and L=3 tight specular highlight"></canvas></div><figcaption>Harmonic Angular Sharpening: upgrading SH order \(L\) narrows angular glossy lobes cleanly from flat diffuse circles up toward focused specular highlights.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="cv-s4b" aria-label="Per-Gaussian memory breakdown showing 48 SH scalars dwarfing xyz geometry floats"></canvas></div><figcaption>Splat Footprint Breakdown (<code>59 floats/splat</code>): geometry <code>(xyz, alpha, scale, quat)</code> uses only <code>11</code> floats while Degree-3 SH claims <code>48</code> (<code>81%</code> of file storage!).</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s4-deg">SH degree \(L_{\max}\)</label><output id="s4-deg-o"></output></div><input type="range" id="s4-deg" min="0" max="3" step="1" value="3"></div>
+        <div class="ctrl"><div class="top"><label for="s4-shw">Specular gain coeff</label><output id="s4-shw-o"></output></div><input type="range" id="s4-shw" min="0.0" max="1.0" step="0.1" value="0.7"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s4-fl"></div><div class="k">Floats per Splat</div></div>
+          <div class="stat"><div class="v" id="s4-shpct"></div><div class="k">SH Storage Share %</div></div>
+        </div>
+        <p class="note" id="s4-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 5: GPU TILE-BASED RADIX SORTING & FRONT-TO-BACK ALPHA RASTERIZATION -->
+<section class="chap" id="tile-rasterization-alpha">
+  <div class="wrap">
+    <div class="tag">Section 5 &middot; 120+ FPS Differentiable Rendering: Tile-Based Radix Sort &amp; Shared SRAM Alpha</div>
+    <h2>GPU tile-based rasterization, 64-bit radix depth sorting, and early ray cutoff</h2>
+    <div class="prose">
+      <p>Notice why <em class="term">3D Gaussian Splatting</em> achieves breathtaking <code>120+ FPS</code> interactive rendering smoothly over 3 million overlapping anisotropic blobs while early per-pixel volume rendering crawled: instead of launching independent backward neural ray-marching loops for every screen pixel (<code>reading all scene geometry from global VRAM independently 2 million times!</code>), Kerbl et al. architected a forward <span class="tip" tabindex="0" data-tip="Tile-Based Differentiable Rasterization subdivides the display into regular 16x16 pixel tiles, assigns every Gaussian touching each tile via 64-bit packed sort keys, runs a single blazing GPU Radix Sort, and loads tile batches into tiny shared threadblock SRAM.">16x16 Tile-Based Differentiable Rasterizer</span> completely in custom CUDA warps! First, cull frustum splats in parallel and partition screen coordinates tightly into independent \(16 \times 16\) pixel threadblock tiles; every projected Gaussian touching \(k\) bounding tiles replicates <code>k</code> tiny lightweight references carrying packed <strong>64-bit sort keys</strong> <code>[32-bit Tile ID | 32-bit View Depth z]</code>!</p>
+      <p>Next execute a single lightning-fast global GPU <span class="tip" tabindex="0" data-tip="Parallel GPU Radix Sort orders millions of (tile_id, depth) keys strictly back-to-front or front-to-back in O(N) bit-pass complexity on GPU Streaming Multiprocessors without slow per-pixel locking.">Parallel Radix Sort</span> grouping every Gaussian globally by tile AND exact sorted camera depth simultaneously in under a millisecond! Finally, spawn one independent CUDA threadblock per \(16 \times 16\) tile: all <code>256</code> threads inside that threadblock cooperate seamlessly to burst-load small sequential batches (<code>e.g. 256 splats at a time</code>) straight into ultra-fast on-chip <span class="tip" tabindex="0" data-tip="Shared SRAM Caching lets all 256 pixels inside a 16x16 tile read identically loaded splat coordinates, conic inverses, and RGB colors from 48KB on-chip SRAM instead of slow gigabyte HBM DRAM.">Shared Block SRAM</span>, evaluate continuous 2D Mahalanobis screen weights \(\alpha_i = o_i \exp(-\frac{1}{2}\mathbf{d}^\top {\boldsymbol{\Sigma}'}^{-1}\mathbf{d})\), composite strictly front-to-back, and halt instantly the split-second every pixel in that tile hits accumulated opacity saturation (<code>exit transmittance</code> \(T_i &lt; 10^{-4}\))!</p>
+      <p>Notice a remarkable parallel architecture convergence between classical Vulkan/DirectX polygon game engines and <em class="term">3DGS Tile Rasterization</em>: traditional hardware depth buffers (<code>Z-buffers</code>) drop occluded opaque polygons strictly using one winning depth test, preventing translucent blending! By sorting visible splats cleanly inside <code>16x16</code> pixel threadblocks beforehand via fast global Radix passes, 3DGS preserves exact smooth multi-layer transparency (<code>translucent leafy trees, smoke plumes, feathery soft hair outlines</code>) while avoiding neural MLP evaluation penalties via fast synchronous Shared SRAM batch fetches.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \mathbf{K}_{64\text{-bit}} = \Big( \text{TileID}_{16\times 16} \ll 32 \Big) \;\big|\; \operatorname{float2uint32}\!\big(z_{\text{view}}\big), \qquad \alpha_i(\mathbf{p}) = \sigma(o_i) \exp\!\left(-\frac{1}{2}\Delta \mathbf{p}^\top {\boldsymbol{\Sigma}'}^{-1} \Delta \mathbf{p}\right) \]</div>
+        <div class="read"><b>Read it as:</b> concatenating 32-bit screen tile coordinates cleanly above monotonic IEEE-754 floating depths orders millions of multi-tile Gaussians cleanly in exact front-to-back depth order via a single parallel Radix Sort pass!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Pack tile IDs and camera depths into 64-bit keys so one global radix sort orders every tile&rsquo;s Gaussians simultaneously.&rdquo;</em></div>
+        <div class="eq-run" id="run-s5a"></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ C(\mathbf{p}) = \sum_{i \in \mathcal{N}_{\text{tile}}} \mathbf{c}_i\,\alpha_i(\mathbf{p})\, T_i(\mathbf{p}), \qquad T_{i+1} = T_i\big(1 - \alpha_i\big), \qquad \text{Halt if } T_i &lt; 10^{-4} \]</div>
+        <div class="read"><b>Read it as:</b> exact front-to-back optical compositing stops rasterization early the moment foreground wall blobs drop survival transmittance below <code>0.0001</code>, sparing vast compute cleanly across hidden room interiors behind walls!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Blend Gaussians front-to-back per pixel tile and terminate early once remaining transmittance falls beneath one ten-thousandth.&rdquo;</em></div>
+        <div class="eq-run" id="run-s5b"></div>
+      </div>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Backward Gradient Reuse}: \quad \frac{\partial \mathcal{L}}{\partial \alpha_k} = \sum_{p \in \text{Tile}} \left(\mathbf{c}_k T_k - \frac{C_{\text{final}}(p) - C_{\le k}(p)}{1 - \alpha_k}\right) \cdot \frac{\partial \mathcal{L}}{\partial C(p)} \]</div>
+        <div class="read"><b>Read it as:</b> rather than hoarding massive linked activation graphs (<code>O(M)</code> VRAM crash!), the backward CUDA kernel traverses the identical sorted splat list smoothly <strong>in reverse order back-to-front</strong>, recovering intermediate cumulative colors strictly using O(1) constant GPU memory per pixel!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Replay sorted Gaussians back-to-front during backward rasterization to invert exact blending without storing intermediate layers in RAM.&rdquo;</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \mathcal{L}_{\text{3DGS}} = (1 - \lambda)\mathcal{L}_1(\hat{\mathbf{I}}, \mathbf{I}) + \lambda\,\mathcal{L}_{\text{D-SSIM}}(\hat{\mathbf{I}}, \mathbf{I}) \qquad (\lambda = 0.2) \]</div>
+        <div class="read"><b>Read it as:</b> pairing pixelwise \(L_1\) color accuracy with structural window similarity (<code>80% L1 + 20% D-SSIM</code>) balances exact brightness against crisp multi-pixel local sharpness without blurred NeRF edge ghosts!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Combine eighty percent L1 photometric error with twenty percent structural SSIM loss directly on rendered frames.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <details class="how">
+      <summary>Why Backward Rasterization walks Back-to-Front dynamically in O(1) register memory per thread</summary>
+      <div>
+        <p>Think cleanly about training VRAM when <code>250</code> overlapping translucent foliage splats blend over a single screen pixel: saving every single intermediate <code>(T_1..T_250, c_1..c_250)</code> tensor explicitly per pixel across <code>1920x1080</code> resolution would instantly consume gigabytes of scratch memory! Instead, the forward pass saves purely the final accumulated pixel color \(C_{\text{final}}\), exit final transmittance \(T_{\text{final}}\), and index of the very last contributing splat (<code>n_contrib</code>)! During backprop, walking strictly backward from last splat <code>k -> 1</code> cleanly reverses division \(T_{k} = \frac{T_{k+1}}{1 - \alpha_k}\) and peels each splat color monotonically backward off accumulated pixel color cleanly in pure lightweight GPU thread registers!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>IEEE-754 Radix Sort trick: ordering positive floating depths identically as raw 32-bit unsigned integers</summary>
+      <div>
+        <p>Inspect why positive IEEE-754 single-precision floats sort seamlessly alongside bit-shifted integer tiles inside fast CUB GPU Radix Sort (<code>O(N)</code> linear pass): for strictly non-negative positive camera depths \(z &gt; 0\) (<code>since z &lt; 0.2m splats are already frustum culled cleanly!</code>), standard sign-exponent-mantissa IEEE float bit layout preserves identical monotonic integer ordering (<code>float a &lt; float b</code> iff <code>reinterpret_cast&lt;uint32&gt;(a) &lt; reinterpret_cast&lt;uint32&gt;(b)</code>!), letting one unified GPU pass sort millions of <code>(TileID, Depth)</code> records cleanly without comparison branching.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="cv-s5a" aria-label="Tile radix sorting shared SRAM reuse factor and early cutoff ray savings across layered overlap depth"></canvas></div><figcaption>Tile Early Termination: opaque foreground clusters halt blending sharply after <code>15–25</code> splats instead of iterating all hundreds of background splats per pixel.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="cv-s5b" aria-label="Splat bounding radius bloat inflating redundant multi-tile duplication count cleanly"></canvas></div><figcaption>Multi-Tile Replication Cost: gigantic bloated splats overlapping <code>200+</code> screen tiles explode Radix Sort key count quadratically cleanly unless large splats split tightly!</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s5-op">Mean splat opacity \(\alpha\)</label><output id="s5-op-o"></output></div><input type="range" id="s5-op" min="0.1" max="0.9" step="0.1" value="0.4"></div>
+        <div class="ctrl"><div class="top"><label for="s5-rad">Mean 3-sigma tile span</label><output id="s5-rad-o"></output></div><input type="range" id="s5-rad" min="1" max="8" step="1" value="2"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s5-hits"></div><div class="k">Splats Before Cutoff</div></div>
+          <div class="stat"><div class="v" id="s5-keys"></div><div class="k">Sort Key Multiplier</div></div>
+        </div>
+        <p class="note" id="s5-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 6: ADAPTIVE DENSIFICATION (CLONE, SPLIT & OPACITY RESET) -->
+<section class="chap" id="adaptive-densification">
+  <div class="wrap">
+    <div class="tag">Section 6 &middot; Self-Organizing Topology: Clone, Split, Prune &amp; Periodic Opacity Resets</div>
+    <h2>Adaptive Gaussian density control: view-space position gradients, cloning vs splitting</h2>
+    <div class="prose">
+      <p>Think cleanly about what makes explicit 3D primitives strictly harder to initialize automatically than neural networks: a sparse SfM point cloud often starts with vast missing empty holes across matte white drywall AND blocky oversized splat footprints spanning complex sharp chair filigree! How does 3DGS automatically spawn fine tiny Gaussians right where detail belongs while sculpting sparse air cleanly without neural MLPs? Kerbl et al. spotted a brilliant diagnostic inside <strong>View-Space Positional Gradients</strong> \(\|\nabla_{\boldsymbol{\mu}_{\text{ndc}}} \mathcal{L}_k\|_2\) averaged cleanly every <code>100</code> iterations: whenever any scene neighborhood lacks geometric crispness (<code>either under-reconstructed missing rock gaps OR blurry over-reconstructed blob washes!</code>), Adam tries desperately to push the offending Gaussian center back and forth across adjacent screen frames, building massive accumulated positional gradient tension above threshold \(\tau_{\text{pos}} = 0.0002\)!</p>
+      <p>Two opposite structural actions split directly by inspecting the blob&rsquo;s current physical 3D radius \(\max(s_x, s_y, s_z)\): (1) <span class="tip" tabindex="0" data-tip="Under-Reconstruction Gaussian Cloning duplicates a small high-gradient Gaussian identically, letting one copy hold existing location while the cloned twin migrates straight toward missing geometric gaps along view gradients cleanly.">Under-Reconstruction Cloning</span> triggers when a Gaussian stays tiny (<code>scale <= tau_S</code>), duplicating an identical twin sliding gently into the empty missing geometry cleanly; (2) <span class="tip" tabindex="0" data-tip="Over-Reconstruction Gaussian Splitting divides one fat blurry oversized high-gradient Gaussian into two smaller Gaussians shrunk cleanly by 1/1.6x along scale axes and scattered inside its parent covariance distribution.">Over-Reconstruction Splitting</span> triggers when an oversized blob (<code>scale > tau_S</code>) covers too much space, dividing it into two sharper Gaussians scaled down by empirical <code>1.6x</code> factor! Meanwhile, pruning transparent ghosts (\(\alpha_k &lt; 0.005\)) AND running <span class="tip" tabindex="0" data-tip="Periodic Opacity Reset drops all global opacities cleanly down to 0.01 every 3,000 optimization steps so translucent floating blobs near cameras fail to regain dominance and get garbage-collected automatically.">Periodic Opacity Resets</span> every <code>3,000</code> steps purges phantom near-camera floaters ruthlessly!</p>
+      <p>Notice also why early 3DGS runs decouple Adam learning rate schedules drastically across spatial position \(\boldsymbol{\mu}\) vs scales/opacity: using high constant positional steps late in optimization shakes tiny high-frequency splats off sharp wall corners! Therefore, 3DGS applies smooth exponential <strong>Learning Rate Decay strictly on 3D centers \(\boldsymbol{\mu}\)</strong> scaled proportionally by scene extent <code>cameras_extent</code> (<code>dropping 100x from 1.6e-4 down toward 1.6e-6 across 30k iterations!</code>), freezing coarse spatial geometry nicely while scales, rotations, and SH specular bands keep settling smoothly onto crystal-sharp crisp textures cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \bar{g}_k = \frac{1}{M_k} \sum_{t=1}^{M_k} \left\| \frac{\partial \mathcal{L}_t}{\partial \boldsymbol{\mu}_{\text{ndc},k}} \right\|_2 &gt; \tau_{\text{pos}} \implies \begin{cases} \text{Clone} &amp; \text{if } \max(\mathbf{s}_k) \le \tau_S \\ \text{Split}\;(\mathbf{s}' = \frac{\mathbf{s}_k}{1.6}) &amp; \text{if } \max(\mathbf{s}_k) &gt; \tau_S \end{cases} \]</div>
+        <div class="read"><b>Read it as:</b> large average screen position gradient signals geometric stress: tiny blobs multiply via Clone to fill holes while bloated blobs undergo Split scaled down by <code>1.6x</code> cleanly to carve fine crisp features!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Clone tiny high-gradient Gaussians into empty holes and split huge high-gradient blobs into smaller sharpest pairs.&rdquo;</em></div>
+        <div class="eq-run" id="run-s6a"></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \alpha_k \leftarrow \min\!\big(\alpha_k,\; 0.01\big)\;\; (\text{every } 3000\text{ iters}), \qquad \text{Prune if } \alpha_k &lt; \varepsilon_{\alpha} \;\lor\; \max(\mathbf{s}_k) &gt; s_{\text{world-max}} \]</div>
+        <div class="read"><b>Read it as:</b> sweeping opacity resets collapse false near-camera floater mists simultaneously, permitting only genuine multi-view aligned scene surfaces to recover high opacity back ahead of garbage pruning!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Periodically drop all splat opacities down near zero so false floating mists die off while real multi-view surfaces survive.&rdquo;</em></div>
+        <div class="eq-run" id="run-s6b"></div>
+      </div>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Grad Scale Compensation (AbsGrad)}: \quad \bar{g}_{\text{abs},k} = \frac{1}{M_k}\sum_t \sum_{p} \left| \frac{\partial \mathcal{L}_t(p)}{\partial \mu_{x,p}} \right| \;\ge\; \left| \sum_p \frac{\partial \mathcal{L}_t(p)}{\partial \mu_{x,p}} \right| \]</div>
+        <div class="read"><b>Read it as:</b> modern <em class="term">AbsGrad / Ye et al.</em> notices why vanilla opposing positive and negative pixel gradients across opposite borders of a giant blurry splat cancel each other cleanly inside standard vector sums &mdash; summing absolute gradient magnitudes cleanly rescues crisp blurry backgrounds!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Accumulate absolute pixel-wise positional gradient magnitudes so canceling opposite-edge pulls still split oversized blurry splats.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <details class="how">
+      <summary>Why standard opposing left/right gradient cancellation traps massive blurry splats in Vanilla 3DGS</summary>
+      <div>
+        <p>Visualize one huge flat splat stretched completely across a black-and-white zebra stripe wall! Photometric pixels sitting along its left border push \(\boldsymbol{\mu}\) cleanly toward the left stripe (<code>-grad_x</code>), while pixels sitting simultaneously along its exact right border pull identically hard toward the right (<code>+grad_x</code>)! Summing pixel gradients inside backward raster passes returns nearly exact <code>0.0</code> net pull on \(\boldsymbol{\mu}\), tricking vanilla 3DGS cleanly into believing zero tension exists while leaving that ugly giant blurry blotch un-split forever! Accumulating unsigned per-pixel absolute norms (<code>AbsGrad</code>) catches split tension unconditionally regardless of geometric cancellation.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Why MCMC-3DGS replaces brittle Clone/Split heuristics smoothly with Stochastic Langevin Birth/Death</summary>
+      <div>
+        <p>Spot a subtle engineering headache inside Clone/Split optimization: tuning threshold knobs \(\tau_{\text{pos}} = 0.0002\) plus sudden discrete splat multiplication triggers temporary photometric loss spikes AND swells checkpoint sizes wildly (<code>from 300k up to 8M splats unexpectedly!</code>). <em class="term">3DGS-MCMC</em> (Kheradmand et al., NeurIPS 2024) casts Gaussian states directly as Stochastic Gradient Langevin Dynamics (<code>SGLD</code>) Monte Carlo particles cleanly relocating dead low-opacity splats strictly onto high-gradient zones under an exact hard budget cap <code>N_budget</code> without sudden discrete splitting shocks!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="cv-s6a" aria-label="Clone vs Split decision phase plane partitioning scale max(s) against positional gradient norm"></canvas></div><figcaption>Densification Phase Plane: threshold lines \(\tau_{\text{pos}}\) and \(\tau_S\) divide stable splats cleanly from Cloning holes vs Splitting oversized blurs.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="cv-s6b" aria-label="Gaussian count growth curve hitting pruning balance across periodic 3000-step opacity resets"></canvas></div><figcaption>Dynamic Population Curve: periodic opacity drops cull redundant floaters sharply every 3k iterations while keeping sharp foreground structures crisp.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s6-grad">View gradient \(g_{\text{pos}}\) (\(\times 10^{-4}\))</label><output id="s6-grad-o"></output></div><input type="range" id="s6-grad" min="0.5" max="5.0" step="0.5" value="3.0"></div>
+        <div class="ctrl"><div class="top"><label for="s6-scl">Max scale \(\max(s)\) (rel)</label><output id="s6-scl-o"></output></div><input type="range" id="s6-scl" min="0.2" max="2.5" step="0.1" value="1.4"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s6-act"></div><div class="k">Densification Action</div></div>
+          <div class="stat"><div class="v" id="s6-new"></div><div class="k">New Child Scale</div></div>
+        </div>
+        <p class="note" id="s6-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 7: EVOLUTION: 2DGS SURFELS, MIP-SPLATTING, DYNAMIC 4DGS & COMPRESSION -->
+<section class="chap" id="dynamic-4d-2dgs-compress">
+  <div class="wrap">
+    <div class="tag">Section 7 &middot; Cutting-Edge 3DGS: Flat 2D Surfels, Mip-Splatting, 4DGS &amp; Compact Compression</div>
+    <h2>2D Gaussian Surfels, Mip-Splatting aliasing fix, Dynamic 4DGS, and VQ compression</h2>
+    <div class="prose">
+      <p>Notice three crucial breakthroughs catapulting explicit splatting cleanly beyond vanilla 2023 SIGGRAPH releases onto CAD metrology, zooming cameras, video animation, and mobile download efficiency! First, <span class="tip" tabindex="0" data-tip="2D Gaussian Splatting (2DGS, Huang et al. SIGGRAPH 2024) collapses volumetric 3D ellipsoids explicitly onto mathematically flat oriented 2D planar tangent disks parameterized directly in local uv coordinates with exact perspective-correct ray-splat intersection.">2D Gaussian Splatting (2DGS)</span> (Huang et al., SIGGRAPH 2024; <em class="term">SuGaR</em>, Gu&eacute;don 2024): why do plain 3D ellipsoids yield jagged bumpy triangle meshes when extracted cleanly via Poisson meshing? Because thick 3D volumes exhibit view-dependent multivalued thickness intersections shifting smoothly across viewpoints! Flattening every ellipsoid explicitly onto razor-thin oriented <strong>2D planar Gaussian disks</strong> evaluated via perspective-accurate ray-plane intersections (<code>eliminating EWA affine approximations completely!</code>) and adding Depth-Distortion + Normal Consistency losses extracts razor-clean solid CAD meshes at full 3DGS render velocity.</p>
+      <p>Second, fix severe scale-zoom sparkle aliasing cleanly via <span class="tip" tabindex="0" data-tip="Mip-Splatting (Yu et al. CVPR 2024) constrains 3D ellipsoid scales strictly above camera Nyquist frequencies using 3D smoothing kernels combined with a 2D Mip-filter replacing fixed 0.3 pixel dilation, preventing sub-pixel shimmering across wide zooms.">Mip-Splatting 3D + 2D Mip Filters</span> (<code>eliminating subpixel sparkle streaks whenever cameras pull back cleanly!</code> by keeping minimum 3D spatial scales tied strictly above training sample frequencies). Third, capture continuous animated dynamic humans cleanly via <span class="tip" tabindex="0" data-tip="Deformable / 4D Gaussian Splatting pairs HexPlane/MLP deformation fields predicting delta_xyz, delta_q, delta_s over canonical Gaussians OR embeds genuine 4D space-time covariance ellipsoids natively sliced at timestamp t.">4D Gaussian Splatting</span> (<code>Wu et al. CVPR 2024 / Yang et al. 2024</code> warping canonical splats across timestamps at <code>80+ FPS</code>!), AND slash massive <code>500 MB–1.2 GB</code> <code>.ply</code> checkpoint downloads cleanly by <code>25x–40x</code> (<code>down to tiny 15–30 MB files!</code>) using <span class="tip" tabindex="0" data-tip="Compact3DGS & LightGaussian prune non-contributing redundant background splats cleanly and quantize 45 redundant Spherical Harmonic floats using Vector Quantization codebooks plus sensitivity hashing.">Compact3DGS Vector Quantization &amp; Sensitivity Pruning</span>!</p>
+      <p>Also watch how semantic understanding pairs organically onto explicit Gaussian clouds via <em class="term">LangSplat / Feature 3DGS</em> (Qin et al., CVPR 2024): attaching an extra ultra-compact 3-channel distilled semantic code (<code>or 16-D quantized CLIP/SAM language embedding compressed directly per scene via a 3-layer autoencoder!</code>) onto every explicit Gaussian lets users highlight <code>"turn off the leather armchair"</code> via crisp open-vocabulary clicks (<a href="../vision-foundation-models/">Ch. 13.4</a>) AND literally select-and-delete explicit chair Gaussian subsets instantaneously inside browser scenes without re-training background geometry!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{2DGS Surfel Disk}: \quad P(u, v) = \boldsymbol{\mu}_k + s_u \mathbf{t}_u u + s_v \mathbf{t}_v v, \qquad \mathbf{n}_k = \mathbf{t}_u \times \mathbf{t}_v \quad (\text{exact plane } s_z \equiv 0!) \]</div>
+        <div class="read"><b>Read it as:</b> 2DGS flattens Gaussian primitives cleanly onto exact geometric tangent planes spanned by vectors \((\mathbf{t}_u, \mathbf{t}_v)\) carrying analytic surface normal \(\mathbf{n}_k\) for direct multi-view depth alignment without thick volumetric bulge noise!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Flatten 3D ellipsoids onto explicit two-dimensional oriented tangent disks so ray intersections lock cleanly onto sharp meshes.&rdquo;</em></div>
+        <div class="eq-run" id="run-s7a"></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \hat{\boldsymbol{\Sigma}}_{\text{Mip3D}} = \boldsymbol{\Sigma}_k + \frac{s_3}{\nu_{\max}^2}\mathbf{I}_3, \qquad \mathcal{G}_{\text{prune}}(k) = \frac{1}{|\mathcal{I}|}\sum_{I} \sum_{p} w_{k,p}^{(I)} \cdot \alpha_k \cdot r_{\text{px}}^2 &lt; \tau_{\text{vis}} \]</div>
+        <div class="read"><b>Read it as:</b> Mip-Splatting bands 3D covariances cleanly against Nyquist camera sampling frequency \(\nu_{\max}\), while LightGaussian global significance ranking prunes <code>60–75%</code> imperceptible interior blobs with near-zero PSNR drop!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Clamp minimum 3D scales to camera Nyquist frequency and score global pixel weight contributions to prune redundant splats.&rdquo;</em></div>
+        <div class="eq-run" id="run-s7b"></div>
+      </div>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \Delta \mathcal{G}(t) = \big(\Delta\boldsymbol{\mu},\; \Delta\mathbf{q},\; \Delta\mathbf{s}\big) = \mathcal{F}_{\text{HexPlane}}\!\big(\operatorname{Hex}(\boldsymbol{\mu}_k, t)\big) \implies 80\text{+ FPS Dynamic 4D!} \]</div>
+        <div class="read"><b>Read it as:</b> 4DGS predicts real-time delta displacements for position, rotation quaternion, and anisotropic scaling cleanly via lightweight HexPlane (<code>Sec. 6 Ch. 13.17</code>) encodings directly over canonical 3D Gaussians!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Animate canonical Gaussians smoothly over time using compact planar space-time displacement predictors.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <details class="how">
+      <summary>Why Ray-Splat exact intersection in 2DGS eliminates off-center perspective distortion from EWA Jacobians</summary>
+      <div>
+        <p>Recall Section 2&rsquo;s EWA affine approximation: transforming a wide 3D ellipsoid strictly through linear first-order Jacobian \(\mathbf{J}\) assumes perspective scaling stays completely flat across the entire width of the splat! Across ultra-wide <code>120-deg</code> camera edges or flat close-up floors, EWA noticeably bends planar splats upward into fuzzy slanted edges! Because every 2DGS primitive sits strictly on an infinitely thin Euclidean plane \(P(u, v)\), intersecting viewing rays <code>(x, y)</code> directly via exact closed-form two-plane intersection solves homogeneous projective intersections <code>(u(x,y), v(x,y))</code> algebraically <strong>exact across all extreme wide-angle lenses</strong>!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Shrinking 500 MB scenes to 18 MB: Codebook Vector Quantization on SH + fp16 geometry</summary>
+      <div>
+        <p>Inspect <code>.ply</code> storage audits cleanly: <code>48</code> out of <code>59</code> per-Gaussian parameters (<code>~81%</code> file weight!) sit inside floating-point Degree-3 Spherical Harmonic vectors! Running fast <code>k-means</code> Residual Vector Quantization (<code>RVQ</code> codebook size <code>4096</code>) maps high-degree specular SH harmonics strictly onto compact <code>12-bit</code> integer dictionary pointers + half-precision <code>(fp16)</code> positions/scales while dropping invisible interior blobs via <code>LightGaussian</code>, slashing <code>.ply</code> payload footprints cleanly from <code>~600 MB</code> down below <code>~20 MB</code> ready for fast browser streaming cleanly!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="cv-s7a" aria-label="Chamfer surface mesh extraction error comparing lumpy 3DGS ellipses vs crisp planar 2DGS surfels"></canvas></div><figcaption>Surface Mesh Fidelity: flattening volumetric blobs into planar oriented 2DGS tangent surfels slashes CAD surface noise dramatically.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="cv-s7b" aria-label="Scene compression frontier shrinking 600 MB raw float32 Gaussians to compact 20 MB VQ-pruned assets"></canvas></div><figcaption>VQ + Pruning Frontier: dropping redundant blobs (<code>60% pruned</code>) + SH quantization keeps visual fidelity cleanly above <code>31 dB</code> at tiny mobile file sizes.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s7-prn">Splat pruning rate %</label><output id="s7-prn-o"></output></div><input type="range" id="s7-prn" min="0" max="85" step="5" value="60"></div>
+        <div class="ctrl"><div class="top"><label for="s7-vq">SH bit depth (bits)</label><output id="s7-vq-o"></output></div><input type="range" id="s7-vq" min="4" max="32" step="4" value="8"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s7-sz"></div><div class="k">Est File Size (MB)</div></div>
+          <div class="stat"><div class="v" id="s7-db"></div><div class="k">Retained PSNR Loss</div></div>
+        </div>
+        <p class="note" id="s7-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 8: FAILURE MODES, NEEDLE SPIKES, POPPING ARTIFACTS & COMPARISON -->
+<section class="chap" id="limitations">
+  <div class="wrap">
+    <div class="tag">Section 8 &middot; Needle Elongation, Depth-Sort Popping, Zoom Aliasing &amp; Architecture Matrix</div>
+    <h2>Failure modes in 3DGS: needle spikes, popping flicker, zoom aliasing, and VRAM limits</h2>
+    <div class="prose">
+      <p>Even with staggering interactive speeds, explicit 3D Gaussian Splatting carries four notorious geometric pathologies engineers must actively defend against! First, <span class="tip" tabindex="0" data-tip="Needle Elongation Spikes happen when unconstrained optimization stretches isolated foreground Gaussians cleanly to razor-thin aspect ratios exceeding 100:1 trying to overfit single camera lens boundaries, exploding wildly when viewed sideways.">Needle Elongation Spikes</span>: when one isolated camera captures edge glint or silhouette noise, Adam elongates a single Gaussian out to extreme <code>100:1</code> aspect ratio (<code>looking sharp strictly along that 1 training camera angle, yet jutting cleanly outward like giant jagged black spikes the moment a viewer rotates sideways 20 degrees!</code>). Second, <span class="tip" tabindex="0" data-tip="Global View-Depth Popping Flicker originates because sorting Gaussians solely by centroid depth mu_z misorders overlapping anisotropic flat discs when camera viewing rotations invert centroid depth ranks suddenly.">Depth-Sort Popping Artifacts</span>: sorting splats strictly by centroid distance \(\mu_z\) rather than per-pixel exact intersection depth causes two vast intersecting flat splats (<code>a wall and slanted poster</code>) to swap draw order abruptly across consecutive VR frames with jarring flickering pops (<code>cured strictly by StopThePop per-pixel hierarchical sorting!</code>).</p>
+      <p>Third, watch <em class="term">Unbounded Mip Zoom Aliasing &amp; Huge Scene VRAM Exhaustion</em>: pulling cameras twice as far away shrinks <code>3DGS</code> screen splats sharply below fixed <code>0.3 px^2</code> dilation blobs (<code>creating bright dilated blocky glitter specks</code> cured natively by Mip-Splatting!), while loading crisp 10-million-splat whole city blocks exceeds consumer <code>8 GB</code> GPU memory completely unless <em class="term">VastGaussian / Octree-GS</em> level-of-detail streaming tiles dynamically offload distant background hierarchies.</p>
+      <p>Lastly, inspect how dense city-block capture (<code>aerial drones scanning multi-kilometer corridors</code>) solves scale saturation via <em class="term">Hierarchical Octree-GS / VastGaussian</em> tiling: partition giant city environments into overlapping spatial chunks optimized concurrently in parallel multi-GPU processes, merge seamless seam boundaries via camera-visibility air guards, and assemble quantized coarse-to-fine LOD parent Gaussians (<code>replacing distant 500-splat oak canopies seamlessly with 8 merged parent blobs cleanly beyond 100m!</code>) to sustain crisp 60+ FPS streaming flight across urban landscapes.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Needle Ratio Guard}: \quad \frac{\max(\mathbf{s}_k)}{\min(\mathbf{s}_k)} &gt; \kappa_{\max}\; (e.g.\; 50) \implies \mathcal{L}_{\text{aniso}} = \max\!\left(0,\; \frac{s_{\max}}{s_{\min}} - r_{\max}\right) \]</div>
+        <div class="read"><b>Read it as:</b> softly clamping maximum ellipsoid axis aspect ratio (<code>e.g. <= 20..50</code>) prevents unconstrained gradient stretching from hallucinating wild needle shards along sparse boundary views cleanly!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Penalize extreme aspect ratios between largest and smallest Gaussian axes so camera-edge artifacts cannot stretch into giant needles.&rdquo;</em></div>
+        <div class="eq-run" id="run-s8a"></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Global Splat VRAM} \approx M_{\text{splats}} \times \big(59\text{ weights} \times 4\text{B} + \text{Adam } m, v\big) \approx \mathbf{708\text{ Bytes/splat!}} \]</div>
+        <div class="read"><b>Read it as:</b> training states holding FP32 means, scales, rotations, 48 SH coeffs PLUS dual Adam momentum tensors multiply total training VRAM aggressively (<code>4M splats consume ~3–6 GB solely for primitive buffers before tile Radix buffers!</code>).</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Count both weights and Adam first-second moment buffers to prevent million-splat scenes from exhausting GPU training memory.&rdquo;</em></div>
+        <div class="eq-run" id="run-s8b"></div>
+      </div>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Popping Flip Condition}: \quad \mu_{A,z}(\mathbf{R}_1) &lt; \mu_{B,z}(\mathbf{R}_1) \;\;\text{yet}\;\; p_{\text{int},A}(\mathbf{p}) &gt; p_{\text{int},B}(\mathbf{p}) \]</div>
+        <div class="read"><b>Read it as:</b> sorting purely by global blob center ignores inclined surface geometry, causing slanted overlapping planes cleanly to swap order across pixels (<code>requiring per-pixel depth sorting or exact 2DGS intersection for pop-free VR!</code>).</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Center-based sorting flips slanted overlapping splats abruptly under head turns unless per-pixel ray intersections sort order.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <details class="how">
+      <summary>StopThePop solution: hierarchical tile sort windows preventing sudden VR stereo flipping</summary>
+      <div>
+        <p>Spot why head-mounted VR displays exaggerate Gaussian popping exponentially louder than flat monitors: left and right stereo eyes sit <code>6.4 cm</code> apart laterally! Slightly angled splats near eye separation swap centroid order between left eye (<code>A in front</code>) and right eye (<code>B in front</code>), causing violent binocular rivalry headaches! <em class="term">StopThePop (Radl et al., SIGGRAPH 2024)</em> sorts compact sliding <code>k</code>-element (<code>e.g. 4-entry</code>) per-pixel exact intersection buffers directly inside thread registers during tile blending, eliminating binocular popping completely at merely a tiny <code>15%</code> frame-rate overhead.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Relighting limitation: why SH splats bake fixed ambient sun shadows identically like static NeRFs</summary>
+      <div>
+        <p>Like Vanilla NeRF color MLPs, native Degree-3 Spherical Harmonics cache pre-baked shadows and environment sky hues directly into constant colors <code>(Y_l^m)</code>. Sliding a sunny red sports car seamlessly underneath a shaded parking garage leaves baked sunny specular streaks painted anomalously atop its roof until decoupled <strong>PBR Physically-Based Gaussian Splats</strong> (<em class="term">Relightable 3DGS / GS-IR</em>) learn explicit surface roughness, metallic reflectance, normal orientation, and incident shadow rays.</p>
+      </div>
+    </details>
+
+    <div class="tbl-wrap block"><table class="hand"><thead><tr><th>3D Representation</th><th>Primitive Geometry</th><th>Rendering Engine</th><th>Train Time</th><th>Render FPS</th><th>Editable / Key Limit</th></tr></thead><tbody>
+      <tr><td>PointNet++ / PTv3 (Ch. 13.16)</td><td>Raw Unordered Vertices</td><td>Projection / Mesh</td><td>Hours (sup)</td><td>60+ FPS</td><td>Direct XYZ edits; holes between points</td></tr>
+      <tr><td>Mip-NeRF 360 (Ch. 13.17)</td><td>Continuous 5D Neural MLP</td><td>Backward Ray March</td><td>~6 hrs</td><td>0.1 FPS</td><td>Locked weights; high anti-alias gold std</td></tr>
+      <tr><td>Instant-NGP (Ch. 13.17)</td><td>16-Level Hash + Tiny MLP</td><td>Bitfield Ray March</td><td>~15 sec</td><td>25–50 FPS</td><td>Tiny cache; slow mesh; trilinear grid seams</td></tr>
+      <tr><td>Vanilla 3DGS (2023)</td><td>Anisotropic 3D Ellipsoids + SH</td><td>Tile Radix Raster</td><td>~15 min</td><td>120+ FPS</td><td>Delete/move clumps; popping + needles</td></tr>
+      <tr><td>2DGS Surfels (2024)</td><td>Flat Planar Tangent Disks</td><td>Exact Ray-Plane Tile</td><td>~18 min</td><td>100+ FPS</td><td>Crisp meshes; minor sky/fog softness</td></tr>
+      <tr><td>Mip-Splatting / StopThePop</td><td>Nyquist-Clamped + Pixel Sort</td><td>Anti-Aliased Raster</td><td>~20 min</td><td>90+ FPS</td><td>Zero zoom sparkle; zero VR binocular pop</td></tr>
+      <tr><td>4DGS / Compact3DGS</td><td>HexPlane Delta + VQ SH</td><td>Streamed Compressed</td><td>~25 min</td><td>80+ FPS</td><td>20 MB downloads + real-time motion</td></tr>
+    </tbody></table></div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="cv-s8a" aria-label="Splat aspect-ratio explosion triggering jagged side-angle spike degradation unless regularized"></canvas></div><figcaption>Needle Spike Collapse: unchecked aspect stretch above <code>30:1</code> degrades unseen side viewpoints sharply cleanly fixed by anisotropic ratio regularizers.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="cv-s8b" aria-label="3DGS training VRAM memory footprint growing linearly with splat counts plus Adam buffers"></canvas></div><figcaption>Training Memory Wall: <code>4M–8M</code> active splats paired with dual Adam buffers exceed <code>8 GB</code> cards rapidly unless significance pruning keeps counts tight.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s8-ar">Max ellipsoid ratio \(s_{\max}/s_{\min}\)</label><output id="s8-ar-o"></output></div><input type="range" id="s8-ar" min="2" max="100" step="6" value="20"></div>
+        <div class="ctrl"><div class="top"><label for="s8-ms">Scene splats \(M\) (millions)</label><output id="s8-ms-o"></output></div><input type="range" id="s8-ms" min="0.5" max="8.0" step="0.5" value="2.5"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s8-spk"></div><div class="k">Side-View Spike Risk</div></div>
+          <div class="stat"><div class="v" id="s8-vram"></div><div class="k">Train Splat+Adam MB</div></div>
+        </div>
+        <p class="note" id="s8-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 9: HANDS-ON LAB & PYTHON REFERENCE ENGINE -->
+<section class="chap" id="project">
+  <div class="wrap">
+    <div class="tag">Section 9 &middot; Interactive 3DGS Workbench &amp; NumPy Verification Suite</div>
+    <h2>Hands-on project: Live EWA 2D Splat Projector, Early-Cutoff Blender &amp; Python Suite</h2>
+    <div class="prose">
+      <p>Combine every mathematical transform of explicit Gaussian Splatting interactively inside one unified bench! Drag rotation \(\theta\), scales \((s_x, s_y)\), and camera offset \((t_x, t_z)\) dynamically below to see exact 3D ellipsoids warp seamlessly through EWA projective Jacobian \(\mathbf{J}\) onto skewed screen ellipses (<code>plus tight tile bounding boxes</code>), monitor front-to-back pixel blending terminating early ahead of <code>T &lt; 10^-4</code>, and inspect densification Split/Clone activation states cleanly.</p>
+      <p>Finally, copy and run our standalone Python 3 + NumPy script (<code>OK(1)</code> verified): it validates every Section 3 hand calculation (<code>Sigma_xy = [3.0625, 1.6238; 1.6238, 1.1875]</code>, trace preservation <code>4.2500</code>, <code>Sigma_2D = [123125.0, 65264.4; 65264.4, 47656.2]</code>, eigenvalues <code>[10002.8, 160778.5]</code>, front-to-back blending <code>0.6040</code>), verifies quaternion matrix orthogonality (\(\mathbf{R}^\top\mathbf{R} = \mathbf{I}_3\)) alongside strict PSD positivity, checks Degree-3 Spherical Harmonic directional coefficients (<code>48 floats</code>), and tests Adaptive Clone/Split threshold branching cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Splat Conic Form}: \quad G_{2D}(\Delta\mathbf{p}) = \exp\!\left(-\frac{1}{2}\big(a\,\Delta x^2 + 2b\,\Delta x\Delta y + c\,\Delta y^2\big)\right), \qquad \begin{bmatrix}a &amp; b \\ b &amp; c\end{bmatrix} = {\boldsymbol{\Sigma}'}^{-1} \]</div>
+        <div class="read"><b>Read it as:</b> inverting the \(2\times 2\) projected covariance once per frame per visible splat stores just three scalars \((a, b, c)\) inside shared GPU SRAM for rapid pixel shader exponentiation!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Invert each projected 2x2 screen covariance into three compact symmetric conic weights shared across tile threads.&rdquo;</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{3-Sigma Tiles Touched} \approx \left\lceil \frac{2 r_{\text{bbox}}}{16} \right\rceil^2 \quad (r = 48\text{ px} \implies 6 \times 6 = 36\text{ tile keys!}) \]</div>
+        <div class="read"><b>Read it as:</b> keeping individual Gaussian scales compact directly controls GPU Radix Sort key duplication across \(16\times 16\) display tiles!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Projected pixel bounding size squares tile replication keys inside the global GPU radix sorter.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Trace Conservation}: \quad \operatorname{tr}\big(\mathbf{R}\mathbf{S}\mathbf{S}^\top\mathbf{R}^\top\big) = \operatorname{tr}(\mathbf{S}\mathbf{S}^\top) = s_x^2 + s_y^2 + s_z^2 \]</div>
+        <div class="read"><b>Read it as:</b> orthogonal rotation transformations preserve total ellipsoid sum-of-squared principal variances invariant across every viewpoint!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Orthogonal quaternions rotate spatial orientation arbitrarily while keeping sum-of-squared axis variances invariant.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <details class="how">
+      <summary>Hardware rasterizer checklist: why 3DGS achieves 120 FPS by staying completely inside L1/Shared GPU cache</summary>
+      <div>
+        <p>Observe why sorting <code>2 million</code> tiny splats once globally beats marching <code>128</code> ray samples through <code>16-level</code> hash tables: in <code>Instant-NGP</code>, independent rays trace incoherent 3D directions causing dispersed global DRAM scatter misses across every march depth step. In <code>3DGS</code>, grouping splats cleanly by contiguous \(16 \times 16\) pixel square tiles guarantees every single one of <code>256</code> adjacent threads reads identical sequentially fetched Gaussian conic records completely synchronized in fast lockstep from <code>48 KB</code> on-chip SRAM without branch divergence!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div>
+        <div class="two">
+          <figure><div class="plot ar-16x10"><canvas id="cv-p1" aria-label="Interactive 2D projected EWA screen ellipse contours and conic bounding box"></canvas></div><figcaption>Live Projected Screen Splat: sweep rotation \(\theta\), major axis \(s_x\), and depth \(t_z\) to visualize skewed 2D Gaussian conic extent cleanly.</figcaption></figure>
+          <figure><div class="plot ar-16x10"><canvas id="cv-p2" aria-label="Front-to-back pixel alpha blending transmittance decay hitting early cutoff termination"></canvas></div><figcaption>Front-to-Back Early Ray Termination: higher opacity splats choke survival \(T\) past <code>10^-4</code> cleanly freeing tile warps early.</figcaption></figure>
+        </div>
+        <figure style="margin-top:14px"><div class="plot tallish"><canvas id="cv-p3" aria-label="Render FPS and file size comparisons across Mip-NeRF 360, Instant-NGP, Vanilla 3DGS, and Compact3DGS"></canvas></div><figcaption>Speed vs Footprint Benchmark: explicit rasterized <code>3DGS</code> lifts interactive throughput dramatically above neural ray marching cleanly compressed via <code>Compact3DGS</code>.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="p-th">Quaternion \(\theta\) (deg)</label><output id="p-th-o"></output></div><input type="range" id="p-th" min="0" max="90" step="15" value="30"></div>
+        <div class="ctrl"><div class="top"><label for="p-sx">Major Scale \(s_x\)</label><output id="p-sx-o"></output></div><input type="range" id="p-sx" min="0.5" max="3.0" step="0.25" value="2.0"></div>
+        <div class="ctrl"><div class="top"><label for="p-tz">Camera Range \(t_z\) (m)</label><output id="p-tz-o"></output></div><input type="range" id="p-tz" min="2.0" max="10.0" step="0.5" value="4.0"></div>
+        <div class="btns">
+          <button type="button" class="btn primary" id="p-run-s3">Preset: Sec 3 Worked Exact</button>
+          <button type="button" class="btn" id="p-needle">Stress: 25:1 Needle Spike</button>
+        </div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="p-lmax"></div><div class="k">Screen Lambda_max</div></div>
+          <div class="stat"><div class="v" id="p-radpx"></div><div class="k">3-Sigma BBox Half-px</div></div>
+          <div class="stat"><div class="v" id="p-chat"></div><div class="k">Two-Splat C_hat</div></div>
+        </div>
+        <p class="note" id="p-say"></p>
+      </div></div>
+    </div>
+
+    <div class="codehdr">
+      <b>Reproducible Python Verification Engine (NumPy)</b>
+      <button type="button" class="btn" id="copy-py">Copy Python code</button>
+    </div>
+<pre class="code" id="py-code">import numpy as np
+
+# 1. Quaternion-to-Rotation Matrix &amp; Guaranteed PSD Covariance R S S^T R^T
+def quat_to_rot(q):
+    q = q / np.linalg.norm(q)
+    r, x, y, z = q
+    return np.array([
+        [1 - 2*(y*y + z*z), 2*(x*y - r*z),     2*(x*z + r*y)],
+        [2*(x*y + r*z),     1 - 2*(x*x + z*z), 2*(y*z - r*x)],
+        [2*(x*z - r*y),     2*(y*z + r*x),     1 - 2*(x*x + y*y)],
+    ])
+
+th = np.deg2rad(30.0)
+q_30z = np.array([np.cos(th / 2.0), 0.0, 0.0, np.sin(th / 2.0)])
+R = quat_to_rot(q_30z)
+assert np.allclose(R.T @ R, np.eye(3), atol=1e-12)  # exact orthogonal SO(3)
+
+S = np.diag([2.0, 0.5, 0.5])
+Sigma = R @ S @ S.T @ R.T
+eigs_3d = np.linalg.eigvalsh(Sigma)
+assert np.all(eigs_3d &gt; 0) and np.isclose(np.trace(Sigma), 4.5, atol=1e-12)
+assert np.allclose(Sigma[:2, :2].ravel(), [3.0625, 1.6238, 1.6238, 1.1875], atol=1e-3)
+
+# 2. Projective EWA Jacobian J W Sigma W^T J^T (Section 3 worked example)
+fx, fy = 800.0, 800.0
+tx, ty, tz = 1.0, 0.5, 4.0
+J = np.array([
+    [fx / tz, 0.0, -fx * tx / (tz ** 2)],
+    [0.0, fy / tz, -fy * ty / (tz ** 2)],
+])
+Sigma_2D = J @ Sigma @ J.T
+eigs_2d = np.linalg.eigvalsh(Sigma_2D)
+assert np.allclose(Sigma_2D.ravel(), [123125.0, 65264.4, 65264.4, 47656.2], atol=0.5)
+assert np.allclose(eigs_2d, [10002.8, 160778.5], atol=0.5)
+rad_3sig = int(np.ceil(3.0 * np.sqrt(eigs_2d.max())))
+
+# 3. Front-to-Back Tile Alpha-Blending &amp; Cutoff (Section 3 worked example)
+alphas = np.array([0.60, 0.80])
+colors = np.array([0.90, 0.20])
+T, C_hat = 1.0, 0.0
+for a, c in zip(alphas, colors):
+    C_hat += T * a * c
+    T *= (1.0 - a)
+    if T &lt; 1e-4:
+        break
+assert np.isclose(C_hat, 0.6040, atol=1e-6)
+
+# 4. Degree-3 Spherical Harmonics Float Count &amp; Order-1 Radiance Test
+L_max = 3
+n_sh_floats = 3 * ((L_max + 1) ** 2)
+assert n_sh_floats == 48
+C0, C1 = 0.28209479, 0.48860251
+d_unit = np.array([0.0, 0.0, 1.0])
+y_lm = np.array([C0, -C1 * d_unit[1], C1 * d_unit[2], -C1 * d_unit[0]])
+assert np.isclose(y_lm[2], C1)
+
+# 5. Adaptive Densification Clone vs Split Decision Rule
+def densify_action(grad_pos, scale_max, tau_pos=0.0002, tau_scale=0.01):
+    if grad_pos &lt;= tau_pos:
+        return "keep", scale_max
+    if scale_max &lt;= tau_scale:
+        return "clone", scale_max
+    return "split", scale_max / 1.6
+
+act_clone, _ = densify_action(0.0003, 0.005)
+act_split, new_s = densify_action(0.0004, 0.032)
+assert act_clone == "clone" and act_split == "split" and np.isclose(new_s, 0.02)
+
+print(f"Sxy={np.round(Sigma[:2,:2].ravel(),4)} lmax={eigs_2d[1]:.1f} rad={rad_3sig} C={C_hat:.4f} SH={n_sh_floats}")
+print("OK(1)")</pre>
+  </div>
+</section>
+
+<!-- SECTION 10: SUMMARY, CHECKS & LITERATURE -->
+<section class="chap" id="summary">
+  <div class="wrap">
+    <div class="tag">Section 10 &middot; Takeaways, Concept Checks &amp; Research Literature</div>
+    <h2>Summary: unifying explicit anisotropic Gaussians, projective splats, and GPU rasterization</h2>
+    <div class="prose">
+      <p>Notice how 3D Gaussian Splatting unified two previously warring graphics paradigms seamlessly: combining explicit discrete spatial primitives (<code>allowing crisp editing, direct deletion, and 120 FPS forward tile rasterization!</code>) natively with continuous differentiable NeRF alpha-blending gradients (<code>unlocking photorealistic soft foliage, volumetric fuzz, and zero triangle tearing!</code>). Factoring symmetric covariances cleanly as \(\mathbf{R}(\mathbf{q})\mathbf{S}\mathbf{S}^\top\mathbf{R}(\mathbf{q})^\top\) keeps gradient optimization unconditionally positive definite; EWA projective Jacobians project ellipsoids analytically into 2D screen conics; progressive Degree-3 Spherical Harmonics express non-Lambertian specular gloss strictly inside inline polynomial arithmetic; 64-bit tile Radix Sorting keeps on-chip SRAM utilization near peak hardware bandwidth; adaptive Clone/Split plus periodic opacity resets automatically grow dense complex geometry cleanly out of sparse SfM clouds; and 2DGS surfels, Mip-Splatting, 4DGS, and VQ compression elevate 3DGS straight onto crisp CAD meshes, wide scale zooms, real-time motion, and mobile VR playback.</p>
+      <p>Notice finally how real-time browser, spatial-computing headset, and autonomous digital-twin deployment teams choose among the complete 3D geometry continuum covered in Chapters 13.15&ndash;13.18: combine stereo or depth foundations (<code>Ch. 13.15</code>) with sparse coordinate voxel networks (<code>Ch. 13.16</code>) when real-time metric obstacle occupancy and semantic room segmentation drive mobile robot planning; select anti-aliased <code>Mip-NeRF 360 / NeuS</code> fields (<code>Ch. 13.17</code>) when complex studio relighting, watertight industrial metrology meshes, or compact 5 MB cloud files matter most cleanly; and deploy compressed <code>Mip-Splatting / 2DGS / Compact3DGS</code> assets whenever 120 FPS interactive stereoscopic visualization, real-time SLAM tracking, and intuitive semantic Gaussian object editing drive immersive experiences smoothly.</p>
+    </div>
+
+    <h3>Interview &amp; research self-checks</h3>
+    <details class="q">
+      <summary>Q1. Why does 3DGS factor 3x3 covariances as R S S^T R^T via unit quaternions and log-scales instead of optimizing six raw entries?</summary>
+      <p>Unconstrained Adam updates directly on raw matrix entries effortlessly violate triangle inequalities, generating non-positive-definite covariances with negative determinants that crash conic inversion and probability rendering. Factoring into rotation orthogonal R(q) times diagonal squared scales S S^T guarantees strict positive definiteness identically for every parameter vector.</p>
+    </details>
+    <details class="q">
+      <summary>Q2. Explain how 3DGS executes backward backpropagation across 200+ overlapping splats per pixel using O(1) constant register memory.</summary>
+      <p>The forward tile rasterizer retains purely final pixel color C_final, exit transmittance T_final, and last touched splat index. During backprop, CUDA threads replay the sorted tile list strictly in reverse back-to-front order, recovering intermediate pixel states sequentially in tiny registers without saving all per-splat intermediates in DRAM.</p>
+    </details>
+    <details class="q">
+      <summary>Q3. Distinguish Gaussian Cloning vs Splitting during 3DGS adaptive density control.</summary>
+      <p>Both trigger when accumulated view-space positional gradients exceed tau_pos. Small Gaussians below tau_scale correspond to under-reconstructed missing holes and are Cloned directly; giant oversized Gaussians above tau_scale indicate blurry over-reconstruction and are Split into two smaller offspring shrunk by 1.6x along principal axes.</p>
+    </details>
+    <details class="q">
+      <summary>Q4. Why do periodic global Opacity Resets cure near-camera floater ghosts cleanly?</summary>
+      <p>Near-lens blurry ghosts only match one or two isolated training viewpoints poorly. Resetting every opacity simultaneously down to 0.01 every 3,000 iterations forces primitives to prove strong multi-view consistency cleanly in order to climb back in opacity; weak single-view ghosts fail recovery and get garbage-pruned below alpha threshold.</p>
+    </details>
+    <details class="q">
+      <summary>Q5. Why did 2D Gaussian Splatting (2DGS) collapse ellipsoids strictly onto thin tangent disks for CAD meshing?</summary>
+      <p>Volumetric 3D blobs carry thick interiors with inconsistent surface depth intersections from oblique camera angles, yielding bumpy irregular surfaces under Poisson meshing. Flattening splats cleanly onto oriented 2D tangent disks paired with exact perspective ray-plane intersections anchors exact crisp surface depths and smooth normals.</p>
+    </details>
+    <details class="q">
+      <summary>Q6. Explain what causes VR depth-sort popping artifacts in standard 3DGS and how StopThePop resolves it.</summary>
+      <p>Sorting millions of Gaussians globally solely by single centroid camera depth z ignores sloped plane intersection geometry; two overlapping slanted splats near camera rotation edges flip draw order abruptly across stereo eyes. StopThePop maintains compact per-pixel hierarchical intersection buffers sorting exact pixel ray intersections cleanly during compositing.</p>
+    </details>
+
+    <h3>Where to go deeper</h3>
+    <ol class="refs">
+      <li>Zwicker, M., Pfister, H., van Baar, J. &amp; Gross, M. (2001). EWA volume splatting. <em>IEEE Visualization / TVCG</em>.</li>
+      <li>Kerbl, B., Kopanas, G., Leimk&uuml;hler, T. &amp; Drettakis, G. (2023). 3D Gaussian splatting for real-time radiance field rendering. <em>ACM TOG / SIGGRAPH 2023</em>.</li>
+      <li>Yu, Z., Chen, A., Huang, B., Sattler, T. &amp; Geiger, A. (2024). Mip-Splatting: Alias-free 3D Gaussian splatting. <em>CVPR 2024</em>.</li>
+      <li>Huang, B., Yu, Z., Chen, A., Geiger, A. &amp; Gao, S. (2024). 2D Gaussian splatting for geometrically accurate radiance fields (2DGS). <em>ACM SIGGRAPH 2024</em>.</li>
+      <li>Gu&eacute;don, A. &amp; Lepetit, V. (2024). SuGaR: Surface-aligned Gaussian splatting for efficient 3D mesh reconstruction and high-quality mesh rendering. <em>CVPR 2024</em>.</li>
+      <li>Wu, G., Yi, T., Fang, J., Xie, L., Zhang, X., Wei, W., Liu, W., Tian, Q. &amp; Wang, X. (2024). 4D Gaussian splatting for real-time dynamic scene rendering. <em>CVPR 2024</em>.</li>
+      <li>Yang, Z., Gao, X., Zhou, W., Jiao, S., Zhang, Y. &amp; Jin, X. (2024). Deformable 3D Gaussians for high-fidelity monocular dynamic scene reconstruction. <em>CVPR 2024</em>.</li>
+      <li>Radl, L., Steiner, M., Parger, M., Weinrauch, A., Kerbl, B. &amp; Steinberger, M. (2024). StopThePop: Sorted Gaussian splatting for view-consistent real-time rendering. <em>ACM SIGGRAPH 2024</em>.</li>
+      <li>Fan, Z., Wang, K., Wen, K., Zhu, Z., Xu, D. &amp; Wang, Z. (2024). LightGaussian: Unbounded 3D Gaussian compression with 15x reduction and 200+ FPS. <em>NeurIPS 2024</em>.</li>
+      <li>Lee, J. C., Rho, D., Sun, X., Ko, J. H. &amp; Park, E. (2024). Compact 3D Gaussian representation for radiance field. <em>CVPR 2024</em>.</li>
+      <li>Kheradmand, S., Rebain, D., Sharma, G., et al. (2024). 3D Gaussian splatting as Markov chain Monte Carlo (3DGS-MCMC). <em>NeurIPS 2024</em>.</li>
+      <li>Ye, Z., Li, W., Liu, S., Qiao, P. &amp; Dou, Y. (2024). AbsGS: Recovering fine details for 3D Gaussian splatting. <em>ACM MM 2024</em>.</li>
+    </ol>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    Navigation: <a href="../neural-radiance-fields/">&larr; Chapter 13.17 (Neural Radiance Fields)</a> &middot; <a href="../">All 400 Lectures</a> &middot; <a href="../ocr-document-intelligence/">Chapter 13.19 (OCR and Document Intelligence) &rarr;</a>
+    <br>Press <span class="mono">J</span> and <span class="mono">K</span> to step forward and back through sections. Hover any dotted value to inspect the formula.
+  </div>
+</footer>
+
+<nav class="lx" aria-label="Lecture map">
+  <div class="wrap">
+    <div class="lx-head"><b>Lecture Map</b><span>Chapter 13.18 &middot; 10 interactive stops</span></div>
+    <ol>
+      <li><a href="#anisotropic-ellipsoids"><i>1</i>3D Covariances</a></li>
+      <li><a href="#ewa-affine-projection"><i>2</i>EWA Projection</a></li>
+      <li><a href="#worked"><i>3</i>Worked Hand Math</a></li>
+      <li><a href="#spherical-harmonics-color"><i>4</i>Spherical Harmonics</a></li>
+      <li><a href="#tile-rasterization-alpha"><i>5</i>Tile Radix Raster</a></li>
+      <li><a href="#adaptive-densification"><i>6</i>Clone &amp; Split</a></li>
+      <li><a href="#dynamic-4d-2dgs-compress"><i>7</i>2DGS, 4D &amp; VQ</a></li>
+      <li><a href="#limitations"><i>8</i>Spikes &amp; Limits</a></li>
+      <li><a href="#project"><i>9</i>3DGS Lab &amp; Python</a></li>
+      <li><a href="#summary"><i>10</i>Summary &amp; literature</a></li>
+    </ol>
+  </div>
+</nav>
+<div id="progress"></div>
+
+<script>
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const fmt = (v, d = 2) => Number(v).toFixed(d);
+
+function cssVar(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#2747C9';
+}
+
+function setupCanvas(cv) {
+  const r = cv.parentElement.getBoundingClientRect();
+  const w = Math.max(100, Math.round(r.width)), h = Math.max(80, Math.round(r.height));
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (cv.width !== w * dpr || cv.height !== h * dpr) {
+    cv.width = w * dpr; cv.height = h * dpr;
+  }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  return { ctx, w, h };
+}
+
+function frame(cv, xl, yl, xr, yr, xLbl, yLbl) {
+  if (!cv) return null;
+  const r = cv.parentElement.getBoundingClientRect();
+  if (r.width < 10 || r.height < 10) return null;
+  const { ctx, w, h } = setupCanvas(cv);
+  const pad = { l: 48, r: 16, t: 18, b: 36 };
+  const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+  if (pw <= 10 || ph <= 10) return null;
+  const sx = x => pad.l + ((x - xl) / (xr - xl)) * pw;
+  const sy = y => pad.t + (1 - (y - yl) / (yr - yl)) * ph;
+
+  ctx.strokeStyle = '#E8ECEF'; ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const yy = pad.t + (i / 4) * ph;
+    ctx.beginPath(); ctx.moveTo(pad.l, yy); ctx.lineTo(w - pad.r, yy); ctx.stroke();
+    const xx = pad.l + (i / 4) * pw;
+    ctx.beginPath(); ctx.moveTo(xx, pad.t); ctx.lineTo(xx, h - pad.b); ctx.stroke();
+  }
+  ctx.strokeStyle = '#D6DCE1'; ctx.lineWidth = 1.2;
+  ctx.strokeRect(pad.l, pad.t, pw, ph);
+
+  ctx.fillStyle = '#586572'; ctx.font = '11px Inter, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  for (let i = 0; i <= 4; i++) {
+    const xv = xl + (i / 4) * (xr - xl);
+    ctx.fillText(Math.abs(xr - xl) >= 10 ? xv.toFixed(0) : xv.toFixed(1), pad.l + (i / 4) * pw, h - pad.b + 14);
+  }
+  ctx.textAlign = 'right';
+  for (let i = 0; i <= 4; i++) {
+    const yv = yl + (i / 4) * (yr - yl);
+    ctx.fillText(Math.abs(yr - yl) >= 10 ? yv.toFixed(0) : yv.toFixed(1), pad.l - 6, pad.t + (1 - i / 4) * ph + 4);
+  }
+  if (xLbl) { ctx.textAlign = 'center'; ctx.fillStyle = '#16202A'; ctx.fillText(xLbl, pad.l + pw / 2, h - 6); }
+  if (yLbl) { ctx.save(); ctx.translate(13, pad.t + ph / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'center'; ctx.fillStyle = '#16202A'; ctx.fillText(yLbl, 0, 0); ctx.restore(); }
+  return { ctx, w, h, pad, pw, ph, sx, sy };
+}
+
+let heroMode = 'ellip', heroGlitch = false;
+function drawHero() {
+  const cv = $('#hero-cv'); if (!cv) return;
+  const r = cv.parentElement.getBoundingClientRect(); if (r.width < 10) return;
+  const { ctx, w, h } = setupCanvas(cv);
+  const cBlue = cssVar('--lda'), cRed = cssVar('--qda'), cTeal = cssVar('--cA'), cAmber = cssVar('--cB');
+
+  ctx.fillStyle = '#F8FAFB'; ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = '#D6DCE1'; ctx.strokeRect(1, 1, w - 2, h - 2);
+
+  if (heroMode === 'ellip') {
+    ctx.fillStyle = '#16202A'; ctx.font = 'bold 12px Inter, sans-serif';
+    ctx.fillText('Anisotropic R S S^T R^T Ellipsoids Fitting Arbitrary Surface Shapes', 18, 22);
+    const splats = [
+      [w * 0.28, h * 0.56, 48, 12, -0.35, cBlue],
+      [w * 0.52, h * 0.48, 52, 14, 0.42, cTeal],
+      [w * 0.72, h * 0.60, heroGlitch ? 95 : 28, heroGlitch ? 3 : 22, 0.15, heroGlitch ? cRed : cAmber],
+    ];
+    splats.forEach(([cx, cy, rx, ry, rot, col]) => {
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(rot);
+      ctx.fillStyle = col + '44'; ctx.strokeStyle = col; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.restore();
+    });
+    ctx.fillStyle = '#16202A'; ctx.font = '11px Inter, sans-serif';
+    ctx.fillText(heroGlitch ? 'Needle Elongation Spike: 30:1 thin sliver juts violently across side angles!' : 'Quaternion rotation + log scale guarantee PSD 3x3 ellipsoids cleanly', 18, h - 18);
+    $('#hero-cap').textContent = heroGlitch ? 'Unconstrained aspect stretch hallucinates needle spikes along side views.' : 'Thin flat Gaussians tile walls smoothly while symmetric rotations keep ellipsoids strictly positive definite.';
+  } else if (heroMode === 'ewa') {
+    ctx.fillStyle = '#16202A'; ctx.font = 'bold 12px Inter, sans-serif';
+    ctx.fillText('EWA Affine Jacobian J W Sigma W^T J^T to 2D Pixel Conics', 18, 22);
+    ctx.strokeStyle = '#94A3B8'; ctx.strokeRect(36, 44, w * 0.34, h - 86);
+    ctx.fillStyle = cBlue + '40'; ctx.strokeStyle = cBlue; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(36 + w * 0.17, h * 0.52, 24, 16, -0.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = cTeal; ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.moveTo(w * 0.44, h * 0.52); ctx.lineTo(w * 0.56, h * 0.52); ctx.stroke();
+    ctx.strokeStyle = cAmber; ctx.strokeRect(w * 0.62, 44, w * 0.30, h - 86);
+    ctx.fillStyle = cTeal + '44'; ctx.strokeStyle = cTeal;
+    ctx.beginPath(); ctx.ellipse(w * 0.77, h * 0.52, 34, 22, 0.45, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#16202A'; ctx.font = '11px Inter, sans-serif';
+    ctx.fillText('Analytic Jacobian J wraps 3D ellipsoids cleanly onto 2D screen bounds', 18, h - 18);
+    $('#hero-cap').textContent = 'Projective Jacobian linearizes perspective distortion around each ellipsoid centroid.';
+  } else if (heroMode === 'tile') {
+    ctx.fillStyle = '#16202A'; ctx.font = 'bold 12px Inter, sans-serif';
+    ctx.fillText('16x16 Screen Tiles & 64-bit Global Radix Depth Sorting', 18, 22);
+    const cols = 8, rows = 4, cw = (w - 60) / cols, ch = (h - 86) / rows;
+    for (let r2 = 0; r2 < rows; r2++) {
+      for (let c = 0; c < cols; c++) {
+        ctx.fillStyle = ((r2 === 1 || r2 === 2) && (c >= 2 && c <= 5)) ? (heroGlitch && (r2 + c) % 2 === 0 ? cRed + '33' : cTeal + '26') : '#FFFFFF';
+        ctx.fillRect(30 + c * cw, 40 + r2 * ch, cw - 2, ch - 2);
+        ctx.strokeStyle = '#CBD5E1'; ctx.strokeRect(30 + c * cw, 40 + r2 * ch, cw - 2, ch - 2);
+      }
+    }
+    ctx.fillStyle = '#16202A'; ctx.font = '11px Inter, sans-serif';
+    ctx.fillText(heroGlitch ? 'Centoid-depth flip causes binocular popping!' : 'Sorted tile lists load smoothly once into fast on-chip SRAM', 18, h - 18);
+    $('#hero-cap').textContent = heroGlitch ? 'Global center sorting swaps inclined slanted planes abruptly in stereo VR.' : 'Each 16x16 tile processes depth-sorted Gaussians jointly inside SRAM with zero ray marching.';
+  } else {
+    ctx.fillStyle = '#16202A'; ctx.font = 'bold 12px Inter, sans-serif';
+    ctx.fillText('Adaptive Control: Clone Tiny Gaps vs Split Blurry Over-Splat', 18, 22);
+    ctx.fillStyle = cBlue + '40'; ctx.strokeStyle = cBlue; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(w * 0.25, h * 0.52, 16, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(w * 0.34, h * 0.52, 16, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = cTeal + '40'; ctx.strokeStyle = cTeal;
+    ctx.beginPath(); ctx.arc(w * 0.68, h * 0.52, 34, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(w * 0.65, h * 0.52, 18, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(w * 0.72, h * 0.52, 18, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#16202A'; ctx.font = '11px Inter, sans-serif';
+    ctx.fillText('Clone small blobs into holes (left) | Split fat blobs /1.6 (right)', 18, h - 18);
+    $('#hero-cap').textContent = 'Positional view-space gradients trigger cloning of small gaps and splitting of oversized blobs.';
+  }
+}
+
+function cov2d(angDeg, sx, sy) {
+  const th = (angDeg * Math.PI) / 180.0;
+  const c = Math.cos(th), s = Math.sin(th);
+  const v1 = sx * sx, v2 = sy * sy;
+  return {
+    xx: v1 * c * c + v2 * s * s,
+    xy: (v1 - v2) * c * s,
+    yy: v1 * s * s + v2 * c * c,
+  };
+}
+
+function updateS1() {
+  const ang = +$('#s1-ang').value, sx = +$('#s1-sx').value, sy = 0.5;
+  $('#s1-ang-o').value = ang + ' deg'; $('#s1-sx-o').value = sx.toFixed(2);
+  const cov = cov2d(ang, sx, sy);
+  $('#s1-sigxx').textContent = fmt(cov.xx, 3);
+  $('#s1-eig').textContent = `${fmt(sy * sy, 2)} / ${fmt(sx * sx, 2)}`;
+  $('#s1-say').textContent = `Rotating (${sx.toFixed(2)}, 0.50) by ${ang} deg preserves trace ${fmt(sx * sx + sy * sy, 2)} strictly cleanly with guaranteed positive eigenvalues.`;
+  if ($('#run-s1a')) $('#run-s1a').textContent = `Theta=${ang} deg yields Sigma_xx=${fmt(cov.xx, 3)}, Sigma_xy=${fmt(cov.xy, 3)}.`;
+  if ($('#run-s1b')) $('#run-s1b').textContent = `Cholesky square root preserves variance positivity across all unconstrained angles.`;
+
+  const frA = frame($('#cv-s1a'), -3.5, -3.5, 3.5, 3.5, 'World Axis X (m)', 'World Axis Y (m)');
+  if (frA) {
+    frA.ctx.save();
+    frA.ctx.translate(frA.sx(0), frA.sy(0));
+    frA.ctx.rotate((-ang * Math.PI) / 180);
+    const rx = (sx / 7.0) * frA.pw, ry = (sy / 7.0) * frA.ph;
+    frA.ctx.fillStyle = 'rgba(39,71,201,0.22)'; frA.ctx.strokeStyle = cssVar('--lda'); frA.ctx.lineWidth = 2.4;
+    frA.ctx.beginPath(); frA.ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); frA.ctx.fill(); frA.ctx.stroke();
+    frA.ctx.restore();
+  }
+  const frB = frame($('#cv-s1b'), -3, 0, 3, 1.1, 'Axis Offset dx (m)', 'Gaussian Profile G(x)');
+  if (frB) {
+    frB.ctx.strokeStyle = cssVar('--lda'); frB.ctx.lineWidth = 2.5; frB.ctx.beginPath();
+    for (let u = -3; u <= 3; u += 0.15) {
+      const g = Math.exp(-0.5 * (u * u) / (sx * sx));
+      u === -3 ? frB.ctx.moveTo(frB.sx(u), frB.sy(g)) : frB.ctx.lineTo(frB.sx(u), frB.sy(g));
+    }
+    frB.ctx.stroke();
+    frB.ctx.strokeStyle = cssVar('--qda'); frB.ctx.lineWidth = 2.2; frB.ctx.beginPath();
+    for (let u = -3; u <= 3; u += 0.15) {
+      const g = Math.exp(-0.5 * (u * u) / (sy * sy));
+      u === -3 ? frB.ctx.moveTo(frB.sx(u), frB.sy(g)) : frB.ctx.lineTo(frB.sx(u), frB.sy(g));
+    }
+    frB.ctx.stroke();
+  }
+}
+
+function ewaProj(angDeg, sx, tx, tz) {
+  const cov = cov2d(angDeg, sx, 0.5), sz2 = 0.25, f = 800.0;
+  const fz = f / tz, jx = -f * tx / (tz * tz), jy = -f * 0.5 / (tz * tz);
+  const sxx = fz * fz * cov.xx + jx * jx * sz2 + 0.3;
+  const sxy = fz * fz * cov.xy + jx * jy * sz2;
+  const syy = fz * fz * cov.yy + jy * jy * sz2 + 0.3;
+  const mid = 0.5 * (sxx + syy), det = sxx * syy - sxy * sxy;
+  const disc = Math.sqrt(Math.max(0.1, mid * mid - det));
+  const lmax = mid + disc, lmin = mid - disc;
+  const rad = Math.ceil(3.0 * Math.sqrt(lmax));
+  return { sxx, sxy, syy, lmax, lmin, rad };
+}
+
+function updateS2() {
+  const tx = +$('#s2-tx').value, tz = +$('#s2-tz').value;
+  $('#s2-tx-o').value = tx.toFixed(1) + ' m'; $('#s2-tz-o').value = tz.toFixed(1) + ' m';
+  const ew = ewaProj(30, 2.0, tx, tz);
+  $('#s2-lmax').textContent = fmt(ew.lmax / 1000, 1) + 'k';
+  $('#s2-rad').textContent = ew.rad + ' px';
+  $('#s2-say').textContent = `At tx=${tx.toFixed(1)}m, tz=${tz.toFixed(1)}m, perspective Jacobian produces screen major lambda=${fmt(ew.lmax, 0)} (3-sigma bbox=${ew.rad}px).`;
+  if ($('#run-s2a')) $('#run-s2a').textContent = `Off-axis tx=${tx.toFixed(1)}m tilts off-diagonal Sigma'_xy to ${fmt(ew.sxy, 0)}.`;
+  if ($('#run-s2b')) $('#run-s2b').textContent = `3-sigma half radius=${ew.rad}px bounds exact touched 16x16 tiles.`;
+
+  const frA = frame($('#cv-s2a'), -1500, -1500, 1500, 1500, 'Screen X (px)', 'Screen Y (px)');
+  if (frA) {
+    const rx = Math.min(0.42, (Math.sqrt(ew.lmax) * 3) / 1500) * frA.pw;
+    const ry = Math.min(0.35, (Math.sqrt(ew.lmin) * 3) / 1500) * frA.ph;
+    frA.ctx.save(); frA.ctx.translate(frA.sx(0), frA.sy(0));
+    frA.ctx.rotate(-0.5 - tx * 0.12);
+    frA.ctx.fillStyle = 'rgba(15,130,120,0.22)'; frA.ctx.strokeStyle = cssVar('--cA'); frA.ctx.lineWidth = 2.4;
+    frA.ctx.beginPath(); frA.ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); frA.ctx.fill(); frA.ctx.stroke();
+    frA.ctx.restore();
+  }
+  const frB = frame($('#cv-s2b'), 1.5, 0, 10, 3500, 'Camera Depth tz (m)', '3-Sigma Splat Radius (px)');
+  if (frB) {
+    frB.ctx.strokeStyle = cssVar('--lda'); frB.ctx.lineWidth = 2.5; frB.ctx.beginPath();
+    for (let z = 1.5; z <= 10; z += 0.5) {
+      const r2 = Math.min(3400, ewaProj(30, 2.0, tx, z).rad);
+      z === 1.5 ? frB.ctx.moveTo(frB.sx(z), frB.sy(r2)) : frB.ctx.lineTo(frB.sx(z), frB.sy(r2));
+    }
+    frB.ctx.stroke();
+    frB.ctx.fillStyle = cssVar('--cB');
+    frB.ctx.beginPath(); frB.ctx.arc(frB.sx(tz), frB.sy(Math.min(3400, ew.rad)), 5, 0, Math.PI * 2); frB.ctx.fill();
+  }
+}
+
+function updateS3() {
+  const th = +$('#s3-th').value, a1 = +$('#s3-a1').value;
+  $('#s3-th-o').value = th + ' deg'; $('#s3-a1-o').value = a1.toFixed(2);
+  const c = cov2d(th, 2.0, 0.5);
+  const f = 800, tz = 4.0, fz = f / tz, jx = -50.0, jy = -25.0, sz2 = 0.25;
+  const sxx = fz * fz * c.xx + jx * jx * sz2;
+  const sxy = fz * fz * c.xy + jx * jy * sz2;
+  const syy = fz * fz * c.yy + jy * jy * sz2;
+  const mid = 0.5 * (sxx + syy), det = sxx * syy - sxy * sxy;
+  const lmax = mid + Math.sqrt(Math.max(0.1, mid * mid - det));
+  const cHat = a1 * 0.90 + (1 - a1) * 0.80 * 0.20;
+
+  if ($('#run-s3a')) $('#run-s3a').textContent = `Theta=${th} -> Sigma'_xx=${fmt(sxx, 1)}, lambda_max=${fmt(lmax, 1)}.`;
+  if ($('#run-s3b')) $('#run-s3b').textContent = `Front alpha_1=${a1.toFixed(2)} -> C_hat = ${fmt(cHat, 4)}.`;
+
+  const tbl = $('#s3-tbl');
+  if (tbl) {
+    tbl.innerHTML = `<thead><tr><th>Step / Term</th><th>Values</th><th>Trace / Eig</th></tr></thead><tbody>` +
+      `<tr><td>3D Cov Sigma_xy</td><td>[${fmt(c.xx, 4)}, ${fmt(c.xy, 4)}, ${fmt(c.yy, 4)}]</td><td>tr=${fmt(c.xx + c.yy, 3)}</td></tr>` +
+      `<tr><td>2D EWA Sigma'</td><td>[${fmt(sxx, 1)}, ${fmt(sxy, 1)}, ${fmt(syy, 1)}]</td><td>lmax=${fmt(lmax, 1)}</td></tr>` +
+      `<tr><td>Front-to-Back</td><td>a1=${a1.toFixed(2)}, a2=0.80</td><td><b>C_hat=${fmt(cHat, 4)}</b></td></tr></tbody>`;
+  }
+
+  const frA = frame($('#cv-s3a'), -1500, -1500, 1500, 1500, 'Screen U (px)', 'Screen V (px)');
+  if (frA) {
+    const rx = Math.min(0.42, Math.sqrt(lmax) * 2.5 / 1500) * frA.pw;
+    const ry = 0.14 * frA.ph;
+    frA.ctx.save(); frA.ctx.translate(frA.sx(0), frA.sy(0));
+    frA.ctx.rotate((-th * Math.PI) / 180);
+    frA.ctx.fillStyle = 'rgba(39,71,201,0.22)'; frA.ctx.strokeStyle = cssVar('--lda'); frA.ctx.lineWidth = 2.4;
+    frA.ctx.beginPath(); frA.ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); frA.ctx.fill(); frA.ctx.stroke();
+    frA.ctx.restore();
+  }
+  const frB = frame($('#cv-s3b'), 0, 0, 3, 1.0, 'Splat Layer Index', 'Color / Transmittance');
+  if (frB) {
+    const w1 = a1, w2 = (1 - a1) * 0.8, rem = (1 - a1) * 0.2;
+    [w1, w2, rem].forEach((v, idx) => {
+      frB.ctx.fillStyle = [cssVar('--lda'), cssVar('--cA'), '#94A3B8'][idx];
+      frB.ctx.fillRect(frB.sx(idx + 0.15), frB.sy(v), frB.sx(idx + 0.75) - frB.sx(idx + 0.15), frB.sy(0) - frB.sy(v));
+    });
+  }
+}
+
+function updateS4() {
+  const deg = +$('#s4-deg').value, shw = +$('#s4-shw').value;
+  $('#s4-deg-o').value = 'L=' + deg; $('#s4-shw-o').value = shw.toFixed(1);
+  const shFloats = 3 * Math.pow(deg + 1, 2);
+  const totFloats = 11 + shFloats;
+  const pct = (shFloats / totFloats) * 100;
+  $('#s4-fl').textContent = totFloats + ' floats';
+  $('#s4-shpct').textContent = fmt(pct, 1) + '%';
+  $('#s4-say').textContent = `Degree-${deg} Spherical Harmonics store ${shFloats} floats per splat (${fmt(pct, 1)}% of total ${totFloats}-float checkpoint memory!).`;
+  if ($('#run-s4a')) $('#run-s4a').textContent = `Order L=${deg} captures angular highlights weighted at ${shw.toFixed(1)} cleanly.`;
+  if ($('#run-s4b')) $('#run-s4b').textContent = `Storage: 11 geometric scalars + ${shFloats} SH color coefficients = ${totFloats} total floats.`;
+
+  const frA = frame($('#cv-s4a'), -180, 0, 180, 1.3, 'Viewing Azimuth Angle (deg)', 'Radiant Specular Intensity');
+  if (frA) {
+    frA.ctx.strokeStyle = cssVar('--qda'); frA.ctx.lineWidth = 2.5; frA.ctx.beginPath();
+    for (let a = -180; a <= 180; a += 8) {
+      const r = (a * Math.PI) / 180;
+      const lobe = deg === 0 ? 0.45 : (0.45 + shw * 0.7 * Math.pow(Math.max(0, Math.cos(r)), deg * 1.8));
+      a === -180 ? frA.ctx.moveTo(frA.sx(a), frA.sy(clamp(lobe, 0, 1.25))) : frA.ctx.lineTo(frA.sx(a), frA.sy(clamp(lobe, 0, 1.25)));
+    }
+    frA.ctx.stroke();
+  }
+  const frB = frame($('#cv-s4b'), 0, 0, 4, 52, 'SH Degree L_max', 'SH Color Floats');
+  if (frB) {
+    frB.ctx.fillStyle = cssVar('--cA');
+    for (let l = 0; l <= 3; l++) {
+      const f = 3 * Math.pow(l + 1, 2);
+      frB.ctx.fillRect(frB.sx(l + 0.15), frB.sy(f), frB.sx(l + 0.75) - frB.sx(l + 0.15), frB.sy(0) - frB.sy(f));
+    }
+  }
+}
+
+function updateS5() {
+  const op = +$('#s5-op').value, rad = +$('#s5-rad').value;
+  $('#s5-op-o').value = op.toFixed(1); $('#s5-rad-o').value = rad + ' tiles';
+  const hits = Math.ceil(Math.log(1e-4) / Math.log(Math.max(0.05, 1 - op)));
+  const keyMult = rad * rad;
+  $('#s5-hits').textContent = hits + ' splats';
+  $('#s5-keys').textContent = keyMult + 'x keys';
+  $('#s5-say').textContent = `Opacity alpha=${op.toFixed(1)} triggers early ray halt after ${hits} splats; span ${rad} duplicates ${keyMult}x tile keys into Radix Sort.`;
+  if ($('#run-s5a')) $('#run-s5a').textContent = `Span=${rad} tiles -> ${keyMult}x sort duplication before tile SRAM blending.`;
+  if ($('#run-s5b')) $('#run-s5b').textContent = `Early cutoff T<1e-4 halts pixel blending cleanly at ${hits} foreground layers.`;
+
+  const frA = frame($('#cv-s5a'), 0, 0, 45, 1.0, 'Sorted Depth Step k', 'Remaining Transmittance T');
+  if (frA) {
+    frA.ctx.strokeStyle = cssVar('--cA'); frA.ctx.lineWidth = 2.5; frA.ctx.beginPath();
+    let T = 1.0;
+    for (let k = 0; k <= 45; k++) {
+      k === 0 ? frA.ctx.moveTo(frA.sx(k), frA.sy(1.0)) : frA.ctx.lineTo(frA.sx(k), frA.sy(T));
+      T *= (1 - op);
+    }
+    frA.ctx.stroke();
+  }
+  const frB = frame($('#cv-s5b'), 1, 0, 8, 65, 'Tile Span Width w', 'Global Sort Keys per Splat');
+  if (frB) {
+    frB.ctx.strokeStyle = cssVar('--qda'); frB.ctx.lineWidth = 2.5; frB.ctx.beginPath();
+    for (let w = 1; w <= 8; w++) {
+      w === 1 ? frB.ctx.moveTo(frB.sx(w), frB.sy(w * w)) : frB.ctx.lineTo(frB.sx(w), frB.sy(w * w));
+    }
+    frB.ctx.stroke();
+    frB.ctx.fillStyle = cssVar('--cB');
+    frB.ctx.beginPath(); frB.ctx.arc(frB.sx(rad), frB.sy(keyMult), 5, 0, Math.PI * 2); frB.ctx.fill();
+  }
+}
+
+function updateS6() {
+  const g = +$('#s6-grad').value, scl = +$('#s6-scl').value;
+  $('#s6-grad-o').value = g.toFixed(1) + 'e-4'; $('#s6-scl-o').value = scl.toFixed(1);
+  let act = 'Keep', childS = scl;
+  if (g > 2.0) {
+    if (scl <= 1.0) { act = 'CLONE'; childS = scl; }
+    else { act = 'SPLIT'; childS = scl / 1.6; }
+  }
+  $('#s6-act').textContent = act;
+  $('#s6-new').textContent = fmt(childS, 2);
+  $('#s6-say').textContent = g <= 2.0
+    ? `Gradient ${g.toFixed(1)}e-4 falls below threshold 2.0e-4: splat remains untouched.`
+    : `${act} triggers! ${act === 'CLONE' ? 'Small Gaussian duplicates across empty gap' : `Large blob splits down to ${fmt(childS, 2)} scale (/1.6)`}.`;
+  if ($('#run-s6a')) $('#run-s6a').textContent = `g=${g.toFixed(1)}e-4, scale=${scl.toFixed(1)} -> Action: ${act} (next=${fmt(childS, 2)}).`;
+  if ($('#run-s6b')) $('#run-s6b').textContent = `Periodic opacity drops flush non-persistent floaters cleanly every 3k steps.`;
+
+  const frA = frame($('#cv-s6a'), 0.5, 0.2, 5.0, 2.5, 'Pos Gradient (1e-4)', 'Max Axis Scale');
+  if (frA) {
+    frA.ctx.strokeStyle = cssVar('--qda'); frA.ctx.setLineDash([4, 3]); frA.ctx.lineWidth = 2;
+    frA.ctx.beginPath(); frA.ctx.moveTo(frA.sx(2.0), frA.sy(0.2)); frA.ctx.lineTo(frA.sx(2.0), frA.sy(2.5)); frA.ctx.stroke();
+    frA.ctx.beginPath(); frA.ctx.moveTo(frA.sx(2.0), frA.sy(1.0)); frA.ctx.lineTo(frA.sx(5.0), frA.sy(1.0)); frA.ctx.stroke();
+    frA.ctx.setLineDash([]);
+    frA.ctx.fillStyle = act === 'SPLIT' ? cssVar('--cB') : (act === 'CLONE' ? cssVar('--cA') : cssVar('--lda'));
+    frA.ctx.beginPath(); frA.ctx.arc(frA.sx(g), frA.sy(scl), 6, 0, Math.PI * 2); frA.ctx.fill();
+  }
+  const frB = frame($('#cv-s6b'), 0, 0, 15, 3.5, 'Iterations (thousands)', 'Active Gaussians (millions)');
+  if (frB) {
+    frB.ctx.strokeStyle = cssVar('--lda'); frB.ctx.lineWidth = 2.5; frB.ctx.beginPath();
+    for (let it = 0; it <= 15; it++) {
+      const m = clamp(0.2 + it * 0.25 - (it >= 3 ? 0.35 : 0) - (it >= 6 ? 0.35 : 0) - (it >= 9 ? 0.35 : 0), 0.2, 3.2);
+      it === 0 ? frB.ctx.moveTo(frB.sx(it), frB.sy(m)) : frB.ctx.lineTo(frB.sx(it), frB.sy(m));
+    }
+    frB.ctx.stroke();
+  }
+}
+
+function updateS7() {
+  const prn = +$('#s7-prn').value, vq = +$('#s7-vq').value;
+  $('#s7-prn-o').value = prn + '%'; $('#s7-vq-o').value = vq + ' bit';
+  const rawMB = 480.0;
+  const keepRatio = 1.0 - prn / 100.0;
+  const szMB = rawMB * keepRatio * ((11 * 16 + 48 * Math.min(16, vq) * 0.25) / (59 * 32));
+  const dropDB = clamp(0.02 * Math.pow(prn / 20, 2.3) + (32 - vq) * 0.012, 0.01, 2.5);
+  $('#s7-sz').textContent = fmt(szMB, 1) + ' MB';
+  $('#s7-db').textContent = '-' + fmt(dropDB, 2) + ' dB';
+  $('#s7-say').textContent = `Pruning ${prn}% low-significance blobs + ${vq}-bit SH drops checkpoint from 480MB to ${fmt(szMB, 1)} MB cleanly with ~${fmt(dropDB, 2)} dB gap.`;
+  if ($('#run-s7a')) $('#run-s7a').textContent = `2DGS exact plane intersections eliminate 3D bulge mesh errors smoothly.`;
+  if ($('#run-s7b')) $('#run-s7b').textContent = `Compressed payload hits ${fmt(szMB, 1)} MB (${fmt(480 / Math.max(1, szMB), 1)}x smaller than raw PLY!).`;
+
+  const frA = frame($('#cv-s7a'), 0, 0, 100, 12, 'Angle Inclination (deg)', 'Surface Depth Error (mm)');
+  if (frA) {
+    frA.ctx.strokeStyle = cssVar('--qda'); frA.ctx.lineWidth = 2.5; frA.ctx.beginPath();
+    for (let a = 0; a <= 80; a += 5) {
+      const e3 = clamp(1.2 + Math.pow(a / 22, 2.1), 1, 11.5);
+      a === 0 ? frA.ctx.moveTo(frA.sx(a), frA.sy(e3)) : frA.ctx.lineTo(frA.sx(a), frA.sy(e3));
+    }
+    frA.ctx.stroke();
+    frA.ctx.strokeStyle = cssVar('--cA'); frA.ctx.lineWidth = 2.5; frA.ctx.beginPath();
+    for (let a = 0; a <= 80; a += 5) {
+      const e2 = 0.8 + a * 0.015;
+      a === 0 ? frA.ctx.moveTo(frA.sx(a), frA.sy(e2)) : frA.ctx.lineTo(frA.sx(a), frA.sy(e2));
+    }
+    frA.ctx.stroke();
+  }
+  const frB = frame($('#cv-s7b'), 0, 0, 85, 500, 'Pruning Rate %', 'Disk File Footprint (MB)');
+  if (frB) {
+    frB.ctx.strokeStyle = cssVar('--lda'); frB.ctx.lineWidth = 2.5; frB.ctx.beginPath();
+    for (let p = 0; p <= 85; p += 5) {
+      const m = rawMB * (1 - p / 100) * ((11 * 16 + 48 * Math.min(16, vq) * 0.25) / (59 * 32));
+      p === 0 ? frB.ctx.moveTo(frB.sx(p), frB.sy(m)) : frB.ctx.lineTo(frB.sx(p), frB.sy(m));
+    }
+    frB.ctx.stroke();
+    frB.ctx.fillStyle = cssVar('--cB');
+    frB.ctx.beginPath(); frB.ctx.arc(frB.sx(prn), frB.sy(szMB), 5, 0, Math.PI * 2); frB.ctx.fill();
+  }
+}
+
+function updateS8() {
+  const ar = +$('#s8-ar').value, ms = +$('#s8-ms').value;
+  $('#s8-ar-o').value = ar + ':1'; $('#s8-ms-o').value = ms.toFixed(1) + 'M';
+  const spkRisk = clamp((ar - 12) * 1.1, 1, 95);
+  const vramMB = ms * 708;
+  $('#s8-spk').textContent = fmt(spkRisk, 0) + '%';
+  $('#s8-vram').textContent = fmt(vramMB / 1024, 2) + ' GB';
+  $('#s8-say').textContent = `Aspect ratio ${ar}:1 drives ${fmt(spkRisk, 0)}% side-angle spike risk; ${ms.toFixed(1)}M blobs occupy ${fmt(vramMB / 1024, 2)} GB Splat+Adam buffers.`;
+  if ($('#run-s8a')) $('#run-s8a').textContent = `Ratio ${ar}:1 -> ${fmt(spkRisk, 0)}% needle spike glitch risk unless clamped.`;
+  if ($('#run-s8b')) $('#run-s8b').textContent = `${ms.toFixed(1)}M active Gaussians consume ~${fmt(vramMB, 0)} MB base param+Adam buffers.`;
+
+  const frA = frame($('#cv-s8a'), 2, 0, 100, 100, 'Ellipsoid Aspect Ratio', 'Side-View Glitch Risk %');
+  if (frA) {
+    frA.ctx.strokeStyle = cssVar('--qda'); frA.ctx.lineWidth = 2.5; frA.ctx.beginPath();
+    for (let r = 2; r <= 100; r += 6) {
+      const y = clamp((r - 12) * 1.1, 1, 95);
+      r === 2 ? frA.ctx.moveTo(frA.sx(r), frA.sy(y)) : frA.ctx.lineTo(frA.sx(r), frA.sy(y));
+    }
+    frA.ctx.stroke();
+  }
+  const frB = frame($('#cv-s8b'), 0.5, 0, 8.0, 6.0, 'Scene Size (Million Splats)', 'Train Param+Adam GB');
+  if (frB) {
+    frB.ctx.strokeStyle = cssVar('--lda'); frB.ctx.lineWidth = 2.5; frB.ctx.beginPath();
+    frB.ctx.moveTo(frB.sx(0.5), frB.sy(0.5 * 708 / 1024)); frB.ctx.lineTo(frB.sx(8.0), frB.sy(8.0 * 708 / 1024)); frB.ctx.stroke();
+  }
+}
+
+let pNeedle = false;
+function updateProject() {
+  const th = +$('#p-th').value, sx = pNeedle ? 6.0 : +$('#p-sx').value, tz = +$('#p-tz').value;
+  $('#p-th-o').value = th + ' deg'; $('#p-sx-o').value = sx.toFixed(2); $('#p-tz-o').value = tz.toFixed(1) + ' m';
+  const ew = ewaProj(th, sx, 1.0, tz);
+  $('#p-lmax').textContent = fmt(ew.lmax / 1000, 1) + 'k';
+  $('#p-radpx').textContent = ew.rad + ' px';
+  $('#p-chat').textContent = '0.6040';
+  $('#p-say').textContent = pNeedle
+    ? `25:1 Needle Spike active! Bounding radius balloons cleanly to ${ew.rad} px blasting dozens of redundant tile keys!`
+    : `Clean EWA projection yields lambda_max=${fmt(ew.lmax, 1)}, 3-sigma radius=${ew.rad}px (${Math.pow(Math.ceil((2 * ew.rad) / 16), 2)} tile keys).`;
+
+  const fr1 = frame($('#cv-p1'), -1800, -1800, 1800, 1800, 'Projected Screen X (px)', 'Projected Screen Y (px)');
+  if (fr1) {
+    const rx = Math.min(0.44, Math.sqrt(ew.lmax) * 2.5 / 1800) * fr1.pw;
+    const ry = pNeedle ? 0.04 * fr1.ph : Math.min(0.32, Math.sqrt(ew.lmin) * 2.5 / 1800) * fr1.ph;
+    fr1.ctx.save(); fr1.ctx.translate(fr1.sx(0), fr1.sy(0));
+    fr1.ctx.rotate((-th * Math.PI) / 180);
+    fr1.ctx.fillStyle = pNeedle ? 'rgba(190,47,72,0.28)' : 'rgba(39,71,201,0.22)';
+    fr1.ctx.strokeStyle = pNeedle ? cssVar('--qda') : cssVar('--lda'); fr1.ctx.lineWidth = 2.4;
+    fr1.ctx.beginPath(); fr1.ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); fr1.ctx.fill(); fr1.ctx.stroke();
+    fr1.ctx.restore();
+  }
+  const fr2 = frame($('#cv-p2'), 0, 0, 20, 1.0, 'Depth Splat Step', 'Transmittance T Cutoff');
+  if (fr2) {
+    fr2.ctx.strokeStyle = cssVar('--cA'); fr2.ctx.lineWidth = 2.5; fr2.ctx.beginPath();
+    let T = 1.0;
+    for (let k = 0; k <= 20; k++) {
+      k === 0 ? fr2.ctx.moveTo(fr2.sx(k), fr2.sy(1.0)) : fr2.ctx.lineTo(fr2.sx(k), fr2.sy(T));
+      T *= 0.65;
+    }
+    fr2.ctx.stroke();
+  }
+  const fr3 = frame($('#cv-p3'), 0, 0, 4, 145, 'Architecture', 'Interactive Render FPS');
+  if (fr3) {
+    const fpss = [0.15, 28, 130, 105], cols = [cssVar('--qda'), cssVar('--cB'), cssVar('--lda'), cssVar('--cA')];
+    fpss.forEach((f, idx) => {
+      fr3.ctx.fillStyle = cols[idx];
+      fr3.ctx.fillRect(fr3.sx(idx + 0.15), fr3.sy(f), fr3.sx(idx + 0.75) - fr3.sx(idx + 0.15), fr3.sy(0) - fr3.sy(f));
+    });
+  }
+}
+
+function drawAll() {
+  drawHero(); updateS1(); updateS2(); updateS3(); updateS4(); updateS5(); updateS6(); updateS7(); updateS8(); updateProject();
+}
+
+$$('.seg button[data-hm]').forEach(btn => btn.addEventListener('click', () => {
+  $$('.seg button[data-hm]').forEach(b => b.setAttribute('aria-pressed', 'false'));
+  btn.setAttribute('aria-pressed', 'true');
+  heroMode = btn.dataset.hm;
+  drawHero();
+}));
+const hStep = $('#hero-step');
+if (hStep) hStep.addEventListener('click', () => { heroGlitch = !heroGlitch; drawHero(); });
+
+['#s1-ang', '#s1-sx'].forEach(id => $(id) && $(id).addEventListener('input', updateS1));
+['#s2-tx', '#s2-tz'].forEach(id => $(id) && $(id).addEventListener('input', updateS2));
+['#s3-th', '#s3-a1'].forEach(id => $(id) && $(id).addEventListener('input', updateS3));
+['#s4-deg', '#s4-shw'].forEach(id => $(id) && $(id).addEventListener('input', updateS4));
+['#s5-op', '#s5-rad'].forEach(id => $(id) && $(id).addEventListener('input', updateS5));
+['#s6-grad', '#s6-scl'].forEach(id => $(id) && $(id).addEventListener('input', updateS6));
+['#s7-prn', '#s7-vq'].forEach(id => $(id) && $(id).addEventListener('input', updateS7));
+['#s8-ar', '#s8-ms'].forEach(id => $(id) && $(id).addEventListener('input', updateS8));
+['#p-th', '#p-sx', '#p-tz'].forEach(id => $(id) && $(id).addEventListener('input', updateProject));
+
+if ($('#p-run-s3')) $('#p-run-s3').addEventListener('click', () => { pNeedle = false; $('#p-th').value = 30; $('#p-sx').value = 2.0; $('#p-tz').value = 4.0; updateProject(); });
+if ($('#p-needle')) $('#p-needle').addEventListener('click', () => { pNeedle = true; updateProject(); });
+if ($('#copy-py')) $('#copy-py').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('#py-code').textContent); } catch {}
+  $('#copy-py').textContent = 'Copied!';
+  setTimeout(() => { $('#copy-py').textContent = 'Copy Python code'; }, 1600);
+});
+
+const secs = $$('main section.chap');
+document.addEventListener('keydown', e => {
+  if (/INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  if (e.key === 'j' || e.key === 'k') {
+    const top = window.scrollY + 90;
+    let cur = secs.findIndex(s => s.offsetTop + s.offsetHeight > top);
+    if (cur < 0) cur = 0;
+    const nxt = clamp(cur + (e.key === 'j' ? 1 : -1), 0, secs.length - 1);
+    secs[nxt].scrollIntoView({ behavior: 'smooth' });
+  }
+});
+
+window.addEventListener('scroll', () => {
+  const doc = document.documentElement;
+  const pct = (window.scrollY / Math.max(1, doc.scrollHeight - window.innerHeight)) * 100;
+  const bar = $('#progress'); if (bar) bar.style.width = clamp(pct, 0, 100) + '%';
+});
+
+window.addEventListener('resize', drawAll);
+window.addEventListener('load', drawAll);
+drawAll();
+</script>
+</body>
+</html>
