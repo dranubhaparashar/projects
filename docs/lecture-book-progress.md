@@ -244,11 +244,11 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 | 15.3 | ARIMA and Exponential Smoothing | arima-exponential-smoothing | done | `142KB, 8525w, 20cv, 31eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 15.4 | Frequency-Domain Signal Analysis | frequency-domain-signal-analysis | done | `141KB, 8507w, 20cv, 31eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 15.5 | Digital Signal Processing and Filtering | digital-signal-processing-filtering | done | `143KB, 8500w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
-| 15.6 | Multivariate Time-Series Forecasting | multivariate-time-series-forecasting | pending | pending | pending | pending | planned |
-| 15.7 | Deep Learning for Time Series | deep-learning-time-series | pending | pending | pending | pending | planned |
-| 15.8 | Temporal Convolutional Networks | temporal-convolutional-networks | pending | pending | pending | pending | planned |
-| 15.9 | Time-Series Transformers | time-series-transformers | pending | pending | pending | pending | planned |
-| 15.10 | Probabilistic Forecasting | probabilistic-forecasting | pending | pending | pending | pending | planned |
+| 15.6 | Multivariate Time-Series Forecasting | multivariate-time-series-forecasting | done | `146KB, 8562w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 15.7 | Deep Learning for Time Series | deep-learning-time-series | done | `145KB, 8521w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 15.8 | Temporal Convolutional Networks | temporal-convolutional-networks | done | `140KB, 8520w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 15.9 | Time-Series Transformers | time-series-transformers | done | `146KB, 8512w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 15.10 | Probabilistic Forecasting | probabilistic-forecasting | done | `146KB, 8505w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 15.11 | Change-Point Detection | change-point-detection | pending | pending | pending | pending | planned |
 | 15.12 | Anomaly Detection | time-series-anomaly-detection | pending | pending | pending | pending | planned |
 | 15.13 | Remaining Useful Life Estimation | remaining-useful-life-estimation | pending | pending | pending | pending | planned |
