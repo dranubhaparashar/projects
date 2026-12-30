@@ -294,11 +294,11 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 
 | Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
 |---|---|---|---|---|---|---|---|
-| 18.1 | Structural Causal Models | structural-causal-models | pending | pending | pending | pending | planned |
-| 18.2 | Counterfactual Reasoning | counterfactual-reasoning | pending | pending | pending | pending | planned |
-| 18.3 | Causal Discovery | causal-discovery | pending | pending | pending | pending | planned |
-| 18.4 | Randomised Controlled Experiments | randomised-controlled-experiments | pending | pending | pending | pending | planned |
-| 18.5 | A/B Testing and Sequential Experimentation | ab-testing-sequential-experimentation | pending | pending | pending | pending | planned |
+| 18.1 | Structural Causal Models | structural-causal-models | done | `137KB, 8521w, 20cv, 32eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 18.2 | Counterfactual Reasoning | counterfactual-reasoning | done | `139KB, 8502w, 20cv, 32eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 18.3 | Causal Discovery | causal-discovery | done | `138KB, 8504w, 20cv, 32eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 18.4 | Randomised Controlled Experiments | randomised-controlled-experiments | done | `137KB, 8506w, 20cv, 32eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 18.5 | A/B Testing and Sequential Experimentation | ab-testing-sequential-experimentation | done | `139KB, 8503w, 20cv, 27eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 18.6 | Propensity-Score Methods | propensity-score-methods | pending | pending | pending | pending | planned |
 | 18.7 | Instrumental Variables | instrumental-variables | pending | pending | pending | pending | planned |
 | 18.8 | Difference-in-Differences | difference-in-differences | pending | pending | pending | pending | planned |
