@@ -229,11 +229,11 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 | 14.8 | Image Editing, Inpainting and Outpainting | image-editing-inpainting-outpainting | done | `148KB, 8788w, 20cv, 29eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 14.9 | Image-to-Video and Text-to-Video Generation | video-generation-diffusion | done | `146KB, 8504w, 20cv, 29eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 14.10 | Multimodal Reasoning | multimodal-reasoning | done | `149KB, 8505w, 20cv, 29eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
-| 14.11 | Audio–Visual Representation Learning | audio-visual-representation-learning | pending | pending | pending | pending | planned |
-| 14.12 | Normalising Flows | normalising-flows | pending | pending | pending | pending | planned |
-| 14.13 | Flow Matching and Rectified Flows | flow-matching-rectified-flows | pending | pending | pending | pending | planned |
-| 14.14 | Controllable Generative Models | controllable-generative-models | pending | pending | pending | pending | planned |
-| 14.15 | Multimodal Model Evaluation | multimodal-model-evaluation | pending | pending | pending | pending | planned |
+| 14.11 | Audio–Visual Representation Learning | audio-visual-representation-learning | done | `149KB, 8655w, 20cv, 29eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 14.12 | Normalising Flows | normalising-flows | done | `145KB, 8560w, 20cv, 29eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 14.13 | Flow Matching and Rectified Flows | flow-matching-rectified-flows | done | `143KB, 8528w, 20cv, 31eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 14.14 | Controllable Generative Models | controllable-generative-models | done | `144KB, 8511w, 20cv, 31eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 14.15 | Multimodal Model Evaluation | multimodal-model-evaluation | done | `144KB, 8517w, 20cv, 31eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 
 ### Part 15: Time-Series AI, Signal Processing & Predictive Maintenance (15 chapters)
 

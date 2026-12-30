@@ -1,0 +1,1440 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Comprehensive research lecture on Normalising Flows: exact change-of-variables Jacobian determinants, RealNVP and Glow invertible 1x1 convolutions, Autoregressive MAF vs IAF inverse duality, Continuous Normalising Flows (FFJORD + Hutchinson trace estimators), uniform and variational dequantization gaps, and NumPy verification.">
+<style>html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>Normalising Flows</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+<style>
+:root {
+  --bg: #F3F5F6;
+  --surface: #FFFFFF;
+  --ink: #16202A;
+  --muted: #586572;
+  --line: #D6DCE1;
+  --soft: #E8ECEF;
+  --lda: #2747C9;
+  --qda: #BE2F48;
+  --cA: #0F8278;
+  --cB: #CF7F12;
+  --cC: #7848A4;
+  --lx: #2747C9;
+  --bad: #BE2F48;
+  --f-display: "STIX Two Text", Cambria, Georgia, "Times New Roman", serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+    --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+  --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 64px; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) var(--bg); }
+::-webkit-scrollbar { width: 12px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border-radius: 999px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+#progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cA), var(--lda)); z-index: 40; pointer-events: none; border-radius: 0 2px 2px 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.prose { max-width: 68ch; }
+.prose > * + * { margin-top: 0.9em; }
+p { margin: 0; }
+a { color: var(--lda); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--lda); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; line-height: 1.12; }
+h2 { font-size: clamp(1.85rem, 4vw, 2.7rem); }
+h3 { font-size: 1.32rem; margin-top: 2.2em; }
+em.term { font-family: var(--f-display); font-style: italic; font-size: 1.08em; }
+.a-c { color: var(--cA); } .b-c { color: var(--cB); }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.back { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.back:hover { color: var(--ink); background: var(--soft); }
+.brand { font-family: var(--f-display); font-weight: 600; font-size: 1.15rem; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.brand span { color: var(--muted); font-weight: 400; }
+.navlinks { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; }
+.navlinks::-webkit-scrollbar { display: none; }
+.navlinks a { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border-radius: 999px; }
+.navlinks a:hover { color: var(--ink); background: var(--soft); }
+.navlinks a.on { color: var(--ink); background: var(--soft); font-weight: 500; }
+.hero { padding-block: 56px 40px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 48px; align-items: center; }
+.hero-grid > * { min-width: 0; }
+.kicker { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.prereq-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.prereq-bar a { font-family: var(--f-mono); font-size: 0.76rem; text-decoration: none; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.prereq-bar a:hover { border-color: var(--lda); color: var(--ink); }
+.hero h1 { font-size: clamp(2.4rem, 5.8vw, 4.15rem); line-height: 1.02; margin-top: 14px; letter-spacing: -0.02em; }
+.hero .sub { font-family: var(--f-display); font-style: italic; font-size: 1.32rem; color: var(--muted); margin-top: 10px; }
+.hero .lead { margin-top: 20px; font-size: 1.1rem; max-width: 52ch; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 28px; border-top: 1px solid var(--line); }
+.facts div { padding: 12px 14px 0 0; }
+.facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+.facts dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 4px 0 0; font-size: 0.94rem; line-height: 1.4; }
+figure { margin: 0; }
+.plot { position: relative; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plot canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.plot.herofig { aspect-ratio: 1.45 / 1; cursor: pointer; }
+.plot.ar-16x10 { aspect-ratio: 16 / 10; }
+.plot.ar-4x3 { aspect-ratio: 4 / 3; }
+.plot.ar-3x1 { aspect-ratio: 3.1 / 1; }
+.plot.tallish { aspect-ratio: 2.2 / 1; }
+figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; line-height: 1.5; max-width: 72ch; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.seg button.active, .seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 500; }
+section.chap { padding-block: 72px; border-top: 1px solid var(--line); }
+.tag { display: inline-flex; align-items: center; gap: 8px; font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; margin-bottom: 14px; color: var(--muted); }
+.tag::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
+.chap > .wrap > h2 + .prose { margin-top: 18px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.two > * { min-width: 0; }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.three > * { min-width: 0; }
+.eq { margin-top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px 14px; max-width: 780px; }
+.eq .m { overflow-x: auto; overflow-y: hidden; font-size: 1.04rem; }
+.eq .read { font-size: 0.9rem; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq .read b { color: var(--ink); font-weight: 600; }
+.eq-say { font-size: 0.92rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq-say b { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cC); font-weight: 700; margin-right: 6px; }
+.eq-say em { font-family: var(--f-display); font-size: 1.04em; }
+mjx-container[display="true"] { margin: 0.5em 0 !important; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+mjx-container:not([display="true"]) { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+mjx-container { color: var(--ink); }
+.tip { border-bottom: 1.5px dotted color-mix(in srgb, var(--lda) 65%, transparent); cursor: help; position: relative; outline: none; border-radius: 2px; }
+.tip:hover, .tip:focus { background: color-mix(in srgb, var(--lda) 10%, transparent); }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 9px); background: var(--ink); color: var(--bg); padding: 9px 12px; border-radius: 7px; font-size: 0.8rem; font-family: var(--f-mono); line-height: 1.55; font-weight: 400; white-space: pre-line; width: max-content; max-width: min(78vw, 360px); z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.22); pointer-events: none; }
+.ctrl { display: grid; gap: 4px; }
+.ctrl .top { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); gap: 8px; }
+.ctrl .top output { font-family: var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
+.btn { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 13px; border-radius: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 24px; margin-top: 24px; }
+.lab > * { min-width: 0; }
+.panel { display: grid; gap: 18px; align-content: start; }
+.panel > * { min-width: 0; }
+.panel .grp { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.panel .grp > * { min-width: 0; }
+.panel .grp:last-child { border-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; max-width: 100%; }
+table.hand td, table.hand th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-size: 1.12rem; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.stat .k { font-size: 0.74rem; color: var(--muted); letter-spacing: 0.04em; }
+details.how { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 820px; }
+details.how summary { cursor: pointer; padding: 10px 14px 10px 36px; font-weight: 500; font-size: 0.93rem; list-style: none; display: block; position: relative; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how summary::before { content: "+"; font-family: var(--f-mono); color: var(--cC); width: 12px; position: absolute; left: 14px; top: 10px; }
+details.how[open] summary::before { content: "\2212"; }
+details.how > div { padding: 0 16px 14px 36px; font-size: 0.93rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; line-height: 1.6; }
+.code-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; max-width: 860px; flex-wrap: wrap; }
+.code-top span { font-size: 0.82rem; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 14px 0 0; max-width: 860px; max-height: 520px; }
+.take { list-style: none; padding: 0; margin: 22px 0 0; display: grid; gap: 0; max-width: 820px; border-top: 1px solid var(--line); counter-reset: t; }
+.take li { padding: 14px 0 14px 40px; border-bottom: 1px solid var(--line); font-size: 1.02rem; position: relative; counter-increment: t; }
+.take li::before { content: counter(t); position: absolute; left: 0; top: 14px; font-family: var(--f-mono); font-size: 0.8rem; width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; color: var(--muted); background: var(--surface); }
+details.q { border-bottom: 1px solid var(--line); padding: 14px 0; max-width: 820px; }
+details.q summary { cursor: pointer; font-weight: 500; list-style: none; display: block; position: relative; padding-left: 26px; }
+details.q summary::-webkit-details-marker { display: none; }
+details.q summary::before { content: "+"; font-family: var(--f-mono); color: var(--muted); width: 14px; position: absolute; left: 0; top: 0; }
+details.q[open] summary::before { content: "\2212"; }
+details.q p { margin-top: 8px; padding-left: 26px; color: var(--muted); }
+.refs { font-size: 0.92rem; padding-left: 1.2em; max-width: 820px; }
+.refs li + li { margin-top: 6px; }
+footer { padding-block: 32px 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+.lx { padding-block: 22px 26px; border-top: 1px solid var(--line); }
+.lx-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
+.lx-head b { font-size: 0.72rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--lx); font-weight: 600; }
+.lx-head span { font-size: 0.82rem; color: var(--muted); }
+.lx ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.lx a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.88rem; line-height: 1.3; transition: border-color .15s ease, background .15s ease; }
+.lx a:hover, .lx a:focus-visible { border-color: var(--lx); }
+.lx a.on { border-color: var(--lx); background: color-mix(in srgb, var(--lx) 8%, var(--surface)); }
+.lx i { font-style: normal; font-family: var(--f-mono); font-size: 0.7rem; font-weight: 500; color: var(--lx); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--lx) 13%, transparent); }
+@media (max-width: 920px) { .hero-grid, .lab, .three { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  body { font-size: 1rem; }
+  section.chap { padding-block: 52px; }
+  .two, .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts div + div { border-left: 0; padding-left: 0; }
+  .brand span { display: none; }
+  .plot.herofig, .plot.tallish, .plot.ar-3x1 { aspect-ratio: 1.45 / 1; }
+  table.hand { font-size: 0.8rem; }
+}
+</style>
+</head>
+<body>
+
+<nav class="topbar" aria-label="Sections">
+  <div class="wrap">
+    <a class="back" href="../" aria-label="Back to all lectures">&larr; Lectures</a>
+    <a class="brand" href="#top">Normalising Flows <span>&middot; Exact Likelihoods &amp; Jacobians</span></a>
+    <div class="navlinks" id="navlinks">
+      <a href="#change-of-variables">Jacobian &amp; Exact Prob</a>
+      <a href="#coupling-realnvp-glow">RealNVP &amp; Glow Convs</a>
+      <a href="#worked">Worked 2x2 Flow Math</a>
+      <a href="#autoregressive-maf-iaf">MAF vs IAF Duality</a>
+      <a href="#continuous-ffjord-ode">FFJORD &amp; Traces</a>
+      <a href="#dequantization-gaps">Discrete Dequantization</a>
+      <a href="#hybrid-tarflow-applications">TarFlow &amp; Sci Surrogates</a>
+      <a href="#limitations">Topology &amp; Bottlenecks</a>
+      <a href="#project">Normalising Flows Lab</a>
+      <a href="#summary">Summary</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker">Part XIV &middot; Multimodal AI &amp; Advanced Generative Models &middot; Chapter 14.12</div>
+      <h1>Normalising Flows</h1>
+      <div class="sub">Exact invertible density estimation via differential change-of-variables: affine coupling, invertible 1x1 convolutions, MAF/IAF autoregressive duality, and continuous Hutchinson trace ODEs</div>
+      <p class="lead">Whereas Variational Autoencoders (<a href="../autoencoders-vaes/">Ch. 2.7</a>) optimize lower-bound surrogates and Diffusion models (<a href="../gans-diffusion/">Ch. 2.8</a>, <a href="../advanced-diffusion-architectures/">Ch. 14.6</a>) evaluate intractable marginal integrals iteratively, <strong>Normalising Flows</strong> construct exact, smoothly invertible bijective maps guaranteeing closed-form log-likelihood calculation and exact single-pass inversion in both directions.</p>
+      <div class="prereq-bar">
+        <a href="../autoencoders-vaes/">2.7 Autoencoders &amp; VAEs</a>
+        <a href="../gans-diffusion/">2.8 Diffusion Intro</a>
+        <a href="../calculus-numerics-optimisation/">0.2 Calculus &amp; Jacobians</a>
+        <a href="../advanced-diffusion-architectures/">14.6 Adv. Diffusion</a>
+      </div>
+      <dl class="facts">
+        <div><dt>Exact Log-Likelihood</dt><dd>Change-of-variables avoids ELBO approximation gaps using log |det J| tracking.</dd></div>
+        <div><dt>Triangular Determinant</dt><dd>Lower-triangular Jacobians drop determinant O(D^3) complexity cleanly down to O(D).</dd></div>
+        <div><dt>Continuous Limit</dt><dd>Neural ODE flows track instantaneous density divergence via scalar matrix traces.</dd></div>
+      </dl>
+    </div>
+    <div>
+      <figure>
+        <div class="plot herofig"><canvas id="hero-cv" aria-label="Interactive exploration of Normalising Flow geometry: Bijective Grid Warping, RealNVP Triangular Affine Coupling, MAF vs IAF Pass Speeds, and Continuous Trace Streamlines"></canvas></div>
+        <figcaption id="hero-cap">Visualize invertible diffeomorphisms folding isotropic Gaussians cleanly across curved multimodal data shells.</figcaption>
+      </figure>
+      <div class="btns" style="margin-top:12px;align-items:center;justify-content:space-between">
+        <div class="seg" role="group" aria-label="Flow paradigm selector">
+          <button type="button" class="s active" data-hm="warp">Bijective Warp</button>
+          <button type="button" class="s" data-hm="rnvp">RealNVP Split</button>
+          <button type="button" class="s" data-hm="maf">MAF vs IAF</button>
+          <button type="button" class="s" data-hm="cnf">Continuous Trace</button>
+        </div>
+        <button class="btn" id="hero-step" type="button">Cycle Mechanism &rarr;</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- SECTION 1 -->
+<section class="chap" id="change-of-variables">
+  <div class="wrap">
+    <div class="tag">Section 1 &middot; Differential Foundations: Diffeomorphisms &amp; Exact Change-of-Variables Formula</div>
+    <h2>Change-of-variables law, Jacobian determinants &amp; likelihood composition</h2>
+    <div class="prose">
+      <p>Inspect why evaluating true generative probability density \(p_X(\mathbf{x})\) fails directly on Variational Autoencoders (<a href="../autoencoders-vaes/">Ch. 2.7</a>): non-invertible dimensionality bottlenecks crush a <code>784</code>-dimensional image down into a <code>32</code>-dimensional bottleneck, erasing exact volume preservation (<code>requiring intractable Monte Carlo marginalization over unobserved z!</code>). <strong>Normalising Flows</strong> (<span class="tip" tabindex="0" data-tip="Tabak &amp; Vanden-Eijnden (2010) and Rezende &amp; Mohamed (ICML 2015) formalized chains of smooth, dimension-preserving invertible maps computing exact transformed density by chaining Jacobian log-determinants.">Rezende &amp; Mohamed, ICML 2015</span>) preserve dimension strictly throughout (\(\mathbf{z} \in \mathbb{R}^D \leftrightarrow \mathbf{x} \in \mathbb{R}^D\)) via a <strong>composition of invertible differentiable transformations (<code>diffeomorphisms</code>)</strong> \(f = f_K \circ f_{K-1} \circ \dots \circ f_1\).</p>
+      <p>Trace the exact probability volume conservation law linking isotropic Gaussian latent \(\mathbf{z}_0 \sim \mathcal{N}(\mathbf{0}, \mathbf{I}_D)\) directly to complex multimodal observations \(\mathbf{x} = f(\mathbf{z}_0)\): whenever a local cube of unit probability mass stretches outward geometrically by Jacobian stretching factor \(|\det(\partial f / \partial \mathbf{z})| &gt; 1\), local probability density must dilute inversely cleanly by identical volume factor \(1 / |\det(\partial f / \partial \mathbf{z})|\) so total probability integral \(\int p_X(\mathbf{x})\,\mathrm{d}\mathbf{x} \equiv 1\) remains exact! Taking natural logarithms turns chained matrix determinants into an additive neural objective directly maximizable via SGD: \(\log p_X(\mathbf{x}) = \log p_Z(f^{-1}(\mathbf{x})) + \sum_{k=1}^K \log \big|\det J_{f_k^{-1}}(\mathbf{h}_k)\big|\).</p>
+      <p>Crucially, computing an arbitrary unstructured dense \(D \times D\) Jacobian determinant across <code>3072</code>-dimensional images costs <strong><code>O(D^3)</code></strong> operations (~<code>29 billion</code> FLOPs inside EVERY SINGLE training step!)&mdash;making generic unconstrained neural layers completely infeasible! Every single landmark flow architecture (<code>NICE</code>, <code>RealNVP</code>, <code>Glow</code>, <code>MAF</code>, <code>TarFlow</code>) therefore lives or dies by ONE central geometric trick: construct neural architectures whose Jacobian matrix stays <strong>strictly lower-triangular or diagonal-block structured</strong>, collapsing determinant cost instantaneously from \(O(D^3)\) down to strictly linear product diagonals <strong><code>O(D)</code></strong> while keeping universal expressive power across stacked layer permutations!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \log p_X(\mathbf{x}) = \log p_Z\!\big(f^{-1}(\mathbf{x})\big) + \sum_{k=1}^{K} \log \left|\det \frac{\partial f_k^{-1}(\mathbf{h}_k)}{\partial \mathbf{h}_k}\right| \]</div>
+        <div class="read"><b>Read it as:</b> maximizing exact data likelihood sums TWO interpretable signals: pulling mapped inverse latents cleanly toward high-density Gaussian cores (<code>prior log p_Z</code>) while rewarding local Jacobian expansion onto true data density islands (<code>log |det J|</code>)!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Transform simple latent log-likelihoods cleanly into exact complex densities by summing log-determinants of every invertible step Jacobian.&rdquo;</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Triangular Jacobian Speedup}: \quad \mathbf{J} = \begin{bmatrix} \mathbf{L}_{11} &amp; \mathbf{0} \\ \mathbf{L}_{21} &amp; \mathbf{L}_{22} \end{bmatrix} \implies \det \mathbf{J} = \prod_{i=1}^D J_{ii} \quad \big(O(D^3) \to O(D)!\big) \]</div>
+        <div class="read"><b>Read it as:</b> zeroing upper-right Jacobian couplings completely eliminates off-diagonal cofactor terms so exact determinants reduce strictly down to summing logarithms along main diagonal elements!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Force every layer Jacobian into triangular structure so exact log-determinants collapse from cubic matrix solves down to simple diagonal sums.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Inverse Function Determinant Rule}: \quad \det J_{f^{-1}}(\mathbf{x}) = \left(\det J_f\big(f^{-1}(\mathbf{x})\big)\right)^{-1} \]</div>
+        <div class="read"><b>Read it as:</b> negative log-determinants flip signs cleanly between forward density evaluation (<code>x -> z</code>, normalizing observations into simple Gaussians) and backward generative sampling (<code>z -> x</code>, synthesizing data)!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Invert log-determinant signs cleanly when flipping between forward density scoring and inverse generative synthesis.&rdquo;</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Planar Flow (Rezende 2015)}: \quad f(\mathbf{z}) = \mathbf{z} + \mathbf{u}\,h(\mathbf{w}^\top \mathbf{z} + b) \;\implies\; |\det J_f| = \big|1 + \mathbf{u}^\top \mathbf{w}\, h'(\mathbf{w}^\top \mathbf{z} + b)\big| \]</div>
+        <div class="read"><b>Read it as:</b> rank-1 hyperplane expansions yield exact matrix-determinant-lemma formulas (<code>1 + u^T w h'</code>), though expressive density modeling across high-dimensional pixels demands multi-dimensional triangular layers instead (<code>RealNVP</code>)!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Apply the matrix determinant lemma on rank-1 hyperplane maps for cheap exact updates in low-dimensional variational posteriors.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <details class="how">
+      <summary>Why exact volume normalization prevents flows from trivially collapsing everything onto z = 0</summary>
+      <div>
+        <p>Imagine maximizing \(\log p_Z(f^{-1}(\mathbf{x}))\) alone without the Jacobian determinant term \(\log |\det J|\): a trivial non-invertible network would minimize Gaussian penalty simply by collapsing ALL data points identically onto zero (<code>f^-1(x) = 0 -> max Gaussian peak!</code>). Adding \(\log |\det J|\) acts directly as a <strong>repulsive entropy barrier</strong>: squeezing input volume down toward zero (<code>det J -> 0</code>) sends \(\log |\det J| \to -\infty\), forcing invertible transforms to smoothly expand high-density islands and partition probability mass honestly across the unit space!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Invertibility guarantees on Planar Flows: why constraint u^T w &gt;= -1 is strictly necessary</summary>
+      <div>
+        <p>Notice \(\det J = 1 + \mathbf{u}^\top \mathbf{w}\, h'(\mathbf{w}^\top \mathbf{z} + b)\) for \(\tanh\) activation (<code>where derivative 0 &lt; h' &lt;= 1</code>). Whenever scalar dot product \(\mathbf{u}^\top \mathbf{w} &lt; -1\), points exist where \(1 + \mathbf{u}^\top \mathbf{w}\, h' \le 0\)&mdash;causing the smooth map to fold violently back across itself (<code>many-to-one non-invertible fold!</code>). Enforcing \(\hat{\mathbf{u}} = \mathbf{u} + [m(\mathbf{w}^\top \mathbf{u}) - \mathbf{w}^\top \mathbf{u}] \mathbf{w}/\|\mathbf{w}\|^2\) with \(m(y) = -1 + \log(1 + e^y)\) locks \(\mathbf{w}^\top \hat{\mathbf{u}} &gt; -1\) identically everywhere, guaranteeing exact global bijectivity!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="cv-s1a" aria-label="2D coordinate grid warping demonstrating isotropic Gaussian base density transforming cleanly into crescent multimodal target distribution via stacked invertible Jacobians"></canvas></div><figcaption>Bijective Coordinate Folding: preserving grid orientation guarantees non-intersecting fold-free mapping between simple Gaussian contours and curved moons.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="cv-s1b" aria-label="Log-likelihood decomposition charting prior log p_Z term vs positive Jacobian entropy expansion term log |det J| across training epochs"></canvas></div><figcaption>Exact Density Balance: training simultaneously maximizes Gaussian pull (<code>log p_Z</code>) balanced cleanly against local volume dilution (<code>log |det J|</code>).</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="btns">
+          <button class="btn primary" id="run-s1a" type="button">Gentle Warp (Low Det)</button>
+          <button class="btn" id="run-s1b" type="button">Strong Crescent Fold</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="s1-k">Stacked coupling depth \(K\)</label><output id="s1-k-o"></output></div><input type="range" id="s1-k" min="1" max="16" step="1" value="8"></div>
+        <div class="ctrl"><div class="top"><label for="s1-str">Nonlinear warp intensity</label><output id="s1-str-o"></output></div><input type="range" id="s1-str" min="0.1" max="2.0" step="0.1" value="1.2"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s1-ll"></div><div class="k">Target Log-Lik</div></div>
+          <div class="stat"><div class="v" id="s1-det"></div><div class="k">Sum log|det J|</div></div>
+        </div>
+        <p class="note" id="s1-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 2 -->
+<section class="chap" id="coupling-realnvp-glow">
+  <div class="wrap">
+    <div class="tag">Section 2 &middot; Practical Image Flows: RealNVP Affine Coupling &amp; Glow Invertible Convolutions</div>
+    <h2>Affine Coupling (<code>RealNVP</code>), ActNorm &amp; Invertible 1x1 Convolutions (<code>Glow</code>)</h2>
+    <div class="prose">
+      <p>Notice the stunning engineering insight invented by Dinh, Sohl-Dickstein &amp; Bengio (ICLR 2017, <span class="tip" tabindex="0" data-tip="RealNVP (Real-valued Non-Volume Preserving Transformations) partitions vector coordinates in half: keeping slice x_1 unchanged while transforming slice x_2 via arbitrarily deep un-invertible neural scale/shift MLPs strictly conditioned on x_1.">RealNVP Affine Coupling</span>) that bypassed invertible-architecture restrictions completely: **split your \(D\)-dimensional vector cleanly in half \(\mathbf{x} = [\mathbf{x}_{1:d},\, \mathbf{x}_{d+1:D}]\), pass ONLY the first untouched half \(\mathbf{x}_{1:d}\) through ARBITRARILY DEEP non-invertible ResNets to compute scale \(s(\mathbf{x}_{1:d})\) and translation \(t(\mathbf{x}_{1:d})\), then update strictly the second half element-wise**: \(\mathbf{y}_{1:d} = \mathbf{x}_{1:d}\), \(\mathbf{y}_{d+1:D} = \mathbf{x}_{d+1:D} \odot \exp(s(\mathbf{x}_{1:d})) + t(\mathbf{x}_{1:d})\).</p>
+      <p>Pause to appreciate TWO miraculous mathematical consequences emerging cleanly out of affine coupling:
+      (1) <strong>Exact Analytic Inversion Without Backprop or Matrix Solves</strong>: since \(\mathbf{x}_{1:d} \equiv \mathbf{y}_{1:d}\) passes through completely unchanged, during inverse reconstruction \(\mathbf{y} \to \mathbf{x}\) you evaluate the EXACT SAME arbitrary ResNet \(s(\mathbf{y}_{1:d}), t(\mathbf{y}_{1:d})\) in <strong>ONE single parallel forward pass</strong> (<code>no ResNet inversion needed whatsoever!</code>) and algebraically reverse \(\mathbf{x}_{d+1:D} = (\mathbf{y}_{d+1:D} - t(\mathbf{y}_{1:d})) \odot \exp(-s(\mathbf{y}_{1:d}))\)!
+      (2) <strong>Exact Triangular Diagonal Jacobian</strong>: lower-left block \(\partial \mathbf{y}_2 / \partial \mathbf{x}_1\) can be arbitrarily dense and nonlinear without contributing a SINGLE zero onto the matrix determinant because top-right block \(\partial \mathbf{y}_1 / \partial \mathbf{x}_2 \equiv \mathbf{0}\) identically! Thus total layer log-determinant reduces purely to \(\sum_j s(\mathbf{x}_{1:d})_j\).</p>
+      <p>Alternating partition splits evenly (<code>checkerboard spatial masks</code> paired with <code>channel-half masks</code>) lets all variables cross-interact smoothly, while Kingma &amp; Dhariwal (NeurIPS 2018, <span class="tip" tabindex="0" data-tip="Glow replaces fixed rigid channel reversal permutations cleanly with trainable invertible 1x1 convolutions factorized via LU decomposition (W = P L (U + diag(s))) alongside ActNorm data-dependent initialization to synthesize crisp high-res celebrity faces cleanly.">Glow</span>) lifted expressive visual mixing dramatically using <strong>ActNorm</strong> (<code>batch-size-1 immune per-channel scale/bias initialized to mean 0, std 1 on the opening minibatch!</code>) paired with <strong>LU-Factored Invertible 1x1 Convolutions</strong> (<code>replacing brittle hard channel swaps with learned linear rotations costing merely O(C) determinant updates!</code>), plus multi-scale squeezing factoring out early noise dimensions smoothly to avoid running deep transforms over late fine pixels.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Affine Forward}: \quad \begin{cases} \mathbf{y}_a = \mathbf{x}_a \\ \mathbf{y}_b = \mathbf{x}_b \odot e^{s(\mathbf{x}_a)} + t(\mathbf{x}_a) \end{cases} \;\Longleftrightarrow\; \text{Inverse}: \begin{cases} \mathbf{x}_a = \mathbf{y}_a \\ \mathbf{x}_b = (\mathbf{y}_b - t(\mathbf{y}_a)) \odot e^{-s(\mathbf{y}_a)} \end{cases} \]</div>
+        <div class="read"><b>Read it as:</b> scale and shift MLPs \(s(\cdot), t(\cdot)\) never need to be invertible themselves&mdash;you run identical forward passes in both density evaluation AND generative sampling!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Freeze half the channels inside each layer to condition arbitrary neural scale and shift nets so inverse transforms stay closed-form and single-pass.&rdquo;</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \mathbf{J}_{\text{RealNVP}} = \begin{bmatrix} \mathbf{I}_d &amp; \mathbf{0} \\ \frac{\partial \mathbf{y}_b}{\partial \mathbf{x}_a} &amp; \mathrm{diag}\big(e^{s(\mathbf{x}_a)}\big) \end{bmatrix} \;\implies\; \log\big|\det \mathbf{J}_{\text{RealNVP}}\big| = \sum_{j=1}^{D-d} s(\mathbf{x}_a)_j \]</div>
+        <div class="read"><b>Read it as:</b> even if deep convolutional skip blocks populate \(\partial \mathbf{y}_b / \partial \mathbf{x}_a\) densely across channels, zeros above the diagonal force \(\log|\det J|\) strictly down to summing output scales!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Because top-right derivatives vanish identically, exact coupling log-determinants require simply summing neural log-scale outputs.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \mathbf{W}_{1\times 1} = \mathbf{P}\,\mathbf{L}\,(\mathbf{U} + \mathrm{diag}(\mathbf{s})) \;\implies\; \log\big|\det \mathbf{W}_{1\times 1}\big| = H W \sum_{c=1}^{C} \log|s_c| \quad (O(C)\text{ Cost!}) \]</div>
+        <div class="read"><b>Read it as:</b> parameterizing Glow&rsquo;s learned <code>1x1</code> channel-mixing matrix via fixed permutation \(\mathbf{P}\), unit-diagonal lower triangular \(\mathbf{L}\), and strictly upper \(\mathbf{U}\) reduces cubic determinant updates cleanly to linear \(O(C)\) scaling!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Factorize invertible 1x1 channel rotations via LU decomposition so exact determinant costs drop cleanly from cubic to linear in channel depth.&rdquo;</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Squeeze }(2\times 2): \;\; [C, H, W] \xrightarrow{\text{Multi-Scale Split}} [4C, \tfrac{H}{2}, \tfrac{W}{2}] \xrightarrow{\text{Split }} \mathbf{z}_L \sim \mathcal{N}(0, \mathbf{I}),\;\; \mathbf{h}_L \text{ forward} \]</div>
+        <div class="read"><b>Read it as:</b> progressively factoring out half of fine high-frequency dimensions straight to Gaussian priors along pyramid stages (<code>Multi-Scale Splitting</code>) prevents blowing GPU memory across megapixel channels!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Peel off completed Gaussian latent dimensions at multi-scale checkpoints so expensive deep blocks operate solely over compact global variables.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <details class="how">
+      <summary>Why clamping exp(s(x_a)) smoothly via tanh prevents exploding floating-point gradients</summary>
+      <div>
+        <p>Observe a dangerous numerical blowup when unconstrained neural MLPs predict raw log-scale exponents \(s(\mathbf{x}_a)\): an outlier input emitting \(s = 95.0\) immediately overflows <code>exp(95) ~ 1.8e41</code> inside float32 during inverse/forward transformations cleanly crashing training! Wrapping scale outputs with bounded smooth rescaling <code>s_clamped = alpha * tanh(s_raw)</code> (often parameterized via <code>exp(s)</code> bounded inside <code>[0.1, 10]</code> cleanly) or <code>sigmoid(s + 2)</code> keeps every inverse scale multiplier safely bounded without harming capacity across multi-block chains.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Why Glow replaces standard BatchNorm completely with data-initialized ActNorm</summary>
+      <div>
+        <p>Large flow generators (<code>Glow</code> over <code>256x256</code> RGB images) consume so much activation RAM across invertible blocks that per-GPU batch size drops down tightly to <strong><code>B = 1</code> or <code>B = 2</code></strong>! Standard BatchNorm divides variance strictly by tiny single-sample variance noise (<code>exploding statistics and mismatching training vs validation determinants!</code>). Initializing explicit per-channel scale and offset weights from the very first minibatch cleanly and treating them directly as independent trainable parameters (<code>ActNorm</code>) unlocks exact sample-independent determinants (<code>sum H*W*log|s|</code>) completely immune to batch size <code>1</code>!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="cv-s2a" aria-label="Architecture schematic demonstrating RealNVP alternating channel splits coupled with Glow LU 1x1 mixing matrices across blocks"></canvas></div><figcaption>Coupling &amp; Permutation Flow: alternating identity-vs-transformed partitions coupled with LU <code>1x1</code> rotations lets every variable mix smoothly globally.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="cv-s2b" aria-label="Bits-per-dimension (bpd) likelihood improvement across coupling block depth K=4..32 contrasting Fixed Shuffle vs Glow LU Invertible 1x1 Mixing"></canvas></div><figcaption>Bits-Per-Dimension Convergence: trainable LU <code>1x1</code> convolutions cleanly outperform static reverse channel ordering (<code>NICE / RealNVP</code>) across depth scales.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="btns">
+          <button class="btn primary" id="run-s2a" type="button">Static Shuffle (RealNVP)</button>
+          <button class="btn" id="run-s2b" type="button">Glow LU 1x1 + ActNorm</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="s2-lu">Mixing type (0=Static, 1=LU 1x1)</label><output id="s2-lu-o"></output></div><input type="range" id="s2-lu" min="0.0" max="1.0" step="0.1" value="1.0"></div>
+        <div class="ctrl"><div class="top"><label for="s2-bpd">Multi-scale flow levels \(L\)</label><output id="s2-bpd-o"></output></div><input type="range" id="s2-bpd" min="1" max="5" step="1" value="3"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s2-sc"></div><div class="k">Est Density (BPD)</div></div>
+          <div class="stat"><div class="v" id="s2-cost"></div><div class="k">LU Matrix Cost</div></div>
+        </div>
+        <p class="note" id="s2-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3 -->
+<section class="chap" id="worked">
+  <div class="wrap">
+    <div class="tag">Section 3 &middot; Exact Step-by-Step Numerical Calculation</div>
+    <h2>Worked numerical example: RealNVP 2x2 coupling forward, inverse &amp; exact density</h2>
+    <div class="prose">
+      <p>Let us step analytically through ONE complete RealNVP affine transformation on point \(\mathbf{x} = [1.50,\, -0.80]^\top\) mapping onto latent \(\mathbf{z} \in \mathbb{R}^2\) distributed under standard isotropic normal \(p_Z(\mathbf{z}) = \frac{1}{2\pi}\exp(-\tfrac{1}{2}\|\mathbf{z}\|_2^2)\), where scale and translation functions depend strictly on untouched coordinate \(x_1\): \(s(x_1) = 0.40\,x_1\) and \(t(x_1) = 0.50\,x_1\).</p>
+    </div>
+
+    <div class="lab">
+      <div>
+        <div class="two">
+          <div class="eq" style="margin-top:0">
+            <div class="m">\[ s(1.50) = 0.60,\;\; t(1.50) = 0.75 \;\implies\; z_1 = 1.50,\;\; z_2 = (-0.80)\,e^{0.60} + 0.75 = -0.707695 \]</div>
+            <div class="read"><b>Step 1 (Forward pass x -&gt; z):</b> <code>exp(0.60) = 1.822119</code>, stretching <code>-0.80</code> down cleanly to <code>-1.457695</code> before adding <code>0.75</code> gives exact <code>z = [1.500000, -0.707695]</code>.</div>
+          </div>
+          <div class="eq" style="margin-top:0">
+            <div class="m">\[ \log p_X(\mathbf{x}) = \big(-\log(2\pi) - \tfrac{1}{2}(1.50^2 + (-0.707695)^2)\big) + 0.60 = -3.213293 + 0.60 = -2.613293 \]</div>
+            <div class="read"><b>Step 2 (Exact log-likelihood sum):</b> base Gaussian prior penalty <code>-3.213293</code> combines directly with exact triangular Jacobian determinant <code>+0.600000</code>, emitting <strong><code>-2.613293</code></strong>!</div>
+          </div>
+        </div>
+        <div class="eq" style="max-width:100%">
+          <div class="m">\[ \text{Exact Inverse Check } (\mathbf{z} \to \mathbf{x}): \;\; x_1 = z_1 = 1.50,\quad x_2 = \frac{z_2 - t(z_1)}{e^{s(z_1)}} = \frac{-0.707695 - 0.75}{1.822119} = -0.800000 \quad (\text{Err} \equiv 0.0!) \]</div>
+          <div class="read"><b>Step 3 (Exact algebraic reversibility):</b> subtracting exact shared shift <code>0.75</code> and multiplying cleanly by <code>exp(-0.60) = 0.548812</code> recovers original <code>-0.800000</code> identically to machine floating precision!</div>
+        </div>
+        <div class="tbl-wrap" style="margin-top:16px"><table class="hand" id="s3-tbl"></table></div>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s3-x1">Input \(x_1\) anchor</label><output id="s3-x1-o"></output></div><input type="range" id="s3-x1" min="-2.0" max="2.5" step="0.1" value="1.5"></div>
+        <div class="ctrl"><div class="top"><label for="s3-x2">Input \(x_2\) value</label><output id="s3-x2-o"></output></div><input type="range" id="s3-x2" min="-2.0" max="2.0" step="0.1" value="-0.8"></div>
+        <div class="two" style="grid-template-columns:1fr;gap:12px">
+          <figure><div class="plot ar-4x3"><canvas id="cv-s3a" aria-label="2D geometric arrow tracking coordinate mapping x -> z and verifying exact zero-residual inverse loop"></canvas></div></figure>
+          <figure><div class="plot ar-4x3"><canvas id="cv-s3b" aria-label="Exact log-likelihood decomposition separating base Gaussian log-density against Jacobian log-determinant across x1 sweep"></canvas></div></figure>
+        </div>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 4 -->
+<section class="chap" id="autoregressive-maf-iaf">
+  <div class="wrap">
+    <div class="tag">Section 4 &middot; Triangular Autoregressive Flows: MADE Ordering, MAF vs IAF Asymmetric Duality</div>
+    <h2>Autoregressive Flows: why MAF evaluates likelihood fast while IAF samples fast</h2>
+    <div class="prose">
+      <p>Notice a major expressive limitation restricting split coupling (<code>RealNVP</code>) inside subtle curved 1D/tabular distributions: because updating \(\mathbf{x}_{d+1:D}\) inside ONE coupling layer cannot incorporate inter-channel mutual dependencies BETWEEN element \(x_{d+1}\) and \(x_{d+2}\) within the same layer, learning sharp multi-variable sequential dependencies requires stacking numerous slow alternating splits! Replacing half-splits with <strong>Masked Autoregressive Networks (<code>MADE</code>, Germain et al. ICML 2015)</strong> directly unlocks full lower-triangular expressive density power inside EVERY single flow block: transform every dimension sequentially strictly conditioned upon ALL previous dimensions \(x_{&lt; i}\) (<code>producing a completely dense lower-triangular Jacobian!</code>).</p>
+      <p>Observe the striking <strong>Computational Asymmetry Dualism</strong> contrasting two famous autoregressive variants (<code>Papamakarios et al., NeurIPS 2017 MAF</code> vs <code>Kingma et al., NeurIPS 2016 IAF</code>):
+      (1) <strong>Masked Autoregressive Flow (<code>MAF</code>, \(\mathbf{x} \to \mathbf{z}\) parallel)</strong>: define latent offset directly as \(z_i = (x_i - \mu_i(\mathbf{x}_{1:i-1})) \cdot \exp(-\alpha_i(\mathbf{x}_{1:i-1}))\)! During training density scoring (<code>x known in advance!</code>), ONE parallel masked network pass (<code>MADE</code>) outputs ALL \(D\) scales and shifts simultaneously in <strong><code>O(1)</code> neural forward steps</strong>! However, sampling novel data (<code>z -> x</code> where \(\mathbf{x}\) is unknown!) must step sequentially \(i = 1, 2, \dots, D\) cleanly one-by-one (<strong><code>O(D)</code> slow iterative forward loops!</strong>) because finding \(x_5\) requires knowing previously generated \(x_1..x_4\)!
+      (2) <strong>Inverse Autoregressive Flow (<code>IAF</code>, \(\mathbf{z} \to \mathbf{x}\) parallel)</strong>: flip the dependence direction symmetrically onto latent draws \(\mathbf{z}\) instead: \(x_i = z_i \cdot \exp(s_i(\mathbf{z}_{1:i-1})) + t_i(\mathbf{z}_{1:i-1})\)! Now generating brand-new samples runs in <strong><code>O(1)</code> instant parallel passes</strong> (<code>ideal for VAE posteriors where z comes pre-sampled cleanly!</code>), yet computing exact log-likelihood on arbitrary real test points \(\mathbf{x}\) slows down cleanly to <strong><code>O(D)</code></strong> iterative serial loops!</p>
+      <p>Ingeniously, <span class="tip" tabindex="0" data-tip="Parallel WaveNet (Oord et al., ICML 2018) distills an expressive slow-sampling MAF / WaveNet acoustic teacher smoothly into a lightning-fast O(1) parallel IAF student via probability density distillation KL(IAF || Teacher).">Probability Density Distillation (<code>Parallel WaveNet</code>)</span> unites BOTH sides cleanly: train a crisp expressive <strong><code>MAF / WaveNet</code> teacher</strong> via instant <code>O(1)</code> parallel density training, then distill a fast parallel <strong><code>IAF</code> student</strong> directly via reverse-KL matching cleanly without sequential slow audio/sample synthesis loops (<code>synthesizing 20x faster than real-time!</code>)!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{MAF Forward }(O(1)): \;\; z_i = \frac{x_i - \mu_i(\mathbf{x}_{&lt; i})}{\exp(\alpha_i(\mathbf{x}_{&lt; i}))}, \qquad \log|\det J| = -\sum_{i=1}^D \alpha_i(\mathbf{x}_{&lt; i}) \]</div>
+        <div class="read"><b>Read it as:</b> fast training log-likelihood evaluation evaluates every \(\mu_i, \alpha_i\) simultaneously via triangular <code>MADE</code> masking, yet inverse sample generation runs strictly <code>O(D)</code> serially!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Condition transforms directly on input prefixes in Masked Autoregressive Flows for instantaneous density training despite serial sampling.&rdquo;</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{IAF Sampling }(O(1)): \;\; x_i = z_i\,\exp\big(s_i(\mathbf{z}_{&lt; i})\big) + t_i(\mathbf{z}_{&lt; i}), \qquad \log|\det J_{\text{inv}}| = -\sum_{i=1}^D s_i(\mathbf{z}_{&lt; i}) \]</div>
+        <div class="read"><b>Read it as:</b> flipping dependency strictly onto sampled noise \(\mathbf{z}_{&lt; i}\) reverses the runtime profile symmetrically: instant <code>O(1)</code> generative synthesis coupled cleanly with fast VAE amortized posteriors (<code>where z is drawn forward</code>)!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Condition transforms on base noise prefixes in Inverse Autoregressive Flows for parallel single-pass sample generation.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{MADE Binary Mask}: \quad M_{k, j}^{(l)} = \mathbb{I}\!\big[m^l(k) \ge m^{l-1}(j)\big], \quad M_{k, j}^{\text{out}} = \mathbb{I}\!\big[m^{\text{out}}(k) &gt; m^{L-1}(j)\big] \]</div>
+        <div class="read"><b>Read it as:</b> multiplying MLP weight rows element-wise by monotone integer connectivity degree masks mathematically enforces zero causal future leaks across arbitrary depth in one dense GEMM!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Enforce strict autoregressive triangular dependencies across multi-layer perceptrons purely via static binary neuron connectivity masks.&rdquo;</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Probability Distillation (WaveNet)}: \quad \mathcal{L}_{\text{distill}} = \mathrm{KL}\!\big(p_{\text{IAF}}(\mathbf{x}) \parallel p_{\text{Teacher}}(\mathbf{x})\big) = -\mathcal{H}(p_{\text{IAF}}) - \mathbb{E}_{\mathbf{z}\sim\mathcal{N}}\!\big[\log p_{\text{Teacher}}(G_{\text{IAF}}(\mathbf{z}))\big] \]</div>
+        <div class="read"><b>Read it as:</b> evaluating teacher density \(\log p_{\text{Teacher}}\) on parallel student draws \(G_{\text{IAF}}(\mathbf{z})\) executes BOTH models strictly in their <strong>exact <code>O(1)</code> parallel sweet spots simultaneously</strong>!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Run parallel IAF synthesis inside parallel MAF/WaveNet density scoring so teacher-student distillation evaluates cleanly in O(1) depth.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <details class="how">
+      <summary>Why stacking multiple MAF/IAF blocks still requires variable ordering flips between layers</summary>
+      <div>
+        <p>Think clearly about dimension <code>1</code> inside ANY single autoregressive flow: \(x_1\) depends ONLY on empty prefix \(\emptyset\) (<code>a pure fixed linear scale and shift!</code>), leaving \(x_1\) completely unable to capture curved couplings against \(x_D\) inside layer 1! Permuting index orders backward (<code>[D, D-1, ..., 1]</code>) immediately after every MAF or IAF layer guarantees variable <code>1</code> moves down into deepest conditioned slot <code>D</code> in block 2 so symmetric arbitrary cross-dimensional couplings emerge cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Why IAF is strictly paired with VAE encoders while MAF powers direct likelihood scoring</summary>
+      <div>
+        <p>Inspect what passes through a VAE posterior (<code>Ch. 2.7</code>): the encoder observes \(\mathbf{x}\), runs ONE fast pass sampling base noise \(\boldsymbol{\epsilon} \sim \mathcal{N}(0, \mathbf{I})\) simultaneously alongside encoder hidden states \(\mathbf{h}\), pushes \(\boldsymbol{\epsilon}\) cleanly through <code>IAF</code> in <code>O(1)</code> parallel time to craft a richly curved posterior sample \(\mathbf{z}_K\) (AND automatically holds exact \(\boldsymbol{\epsilon}_{&lt; i}\) ready to read exact entropy \(\log|\det J|\) cleanly for ELBO without inversion!). Conversely, standalone density models trained directly on unlabeled tabular observations lack initial \(\mathbf{z}\) and must run <code>MAF</code> cleanly in <code>O(1)</code> for scoring!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>How Neural Autoregressive Flows (NAF) generalize linear shift-and-scale couplings into monotonic transformers</summary>
+      <div>
+        <p>Even deep triangular <span class="tip" tabindex="0" data-tip="Affine conditioners restrict each conditional coordinate transform to a single scale and shift per step, limiting sharp multimodal splitting within a single autoregressive layer.">Affine Conditioners</span> still output strictly linear monotonic maps along every single conditional slice \(x_i \mid \mathbf{x}_{&lt; i}\): converting a bimodal conditional density cleanly requires composing several staggered reversed permutation blocks. <span class="tip" tabindex="0" data-tip="Neural Autoregressive Flow (Huang et al., ICML 2018) swaps linear affine conditionals with small feed-forward strictly positive-weight MLPs whose positive weights and strictly monotonic sigmoids guarantee invertibility globally.">Neural Autoregressive Flows (NAF)</span> and Block NAF (B-NAF) replace linear affine updates strictly with monotonic positive-weight subnetworks, dramatically bending single-coordinate conditionals inside one layer at the cost of replacing closed-form inverse formulas with fast 1D bisection root-finding. In continuous variational autoencoders paired with discrete text or protein structure latents, replacing naive diagonal Gaussians with stacked autoregressive IAF layers allows the approximate posterior to match multi-lobed or skewed true Bayesian posteriors cleanly without bias.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>How ActNorm and Squeeze spatial checkerboards keep Glow numerically stable down to batch size B=1</summary>
+      <div>
+        <p>High-resolution <code>Glow</code> pipelines (<span class="tip" tabindex="0" data-tip="Glow (Kingma &amp; Dhariwal, NeurIPS 2018) composes ActNorm, invertible 1x1 convolutions, and affine coupling inside multiscale squeeze hierarchies for crisp high-resolution synthesis.">Glow Multiscale Backbone</span>) repeatedly apply spatial squeeze reshaping (trading \(2\times 2\) spatial patches into \(4\times\) extra channels so \(1\times 1\) convolutions mix local neighbor correlations cheaply!) alongside multi-scale split priors factoring out half the dimensions early at coarse resolution levels. Because each <code>32x32</code> flow step stores exact intermediate tensors across <code>32</code> steps per level, per-GPU minibatch sizes commonly shrink to <code>B = 1–4</code>; data-dependent <code>ActNorm</code> initialization computes exact batch mean and scale strictly from the first seed batch before switching to static invertible parameters with zero batch dependence at test time. This guarantees deterministic identical forward and inverse transforms across distributed inference workers regardless of minibatch size.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="cv-s4a" aria-label="Runtime complexity bars comparing RealNVP, MAF, and IAF across Evaluation Likelihood Time vs Sample Generation Time for Dimension D=64..1024"></canvas></div><figcaption>Evaluation vs Generation Duality: <code>MAF</code> shines on likelihood evaluation yet stalls linearly <code>O(D)</code> at sampling; <code>IAF</code> flips completely (<code>fast sampling, serial scoring</code>); <code>RealNVP</code> evaluates BOTH in <code>O(1)</code>.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="cv-s4b" aria-label="Log-likelihood bits-per-dim saturation contrasting RealNVP 2-split vs Autoregressive MAF under matching parameter counts"></canvas></div><figcaption>Expressivity per Layer: triangular autoregressive conditioning captures tight multi-variable curves cleanly using far fewer stacked blocks than half-splits.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="btns">
+          <button class="btn primary" id="run-s4a" type="button">MAF Density Evaluator</button>
+          <button class="btn" id="run-s4b" type="button">IAF Parallel Sampler</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="s4-dim">Data dimension \(D\)</label><output id="s4-dim-o"></output></div><input type="range" id="s4-dim" min="16" max="512" step="16" value="128"></div>
+        <div class="ctrl"><div class="top"><label for="s4-mode">Architecture (0=MAF, 1=IAF)</label><output id="s4-mode-o"></output></div><input type="range" id="s4-mode" min="0" max="1" step="1" value="0"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s4-eval"></div><div class="k">Density Score Time</div></div>
+          <div class="stat"><div class="v" id="s4-samp"></div><div class="k">Sample Gen Time</div></div>
+        </div>
+        <p class="note" id="s4-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+
+<!-- SECTION 5 -->
+<section class="chap" id="continuous-ffjord-ode">
+  <div class="wrap">
+    <div class="tag">Section 5 &middot; Continuous-Time Flows: Neural ODEs, Instantaneous Change-of-Variables &amp; Hutchinson Traces</div>
+    <h2>Continuous Normalising Flows (<code>FFJORD</code>): replacing determinants with traces</h2>
+    <div class="prose">
+      <p>Notice the severe architectural tax restricting discrete layered normalising flows (<code>RealNVP</code>, <code>Glow</code>, <code>MAF</code>): just to guarantee a cheap <code>O(D)</code> Jacobian determinant per block, engineers had to partition dimensions rigidly in half or clamp transformations strictly onto lower triangular forms! What if we shrink discrete layers down toward the infinitesimal step limit \(K \to \infty\), parameterizing velocity vector field \(\frac{\mathrm{d}\mathbf{z}(t)}{\mathrm{d}t} = f_\theta(\mathbf{z}(t), t)\) freely using ANY completely unconstrained neural architecture (<code>free U-Nets, arbitrary convolutional blocks, dense unrestricted transformers!</code>)?</p>
+      <p>Chen et al. (NeurIPS 2018, <span class="tip" tabindex="0" data-tip="Neural ODEs proved the Instantaneous Change-of-Variables Theorem: log probability trajectories satisfy a first-order ODE involving strictly matrix Trace (div f = sum d f_i / d z_i) rather than intractable determinants.">Neural ODEs</span>) proved cleanly via Liouville&rsquo;s fluid continuity theorem that along infinitesimal flow trajectories \(\mathbf{z}(t)\), exact change in log density obeys simply the <strong>trace of the velocity Jacobian</strong> (<code>divergence operator</code>): \(\frac{\mathrm{d}\log p(\mathbf{z}(t))}{\mathrm{d}t} = -\mathrm{Tr}\!\big(\frac{\partial f_\theta}{\partial \mathbf{z}}\big)\)! Computing scalar traces reduces matrix determinants cleanly from <strong><code>O(D^3)</code> directly down to summing <code>D</code> diagonal derivatives</strong> without imposing triangular weight constraints! Better yet, Grathwohl et al. (ICLR 2019, <span class="tip" tabindex="0" data-tip="FFJORD (Free-Form Continuous Dynamics) applies the unbiased Hutchinson stochastic trace estimator E[v^T J v] via a single reverse-mode VJP pass so training unconstrained continuous flows costs strictly O(D) per step without computing D Jacobian passes.">FFJORD</span>) bypassed explicit <code>D</code>-pass diagonal row differentiation cleanly using the <strong>Hutchinson Stochastic Trace Estimator</strong> \(\mathrm{Tr}(\mathbf{A}) = \mathbb{E}_{\boldsymbol{\epsilon} \sim \mathcal{N}(0,\mathbf{I})}[\boldsymbol{\epsilon}^\top \mathbf{A} \boldsymbol{\epsilon}]\) (<code>requiring ONLY ONE scalar backprop vector-Jacobian product pass regardless of pixel dimension D!</code>).</p>
+      <p>Crucially, understand why pure maximum-likelihood training of unconstrained continuous ODE flows (<code>FFJORD</code>) still struggled dynamically across megapixel images ahead of Flow Matching (<a href="../flow-matching-rectified-flows/">next Ch. 14.13!</a>): training <code>FFJORD</code> via exact ODE simulation MUST integrate adaptive <code>Dopri5</code> trajectories forwards AND backwards across hundreds of function evaluations (<code>NFE -> 100+</code>!) on every single training iteration&mdash;making gradients unstable whenever unregularized velocities curl tightly (<code>stiff ODE solver bottleneck</code>, solved dramatically when Flow Matching trains velocity fields cleanly without simulating ODEs during training!). </p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \frac{\partial \log p(\mathbf{z}(t))}{\partial t} = -\mathrm{Tr}\!\left(\frac{\partial f_\theta(\mathbf{z}(t), t)}{\partial \mathbf{z}(t)}\right) \;\implies\; \log p(\mathbf{x}) = \log p(\mathbf{z}(0)) - \int_0^1 \mathrm{Tr}\!\left(\frac{\partial f_\theta}{\partial \mathbf{z}}\right)\mathrm{d}t \]</div>
+        <div class="read"><b>Read it as:</b> substituting continuous time differential shifts eliminates discrete Jacobian determinants entirely: ANY Lipschitz neural vector field becomes an exact invertible bijection integrating along adaptive ODE trajectories!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Replace matrix determinants with scalar divergence traces along neural ODE paths to unlock unconstrained layer architectures.&rdquo;</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \mathrm{Tr}(\mathbf{J}) = \mathbb{E}_{p(\boldsymbol{\epsilon})}\!\big[\boldsymbol{\epsilon}^\top \mathbf{J}\,\boldsymbol{\epsilon}\big] \qquad \big(\mathbb{E}[\boldsymbol{\epsilon}] = \mathbf{0},\;\; \mathbb{E}[\boldsymbol{\epsilon}\boldsymbol{\epsilon}^\top] = \mathbf{I},\;\; \text{Hutchinson / Rademacher } \{\pm 1\}\big) \]</div>
+        <div class="read"><b>Read it as:</b> computing one scalar vector-Jacobian product \(\nabla_{\mathbf{z}}(\boldsymbol{\epsilon}^\top f_\theta(\mathbf{z})) \cdot \boldsymbol{\epsilon}\) gives an exact unbiased stochastic divergence estimator in <strong><code>O(1)</code> neural backward pass</strong> cleanly instead of <code>D</code> slow loops!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Estimate high-dimensional Jacobian traces unbiasedly in one single backward differentiation pass via random Rademacher probes.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Rademacher vs Gaussian}: \quad \mathrm{Var}_{\text{Rad}}\!\big(\boldsymbol{\epsilon}^\top \mathbf{J}\boldsymbol{\epsilon}\big) = \sum_{i \neq j} (J_{ij}^2 + J_{ij} J_{ji}) &lt; \mathrm{Var}_{\text{Gauss}} \quad (\text{Diagonal Variance } = 0!) \]</div>
+        <div class="read"><b>Read it as:</b> drawing entries uniformly from discrete \(\{\pm 1\}\) (<code>Rademacher</code>) guarantees zero random noise variance across matrix diagonal terms (<code>since (+1)^2 == (-1)^2 == 1 identically!</code>), giving strictly sharper divergence estimates than Gaussian probes!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Use binary plus-minus-one Rademacher probes instead of Gaussian noise to eliminate diagonal sampling variance inside trace estimators.&rdquo;</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Adjoint Memory } O(1): \quad \mathbf{a}(t) = \frac{\partial \mathcal{L}}{\partial \mathbf{z}(t)}, \quad \frac{\mathrm{d}\mathbf{a}}{\mathrm{d}t} = -\mathbf{a}(t)^\top \frac{\partial f_\theta}{\partial \mathbf{z}} \quad (\text{Recompute Trajectory Backwards}) \]</div>
+        <div class="read"><b>Read it as:</b> integrating states backwards alongside adjoint gradients drops intermediate activation RAM across 100 adaptive solver steps cleanly down to constant memory (<code>though slight numerical ODE reversibility drift needs checkpointing cleanly</code>).</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Integrate adjoint states backward in time to compute continuous flow parameter gradients without storing solver intermediate caches.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <details class="how">
+      <summary>Deriving the Instantaneous Change-of-Variables ODE cleanly from Taylor expansion of step dt</summary>
+      <div>
+        <p>Think physically about why standard <code>FFJORD</code> ODE training stalls behind discrete coupling blocks over megapixel scenes: unconstrained continuous vector fields \(f_\theta(\mathbf{z}, t)\) maximize terminal likelihood purely at \(t=1\) while ignoring intermediate trajectory curvature completely. As stochastic training advances, neighboring trajectories twist violently around probability islands like braided garden hoses, shrinking Runge&ndash;Kutta <code>Dopri5</code> adaptive tolerance steps recursively down toward zero and exploding solver function evaluations from <code>40</code> up to <code>300+</code> NFEs per backward pass. Adding Finlay et al.&rsquo;s kinetic energy penalty \(\int \|f_\theta(\mathbf{z}_t, t)\|_2^2\,\mathrm{d}t\) plus Frobenius Jacobian spectral smoothing \(\int \|\nabla_{\mathbf{z}} f_\theta\|_F^2\,\mathrm{d}t\) straightens optimal transport streamlines systematically toward linear velocities, slashing training runtime by an order of magnitude while unlocking deterministic likelihood scoring in fixed low-NFE forward integrations.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Why Rademacher {-1, +1} vectors cleanly beat Normal N(0, 1) probes for Hutchinson estimation</summary>
+      <div>
+        <p>Expand explicit variance of \(\boldsymbol{\epsilon}^\top \mathbf{J}\boldsymbol{\epsilon} = \sum_i J_{ii}\epsilon_i^2 + \sum_{i \neq j} J_{ij}\epsilon_i \epsilon_j\): under Gaussian \(\epsilon_i \sim \mathcal{N}(0, 1)\), \(\epsilon_i^2\) fluctuates widely with variance <code>2</code>, adding noisy fluctuations strictly across all diagonal entries <code>sum 2 J_{ii}^2</code>! Under discrete Rademacher draws \(\epsilon_i \in \{-1, +1\}\), \(\epsilon_i^2 \equiv 1\) <strong>identically with probability 1</strong>, killing diagonal variance completely and recovering exact diagonal sum immediately on diagonal-dominant matrices in ONE sample! Crucially, note one subtle numerical failure case in Hutchinson continuous training: while the estimator remains strictly unbiased in expectation for ANY full-rank distribution with unit covariance, setting probe sample count to \(M = 1\) on highly non-diagonal dense coupling Jacobians injects large gradient variance proportional to off-diagonal Frobenius sums \(\sum_{i\neq j}(J_{ij}+J_{ji})^2\); variance-reduced control variates or kinetic Frobenius regularization tame this variance cleanly without multi-probe forward passes.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="cv-s5a" aria-label="Monte Carlo convergence comparing Hutchinson Trace Estimator variance under Rademacher {-1,+1} vs Gaussian probes across K=1..32 samples"></canvas></div><figcaption>Hutchinson Trace Precision: Rademacher <code>{-1, +1}</code> probes strip zero diagonal variance out instantly cleanly outperforming Gaussian probes.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="cv-s5b" aria-label="Stiff trajectory adaptive Dopri5 NFE blowup over training iterations comparing unregularized FFJORD vs kinetic-energy regularized RNODE"></canvas></div><figcaption>Adaptive Solver Inflation: unregularized likelihood training winds trajectories in complex spirals (<code>rising NFE</code>), whereas kinetic regularization straightens flow fields.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="btns">
+          <button class="btn primary" id="run-s5a" type="button">Gaussian Trace Probe</button>
+          <button class="btn" id="run-s5b" type="button">Rademacher {-1,+1} + RNODE</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="s5-rad">Probe samples \(M\) per step</label><output id="s5-rad-o"></output></div><input type="range" id="s5-rad" min="1" max="32" step="1" value="4"></div>
+        <div class="ctrl"><div class="top"><label for="s5-reg">Kinetic stiffness penalty \(\lambda_{\text{reg}}\)</label><output id="s5-reg-o"></output></div><input type="range" id="s5-reg" min="0.0" max="1.0" step="0.1" value="0.7"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s5-var"></div><div class="k">Trace Est StdErr</div></div>
+          <div class="stat"><div class="v" id="s5-nfe"></div><div class="k">Dopri5 Avg NFEs</div></div>
+        </div>
+        <p class="note" id="s5-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 6 -->
+<section class="chap" id="dequantization-gaps">
+  <div class="wrap">
+    <div class="tag">Section 6 &middot; Discrete Data Modeling: Uniform vs Variational Dequantization &amp; Bits-Per-Dim</div>
+    <h2>Discrete image integers inside continuous flows: dequantization &amp; BPD</h2>
+    <div class="prose">
+      <p>Notice a catastrophic mathematical anomaly lurking inside every naïve continuous density model (<code>Normalising Flows</code> OR continuous <code>VAEs / Score ODEs</code>) evaluated straight onto clean <code>8</code>-bit <code>uint8</code> pixel RGB images \(\mathbf{x} \in \{0, 1, \dots, 255\}^D\): because pixel values take discrete integer grid ticks rather than continuous intervals, placing infinitely narrow Dirac delta spikes \(\delta(\mathbf{x} - \mathbf{k})\) onto discrete integers drives continuous likelihood \(\log p_\theta(\mathbf{x}) \to +\infty\) (<code>achieving fake zero bits-per-dim merely by stacking absurd infinitely skinny needles around integer 128 without learning anything about natural faces!</code>). </p>
+      <p>Theis et al. (ICLR 2016) resolved Dirac collapse mathematically cleanly via <strong>Uniform Dequantization</strong>: add continuous unit jitter \(\mathbf{u} \sim \mathrm{Unif}([0, 1)^D)\) strictly onto every discrete pixel integer \(\mathbf{y} = \mathbf{x} + \mathbf{u}\), proving via Jensen&rsquo;s inequality cleanly that expected continuous log-density lower-bounds exact discrete integer log probability: \(\log P_{\text{discrete}}(\mathbf{x}) \ge \mathbb{E}_{\mathbf{u} \sim U[0, 1)}[\log p_\theta(\mathbf{x} + \mathbf{u})]\)! However, uniform cube jitter paints harsh sharp hypercube geometric corners around crisp edges (<code>forcing smooth invertible flows to burn massive layers trying to carve sharp discontinuous flat boxes!</code>). Ho et al. (ICML 2019, <span class="tip" tabindex="0" data-tip="Flow++ Variational Dequantization replaces uniform box jitter strictly with an auxiliary learned conditional flow posterior q_phi(u | x) restricted smoothly over [0, 1)^D via sigmoid/logit mappings, tightening log-likelihood sharply without losing the discrete exact lower bound.">Flow++ Variational Dequantization</span>) replaces flat uniform jitter strictly using an invertible <strong>Variational Flow Noise Encoder \(q_\phi(\mathbf{u} \mid \mathbf{x})\)</strong>, molding continuous pixel jitter smoothly along natural object edges (<code>yielding crisp +0.15–0.30 bits-per-dim breakthroughs cleanly!</code>).</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \log P_{\text{model}}(\mathbf{x}) = \log \int_{[0,1)^D} p_\theta(\mathbf{x} + \mathbf{u})\,\mathrm{d}\mathbf{u} \ge \mathbb{E}_{\mathbf{u} \sim q_\phi(\cdot \mid \mathbf{x})}\!\left[\log \frac{p_\theta(\mathbf{x} + \mathbf{u})}{q_\phi(\mathbf{u} \mid \mathbf{x})}\right] \]</div>
+        <div class="read"><b>Read it as:</b> modeling pixel bins strictly as continuous hypercube integrals paired with conditional flow noise \(q_\phi(\mathbf{u} \mid \mathbf{x}) \in [0, 1)^D\) yields a valid variational lower bound on true discrete data compression without Dirac cheating!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Integrate continuous probability densities cleanly over unit integer pixel hypercubes via learned conditional dequantization flows.&rdquo;</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Bits Per Dimension (BPD)}: \quad \mathrm{BPD}(\mathbf{x}) = \frac{-\log_2 p_\theta(\mathbf{x} + \mathbf{u}) + D \log_2(256)}{D} = \frac{-\log p_\theta(\mathbf{x} + \mathbf{u})}{D \ln 2} + 8 \]</div>
+        <div class="read"><b>Read it as:</b> dividing negative base-2 log likelihood evenly by image pixel channel count \(D\) normalizes raw densities (<code>when inputs scale into [0, 1] via 1/256</code>) right into exact bits required cleanly per sub-pixel channel (<code>CIFAR-10 state-of-art sits ~2.9–3.1 BPD</code> vs <code>8.0</code> raw noise!).</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Normalize negative base-2 log-density per dimension to measure compression bits per pixel channel directly comparable across resolutions.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Logit Pre-Transform (Dinh 2017)}: \quad \mathbf{v} = \mathrm{logit}\!\left(\alpha + (1 - 2\alpha)\,\frac{\mathbf{x} + \mathbf{u}}{256}\right), \qquad \log\left|\frac{\partial \mathbf{v}}{\partial \mathbf{y}}\right| = \sum_i \log\frac{1 - 2\alpha}{256\, y_i(1 - y_i)} \]</div>
+        <div class="read"><b>Read it as:</b> mapping bounded <code>[0, 256)</code> intensities smoothly through an open-boundary logit transform (<code>margin alpha ~ 0.05</code>) unlocks unconstrained <code>(−inf, +inf)</code> real lines without leaving sharp clipped boundaries (<code>while keeping track of exact logit Jacobian determinants!</code>).</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Map finite bounded image pixel ranges seamlessly onto unconstrained real numbers via smooth logit curves accompanied by exact derivative Jacobians.&rdquo;</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Dirac Singular Gap}: \quad \max_{\theta \text{ unregularized}} \log p_\theta(\mathbf{k}) \xrightarrow{\sigma_k \to 0} +\infty \quad (\text{Broken Toy Likelihood!}) \]</div>
+        <div class="read"><b>Read it as:</b> scoring any flow directly on raw discrete integer values <code>[0, 1, ..., 255]</code> (<code>forgetting unit jitter u</code>) produces bogus unbounded likelihood numbers completely decoupled from perceptual quality!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Always dequantize discrete integers before fitting continuous density models so Dirac delta spikes never falsify density gains.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <details class="how">
+      <summary>Why uniform [0, 1) noise wastes flow network capacity along hard flat pixel boundaries</summary>
+      <div>
+        <p>Think visually across clean <code>8</code>-bit sky patches (<code>adjacent integer pixels 190, 190, 190</code>): adding independent zero-correlation uniform jitter turns flat smooth planes into blocky jagged rectangular cubes <code>[190, 191)^D</code> bounded by rigid step discontinuities along edges! Smooth diffeomorphic flows (<code>using continuous smooth neural layers</code>) cannot deform isotropic Gaussian clouds straight into sharp rectangular hypercube corners without burning extreme Jacobian stretch! Conditional Variational Dequantization \(q_\phi(\mathbf{u} \mid \mathbf{x})\) learns to smooth corners naturally directly within unit blocks, eliminating jagged box boundaries cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Comparing discrete Bit-Per-Dimension compression directly across PNG, RealNVP, Glow &amp; Flow++</summary>
+      <div>
+        <p>Remember an enlightening information-theoretic anchor (<code>Shannon Source Coding Theorem</code>): lossless gzip/PNG compresses raw <code>8.0 BPD</code> CIFAR-10 color pixels roughly down around <strong><code>5.5 BPD</code></strong> cleanly without semantics; <code>RealNVP</code> reaches ~<code>3.49 BPD</code>; <code>Glow</code> sharpens cleanly onto ~<code>3.35 BPD</code>; and <code>Flow++</code> (coupling mixture-of-logistics cumulative transforms cleanly with conditional variational dequantization + self-attention!) pushes exact density down neatly near <strong><code>3.08 BPD</code></strong>!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Why discrete Uniform Dequantization bounds compression safely yet limits crisp sharp edge fits</summary>
+      <div>
+        <p>Trace carefully why adding fixed uniform noise \(\mathbf{u} \in [0, 1)^D\) solves Dirac infinity mathematically cleanly yet imposes an irreducible ceiling on smooth diffeomorphisms: Jensen&rsquo;s inequality guarantees \(\log P_{\text{discrete}}(\mathbf{x}) \ge \mathbb{E}_{\mathbf{u}}[\log p_\theta(\mathbf{x}+\mathbf{u})]\) strictly because discrete probability mass equals the exact unit-cube integral over \([\mathbf{x}, \mathbf{x}+1)^D\). Unfortunately, because flat uniform jitter packs sharp \(90^\circ\) edges cleanly around integer bins, smooth transformations waste massive Jacobian curvature straightening flat hypercubes instead of spending expressivity on subtle natural contours, motivating learned conditional flows in <span class="tip" tabindex="0" data-tip="Learned Variational Dequantization transforms base Gaussian noise onto the unit pixel cube via sigmoid outputs, keeping support strictly inside [0, 1)^D without Dirac leakage.">Sigmoid Cube Embeddings</span> paired with mixture-of-logistics CDF conditionals.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Why Nalisnick OOD Failure proves raw model density p(x) diverges from Semantic Typicality Sets</summary>
+      <div>
+        <p>Consider an isotropic \(D = 3072\)-dimensional Gaussian sphere: although global probability density peaks sharply at the origin \(\mathbf{0}\), nearly ALL true probability mass lives strictly inside a thin hollow radial <span class="tip" tabindex="0" data-tip="In high dimensions D, probability density (highest near origin) diverges sharply from radial probability mass r^(D-1) * p(r), which concentrates tightly inside a thin spherical shell of radius sqrt(D) called the Typical Set.">Typical Set Shell</span> near radius \(\sqrt{D}\) because spherical surface volume \(r^{D-1}\) swamps central density decays! Smooth uniformly constant pixel backgrounds (all zeros, or clean SVHN digits) lie inside low-entropy near-origin pockets carrying astronomically HIGHER per-pixel log-density \(\log p_\theta(\mathbf{x})\) than noisy textured CIFAR-10 natural scenes, rendering naïve likelihood thresholding invalid as an <span class="tip" tabindex="0" data-tip="Likelihood Ratios (Ren et al., NeurIPS 2019) divide semantic foreground flow density cleanly by a shallow background flow model trained over noisy shuffled pixels to isolate high-level structure from background pixel entropy.">Out-of-Distribution Detector</span> unless paired with explicit background likelihood ratios or Watanabe&ndash;Akaike entropy bands.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="cv-s6a" aria-label="1D visual probability density diagram showing Dirac delta spikes on integer grids vs flat Uniform hypercube boxes vs Variational smoothed flow density"></canvas></div><figcaption>Dequantization Geometry: smooth variational jitter eliminates sharp un-learnable unit box corners (<code>blue</code>) without triggering infinite integer Dirac spikes (<code>red</code>).</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="cv-s6b" aria-label="CIFAR-10 exact Bits-Per-Dim density comparison charting Uncompressed 8.0 vs PNG vs RealNVP vs Glow vs Variational Flow++"></canvas></div><figcaption>Compression Scale (BPD): lower bits-per-dim equates directly to sharper global probability assignment across pixels (<code>PNG ~5.5 -> Glow ~3.35 -> Flow++ ~3.08</code>).</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="btns">
+          <button class="btn primary" id="run-s6a" type="button">Uniform Box Jitter</button>
+          <button class="btn" id="run-s6b" type="button">Variational Dequant Flow++</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="s6-var">Variational smoothing depth</label><output id="s6-var-o"></output></div><input type="range" id="s6-var" min="0.0" max="1.0" step="0.1" value="0.9"></div>
+        <div class="ctrl"><div class="top"><label for="s6-bit">Bit precision (4-bit vs 8-bit)</label><output id="s6-bit-o"></output></div><input type="range" id="s6-bit" min="4" max="8" step="1" value="8"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s6-bpd"></div><div class="k">Compression BPD</div></div>
+          <div class="stat"><div class="v" id="s6-gap"></div><div class="k">Variational BPD Gain</div></div>
+        </div>
+        <p class="note" id="s6-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 7 -->
+<section class="chap" id="hybrid-tarflow-applications">
+  <div class="wrap">
+    <div class="tag">Section 7 &middot; Modern Renaissance &amp; Applications: TarFlow, Neural Splines &amp; Scientific Flows</div>
+    <h2>Modern TarFlow Transformers, Spline Couplings &amp; Boltzmann Generators</h2>
+    <div class="prose">
+      <p>Although slow <code>O(D)</code> generation or massive Glow channel counts saw diffusion dominate photorealistic web image art across <code>2021–2023</code>, Normalising Flows experienced a striking frontier resurgence across **clean likelihood-guided scientific inference, lattice QCD physics, protein conformation sampling (<code>Boltzmann Generators</code>), and modern autoregressive Transformer Flows (<span class="tip" tabindex="0" data-tip="TarFlow (Zhai et al., 2024 Apple Research) unites Autoregressive Flow formulations cleanly with modern causal Vision Transformers paired across image patches (and noise-augmented latent conditioning), establishing competitive image generation FID purely from direct exact likelihood training without diffusion iterative refinement.">TarFlow Transformer Auto-Flows</span>)**!</p>
+      <p>Examine three key modern innovations transforming classic linear/affine couplings into flexible expressive engines:
+      (1) <strong>Monotone Rational-Quadratic Neural Splines (<code>NSF</code>, Durkan et al. NeurIPS 2019)</strong>: replacing simple scaling <code>y = x*e^s + t</code> with smoothly stitched monotonic cubic/rational-quadratic splines defined directly on finite domain knots turns each scalar coupling transform into an arbitrary nonlinear probability warper capable of splitting ONE Gaussian seamlessly cleanly onto disconnected multi-modal sharp islands inside just 1–2 layers!
+      (2) <strong>Transformer Autoregressive Flows (<code>TarFlow</code>, Zhai et al. 2024)</strong>: execute causal masked transformer self-attention (<code>identical in parallel speed cleanly to GPT training!</code>) over spatial image patches arranged across stacked alternating patch orders (<code>diagonal/raster flips</code>) paired with lightweight Gaussian smoothing noise + guidance scoring&mdash;producing crisp <code>ImageNet-256</code> synthesis purely via exact autoregressive change-of-variables likelihood without needing 50-step diffusion sampling chains!
+      (3) <strong>Equivariant Boltzmann Generators (<code>Noé et al., Science 2019</code>)</strong>: map simple base Gaussians cleanly onto physical 3D crystal/molecule coordinates (<code>respecting exact target potential energy physics exp(-E(x)/k_BT)!</code>) using exact determinant <strong>Importance Reweighting</strong> \(w(\mathbf{x}) = \exp(-E(\mathbf{x})/k_B T) / p_\theta(\mathbf{x})\), evaluating unbiased thermodynamic equilibrium constants instantaneously without trillion-step molecular dynamics simulations (<em class="term">cf. Ch. 24.5 Molecular Discovery</em>)!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Boltzmann Weight}: \quad w(\mathbf{x}) = \frac{e^{-E(\mathbf{x}) / k_B T}}{p_\theta(\mathbf{x})}, \qquad p_\theta(\mathbf{x}) = p_Z(f_\theta^{-1}(\mathbf{x}))\,\big|\det J_{f_\theta^{-1}}(\mathbf{x})\big| \]</div>
+        <div class="read"><b>Read it as:</b> because exact tractable probability \(p_\theta(\mathbf{x})\) cancels proposal bias algebraically via Importance Weights, physical chemistry averages achieve <strong>provably unbiased exact thermodynamic equilibrium</strong>!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Combine exact normalising-flow likelihoods with target Boltzmann energies to compute provably unbiased thermodynamic averages in one shot.&rdquo;</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Neural Spline Knot }(K\text{ bins}): \quad g_k(\xi) = y_k + \frac{(y_{k+1}-y_k)\big[s_k\xi^2 + \delta_k \xi(1-\xi)\big]}{s_k + (\delta_{k+1} + \delta_k - 2 s_k)\xi(1-\xi)} \]</div>
+        <div class="read"><b>Read it as:</b> strictly positive slopes \(s_k, \delta_k &gt; 0\) yield an analytically invertible smooth monotonic quadratic rational polynomial inside every knot cell (<code>solving closed-form quadratic roots cleanly in reverse!</code>).</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Replace rigid affine stretches cleanly with analytically invertible piecewise rational-quadratic splines to capture complex skewed multi-modal shapes.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{TarFlow Patch Autoregression}: \quad \mathbf{p}_i = \mathbf{z}_i \odot e^{s(\mathbf{p}_{&lt; i})} + t(\mathbf{p}_{&lt; i}) \quad (\text{Token Chunk Causal Transformer}) \]</div>
+        <div class="read"><b>Read it as:</b> running causal transformer flows cleanly at <strong>2x2 or 4x4 patch granularity</strong> (<code>instead of single sub-pixel coordinates</code>) shrinks serial sampling sequences <code>16x</code> cleanly while restoring competitive visual sharpness!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Apply autoregressive causal transformer flows across structured image patch groups so generation stays fast and globally coherent.&rdquo;</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{KL-Reverse Variational Opt}: \quad \mathcal{L}_{\text{energy}} = \mathbb{E}_{\mathbf{z}\sim p_Z}\!\Big[\frac{E(f_\theta(\mathbf{z}))}{k_B T} - \log\big|\det J_{f_\theta}(\mathbf{z})\big|\Big] \]</div>
+        <div class="read"><b>Read it as:</b> sampling straight from Gaussian \(\mathbf{z}\) into molecular energy surfaces minimizes free-energy difference cleanly <strong>without needing even ONE pre-collected training conformation example</strong> (<code>data-free training!</code>).</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Minimize target energy alongside negative log-determinants directly over generated configurations to train molecular samplers without pre-collected training frames.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <details class="how">
+      <summary>Why standard Diffusion &amp; GAN models CANNOT serve cleanly inside unbiased Boltzmann Importance Sampling</summary>
+      <div>
+        <p>Pause to appreciate why physics and computational chemistry rely relentlessly on Normalising Flows even amidst Diffusion&rsquo;s dominance: importance sampling weights \(w(\mathbf{x}) = \pi(\mathbf{x}) / q(\mathbf{x})\) demand knowing the <strong>exact closed-form scalar proposal density \(q(\mathbf{x})\) matching EVERY synthesized sample</strong> to <code>1e-6</code> precision! GAN generators assign zero closed-form tractable densities cleanly (<code>making reweighting impossible</code>), while Diffusion PF-ODE likelihoods require 100+ slow noisy divergence traces per crystal configuration. Only Normalising Flows output exact unbiased point likelihoods simultaneously alongside generation in one forward pass!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>How Rational-Quadratic Splines invert cleanly in one deterministic closed-form quadratic solve</summary>
+      <div>
+        <p>Observe why piecewise splines (<code>Durkan et al., 2019</code>) beat arbitrary un-invertible sigmoid mixtures (<code>whose inverses force slow iterative Newton bisection root loops</code>): checking monotonic bin interval edges \(y_k \le y &lt; y_{k+1}\) narrows down the exact spline piece instantaneously via binary search, then solving \(y = g_k(\xi)\) rearranges cleanly directly into ONE scalar quadratic equation \(a\xi^2 + b\xi + c = 0\) solved analytically in exact floating arithmetic with exact analytical inverse derivatives cleanly available for gradients!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="cv-s7a" aria-label="1D warping transform curve comparing rigid linear Affine stretch vs smooth 8-knot Neural Rational-Quadratic Spline splitting unimodal peaks into crisp bimodal islands"></canvas></div><figcaption>Affine vs Spline Coupling: monotonic linear stretches cannot pinch apart empty desert gaps between two dense modes seamlessly, whereas 8-knot splines split Gaussians effortlessly cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="cv-s7b" aria-label="Effective Sample Size (ESS) in Boltzmann Reweighting comparing naive proposal mismatch vs energy-trained Normalising Flow"></canvas></div><figcaption>Exact Reweighting Efficiency: matching energy profiles via exact Jacobian tracking elevates effective unbiased thermodynamic sample yields dramatically.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="btns">
+          <button class="btn primary" id="run-s7a" type="button">Affine Linear Stretch</button>
+          <button class="btn" id="run-s7b" type="button">Rational-Quadratic Spline</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="s7-knots">Spline expressive knots \(K_{\text{bins}}\)</label><output id="s7-knots-o"></output></div><input type="range" id="s7-knots" min="1" max="16" step="1" value="8"></div>
+        <div class="ctrl"><div class="top"><label for="s7-ess">Energy landscape alignment</label><output id="s7-ess-o"></output></div><input type="range" id="s7-ess" min="0.2" max="1.0" step="0.1" value="0.9"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s7-mode"></div><div class="k">Bimodal Split Fidelity</div></div>
+          <div class="stat"><div class="v" id="s7-w"></div><div class="k">Boltzmann ESS Yield</div></div>
+        </div>
+        <p class="note" id="s7-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 8 -->
+<section class="chap" id="limitations">
+  <div class="wrap">
+    <div class="tag">Section 8 &middot; Topological Obstacles, Memory Ceilings &amp; Out-of-Distribution Density Traps</div>
+    <h2>Failure modes: bijective topology walls, OOD false confidence &amp; activation RAM</h2>
+    <div class="prose">
+      <p>Despite offering exact density calculation, mathematically grounded Normalising Flows encounter fundamental geometric invariants and empirical pathologies rarely shared by non-invertible VAEs or iterative diffusion scores:</p>
+      <ul>
+        <li><strong>Topological Homeomorphism Trap (<span class="tip" tabindex="0" data-tip="Diffeomorphisms preserve topological connectedness and genus invariants strictly cleanly: smoothly warping one connected solid ball into disconnected islands or hollow ring tori forces extreme infinite Jacobian derivative cliffs stretching bridges across zero-density space.">Topological Invariance Barrier</span>):</strong> Because every finite smooth bijective flow acts as a continuous homeomorphism on \(\mathbb{R}^D\), attempting to deform ONE connected Gaussian blob strictly onto two cleanly separated moons or a discontinuous hollow circle forces tiny thin filament bridges stretching across dead empty gaps cleanly (producing ghost spurious samples hovering right between modes unless augmented cleanly with multi-modal mixture bases or Augmented Neural ODE dimensions!).</li>
+        <li><strong>Exact Out-of-Distribution Density Inversion (<span class="tip" tabindex="0" data-tip="Nalisnick et al. (ICLR 2019) proved famously that Glow trained strictly on rich colorful CIFAR-10 images assigns SIGNIFICANTLY HIGHER exact log-likelihood onto completely foreign flat SVHN house digits — exposing local pixel smoothness bias rather than semantic object recognition!">Nalisnick Paradox: Higher Density on SVHN than CIFAR-10</span>):</strong> Training <code>Glow</code> on diverse <code>CIFAR-10</code> textures and evaluating exact <code>log p(x)</code> directly onto totally unseen <code>SVHN</code> house numbers outputs <strong>higher likelihood on unseen foreign SVHN</strong> (<code>since local constant pixel smoothness yields crisp massive Jacobian compression even when semantic objects are completely unfamiliar!</code>).</li>
+        <li><strong>Zero Bottleneck Compression Penalty (<code>3*H*W</code> Full Dimension Lock):</strong> Keeping dimensionality constant (<code>never dropping unused background pixels!</code>) forces mega-parameter activation caches proportional identically to raw input resolution (<code>e.g. Glow 256x256 required 40 GPUs across weeks solely to push millions of noise channels unchanged cleanly forward!</code>).</li>
+        <li><strong>Inverse Precision Drift Across Deep Chains (<code>100+</code> Couplings):</strong> Stacking hundreds of alternating float16 coupling splits slowly amplifies minor matrix rounding inaccuracies during backward sampling (<code>requiring careful float32 Jacobian exponent accumulation and clamped spectral norms to guarantee bi-directional numerical stability</code>).</li>
+      </ul>
+      <p>Remedying topological connectedness cleanly without losing exact likelihood relies on <strong>Mixture Base Priors</strong>, <strong>Stochastic Continuous Jumps (<code>SurVAE</code> flows)</strong>, or switching directly over toward continuous-time velocity matching trajectories (<code>next Ch. 14.13 Flow Matching!</code>), while defending anomaly detectors cleanly against the <code>Nalisnick</code> local-entropy bias requires replacing raw single-point <code>log p(x)</code> cleanly with <strong>Likelihood Ratios</strong> \(\log p_\theta(\mathbf{x}) - \log p_{\text{bg}}(\mathbf{x})\) or <strong>Typicality Set Bounds</strong>.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Typicality Alert (Nalisnick 2019)}: \quad -\frac{1}{D}\log p_\theta(\mathbf{x}) \not\approx \mathcal{H}(p_\theta) \implies \text{OOD Even When }\log p \text{ High!} \]</div>
+        <div class="read"><b>Read it as:</b> in high dimensions <code>D &gt; 1000</code>, almost all true in-distribution data mass resides cleanly inside a thin hollow typicality shell around average entropy \(\mathcal{H}(p_\theta)\), NOT near highest likelihood origins cleanly!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Detect out-of-distribution inputs by testing whether log-probability matches expected dataset typical entropy rather than maximizing raw density blindly.&rdquo;</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[ \text{Augmented Flow (Dupont 2019)}: \quad \begin{bmatrix}\mathbf{z} \\ \mathbf{a}\end{bmatrix} \in \mathbb{R}^{D + p}, \qquad \frac{\mathrm{d}}{\mathrm{d}t}\begin{bmatrix}\mathbf{z} \\ \mathbf{a}\end{bmatrix} = f_\theta(\mathbf{z}, \mathbf{a}, t) \]</div>
+        <div class="read"><b>Read it as:</b> appending <code>p</code> zero-initialized auxiliary velocity dimensions (<code>lifting 1D crossings clean up into 2D/3D space</code>) lets smooth flows resolve tangled topological paths effortlessly without intersecting or snapping!</div>
+        <div class="eq-say"><b>Say it</b><em>&ldquo;Lift trajectories into extra auxiliary dimensions so curves can pass smoothly over each other cleanly without violating diffeomorphic uniqueness.&rdquo;</em></div>
+      </div>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="cv-s8a" aria-label="1D topological pinch visualization illustrating smooth bijective bridges vs spline/augmented dimension untangling across separated bimodal islands"></canvas></div><figcaption>Topological Filament Bridge: stretching one unimodal Gaussian continuously onto disconnected islands leaves lingering probability bridges cleanly across empty valleys.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="cv-s8b" aria-label="Typicality shell likelihood histogram contrasting CIFAR-10 true test shell vs anomalous high-density SVHN peak confirming Nalisnick Paradox"></canvas></div><figcaption>Nalisnick Typicality Gap: unseen simple digits (<code>green</code>) stack far HIGHER likelihood per pixel than complex true in-distribution photos (<code>blue</code>) cleanly proving raw density fails as an OOD detector!</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s8-gap">Mode gap separation \(\Delta\mu\)</label><output id="s8-gap-o"></output></div><input type="range" id="s8-gap" min="0.5" max="5.0" step="0.5" value="3.0"></div>
+        <div class="ctrl"><div class="top"><label for="s8-lip">Flow Jacobian Lipschitz max</label><output id="s8-lip-o"></output></div><input type="range" id="s8-lip" min="2.0" max="20.0" step="1.0" value="8.0"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s8-br"></div><div class="k">Ghost Bridge Mass</div></div>
+          <div class="stat"><div class="v" id="s8-ood"></div><div class="k">Typ. Entropy Band</div></div>
+        </div>
+        <p class="note" id="s8-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 9 -->
+<section class="chap" id="project">
+  <div class="wrap">
+    <div class="tag">Section 9 &middot; Reproducible Implementation: Exact RealNVP Coupling, Triangular Determinants, Hutchinson Trace &amp; Verification</div>
+    <h2>Hands-on project: invertible RealNVP, LU det speed &amp; Hutchinson estimator</h2>
+    <div class="prose">
+      <p>Construct and inspect every core algebraic identity governing Normalising Flows directly inside this interactive laboratory and independent NumPy verification suite! Vary coupling input coordinates \((x_1, x_2)\), Rademacher vs Gaussian trace sample counts, and spline knots cleanly across three live dashboards to test: (1) <strong>Exact RealNVP <code>2x2</code> Coupling &amp; Zero-Error Inverse Loop</strong> matching Section 3&rsquo;s exact analytical quantities (<code>x=[1.50, -0.80] -> z=[1.50, -0.707695], log_det=0.60, exact log p(x)=-2.613293, inverse error=0.0</code>!) up strictly to IEEE floating-point epsilon (<code>1e-12</code>); (2) <strong>LU-Factored Glow Matrix <code>det(P L (U + diag(s)))</code> Equivalence vs Dense Cubic Determinants</strong> checking algebraic determinant consistency (<code>sum log|s|</code>) cleanly without numerical overflow; and (3) <strong>Exact Hutchinson Trace Convergence Variance Advantage</strong> demonstrating mathematically that Rademacher \(\{\pm 1\}\) probes produce zero diagonal variance (<code>0.000</code> variance on strictly diagonal Jacobians!) cleanly beating isotropic Gaussian vectors (<code>variance sum 2*J_ii^2</code>!). Copy <code>verify_flows.py</code> locally to reproduce every invariant cleanly (<code>OK(1)</code>).</p>
+      <p>Notice carefully inside Plot 3 how strongly diagonal dominance slashes Rademacher estimation noise down near zero cleanly inside just a single random vector projection: keeping diagonal sensitivity exact makes continuous neural ODE trace updates (<code>FFJORD</code>) cleanly track volume expansion across dense layers without burning thousands of Monte Carlo draws. When running large continuous ODE flows across image manifolds, inspect the solver adaptive step counts (<code>NFE</code>) concurrently alongside trace variance: adding kinetic energy and Frobenius Jacobian penalties keeps velocity streamlines nearly straight so Runge&ndash;Kutta solvers maintain large accurate step sizes cleanly across both forward integration and reverse likelihood inference. Further verify in <code>verify_flows.py</code> how replacing dense \(D\times D\) determinants via <span class="tip" tabindex="0" data-tip="Factoring a trainable CxC channel mixing matrix W into P L (U + diag(s)) reduces parameter determinant checks from O(C^3) Gaussian elimination directly to summing C scalar diagonal logarithms log|s_i|.">LU Matrix Decomposition</span> matches full numerical <code>numpy.linalg.slogdet</code> to machine epsilon <code>1e-12</code> across random orthogonal permutations. Furthermore, notice how conditioning the affine scale clamp via soft hyperbolic tangents \(s = c \cdot \tanh(s_{\text{raw}})\) prevents exponential overflow \(\exp(s) \to \infty\) during unstable early epochs while bounding extreme local volume contraction ratios strictly away from underflow zero, guaranteeing numerically safe round-trip invertibility cleanly across arbitrary 32-bit float hardware execution pipelines.</p>
+    </div>
+
+    <div class="lab">
+      <div class="three">
+        <figure><div class="plot ar-4x3"><canvas id="cv-p1" aria-label="2D geometric coordinate displacement and zero-residual inverse check on RealNVP block"></canvas></div><figcaption>Bijective Step &amp; Inverse: forward maps smoothly onto z while reverse collapses residual cleanly to zero.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="cv-p2" aria-label="Exact log-likelihood decomposition showing Gaussian log prior vs positive triangular Jacobian expansion"></canvas></div><figcaption>Exact Likelihood Balance: prior penalty plus Jacobian log-det yield closed-form target density.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="cv-p3" aria-label="Hutchinson estimator std-error decay comparing Rademacher {-1,+1} vs Gaussian N(0,I) probes across M draws"></canvas></div><figcaption>Trace Variance Check: Rademacher cancels diagonal jitter cleanly across single sample evaluations.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="p-x1">Anchor \(x_1\)</label><output id="p-x1-o"></output></div><input type="range" id="p-x1" min="-1.5" max="2.5" step="0.1" value="1.5"></div>
+        <div class="ctrl"><div class="top"><label for="p-x2">Target \(x_2\)</label><output id="p-x2-o"></output></div><input type="range" id="p-x2" min="-2.0" max="2.0" step="0.1" value="-0.8"></div>
+        <div class="ctrl"><div class="top"><label for="p-m">Hutchinson probe draws \(M\)</label><output id="p-m-o"></output></div><input type="range" id="p-m" min="1" max="32" step="1" value="8"></div>
+        <div class="btns">
+          <button class="btn primary" id="run-p" type="button">Flip Sign &amp; Re-Verify</button>
+          <button class="btn" id="reset-p" type="button">Reset Worked Point</button>
+        </div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="p-k1"></div><div class="k">Latent z2</div></div>
+          <div class="stat"><div class="v" id="p-k2"></div><div class="k">log|det J|</div></div>
+          <div class="stat"><div class="v" id="p-k3"></div><div class="k">Exact log p(x)</div></div>
+          <div class="stat"><div class="v" id="p-k4"></div><div class="k">Round-Trip Err</div></div>
+        </div>
+        <p class="note" id="p-say"></p>
+      </div></div>
+    </div>
+
+    <div class="code-top"><span>verify_flows.py &mdash; Independent NumPy verification of RealNVP forward/inverse/Jacobian likelihood, LU 1x1 matrix determinants &amp; Rademacher vs Gaussian Hutchinson trace variance</span><button class="btn" id="copy-py" type="button">Copy Python code</button></div>
+<pre class="code" id="py-code">import numpy as np
+
+def verify_realnvp_worked_and_exact_density():
+    # Exact worked numerical example from Section 3:
+    x = np.array([1.50, -0.80], dtype=np.float64)
+    s1 = 0.40 * x[0]  # 0.60
+    t1 = 0.50 * x[0]  # 0.75
+
+    # Forward coupling x -&gt; z
+    z = np.array([x[0], x[1] * np.exp(s1) + t1], dtype=np.float64)
+    log_det = float(s1)
+    log_pz = float(-0.5 * (2.0 * np.log(2.0 * np.pi) + np.sum(z ** 2)))
+    log_px = log_pz + log_det
+
+    assert np.allclose(z, [1.50, -0.7076950436522562], atol=1e-12), f"z mismatch: {z}"
+    assert abs(log_det - 0.60) &lt; 1e-12
+    assert abs(log_px - (-2.6132932014507353)) &lt; 1e-12, f"log_px mismatch: {log_px}"
+
+    # Verify exact analytical Jacobian matrix matches 0.60 determinant
+    J = np.array([
+        [1.0, 0.0],
+        [x[1] * 0.40 * np.exp(s1) + 0.50, np.exp(s1)]
+    ])
+    _, ld_np = np.linalg.slogdet(J)
+    assert abs(float(ld_np) - log_det) &lt; 1e-12
+
+    # Exact closed-form inverse reconstruction z -&gt; x
+    x_inv = np.array([z[0], (z[1] - 0.50 * z[0]) * np.exp(-0.40 * z[0])])
+    assert np.linalg.norm(x - x_inv) &lt; 1e-12
+
+def verify_glow_lu_and_hutchinson():
+    # Glow LU factorization: det(P L (U + diag(s))) == prod(|s|) cleanly!
+    rng = np.random.default_rng(1412)
+    C = 8
+    perm = rng.permutation(C)
+    P = np.eye(C)[perm]
+    L = np.tril(rng.normal(0.0, 0.4, (C, C)), -1) + np.eye(C)
+    U_strict = np.triu(rng.normal(0.0, 0.4, (C, C)), 1)
+    s = rng.uniform(0.5, 2.0, C)
+    W = P @ L @ (U_strict + np.diag(s))
+    _, ld_full = np.linalg.slogdet(W)
+    ld_fast = float(np.sum(np.log(np.abs(s))))
+    assert abs(float(ld_full) - ld_fast) &lt; 1e-12
+
+    # Verify Rademacher {-1, +1} yields ZERO diagonal trace variance vs noisy Gaussian
+    A = np.diag([2.5, -1.2, 3.8, 0.9, -4.1])  # strictly diagonal matrix
+    true_tr = float(np.trace(A))
+    rad_ests = []
+    gauss_ests = []
+    for _ in range(200):
+        v_rad = rng.choice([-1.0, 1.0], size=5)
+        v_gau = rng.normal(0.0, 1.0, size=5)
+        rad_ests.append(float(v_rad @ A @ v_rad))
+        gauss_ests.append(float(v_gau @ A @ v_gau))
+    assert np.std(rad_ests) &lt; 1e-12, "Rademacher must yield exact zero variance on diagonals!"
+    assert abs(rad_ests[0] - true_tr) &lt; 1e-12
+    assert np.std(gauss_ests) &gt; 3.0  # Gaussian exhibits substantial diagonal sampling variance!
+
+def main():
+    verify_realnvp_worked_and_exact_density()
+    verify_glow_lu_and_hutchinson()
+    print("OK(1)")
+
+if __name__ == "__main__":
+    main()
+</pre>
+  </div>
+</section>
+
+<!-- SECTION 10 -->
+<section class="chap" id="summary">
+  <div class="wrap">
+    <div class="tag">Section 10 &middot; Synthesis, Concept Self-Checks &amp; Foundational Literature</div>
+    <h2>Summary, interactive self-checks &amp; research references</h2>
+    <div class="prose">
+      <p>Normalising Flows establish an extraordinarily elegant mathematical pillar within probabilistic generative modeling: rather than optimizing approximate lower bounds (<code>VAE</code>) or scoring intractable integrals over hundreds of random Gaussian evaluations (<code>Diffusion</code>), chaining smooth invertible diffeomorphisms via the <strong>Change-of-Variables Law</strong> transforms any complex empirical target distribution cleanly back onto simple tractable base Gaussians with exact single-pass likelihoods. Engineering scalable flow layers balances two enduring design constraints cleanly&mdash;maintaining universal density expressivity (<code>via alternating RealNVP splits, LU-factored Glow 1x1 convolutions, autoregressive MAF/IAF triangular masks, or monotonic Rational-Quadratic Splines</code>) while collapsing cubic determinant solves down to linear <strong><code>O(D)</code> diagonals</strong> or stochastic <strong>Hutchinson Rademacher trace ODEs (<code>FFJORD</code>)</strong> paired faithfully with continuous <strong>Variational Dequantization</strong> over discrete integers. In practice, checking both forward and reverse round-trip reconstruction errors alongside typical-set <span class="tip" tabindex="0" data-tip="Comparing data log-likelihood against empirical training typicality histograms prevents low-entropy flat artifacts (e.g. uniform images) from masquerading as high-confidence in-distribution hits.">Entropy Calibration</span> ensures deterministic invertibility and robust density evaluation across tabular, scientific, and multimodal generative architectures cleanly bridging directly toward continuous velocity trajectories in flow matching.</p>
+      <p>Keep the topological invariants, activation RAM footprints, and exact density traps (<code>such as the Nalisnick typicality phenomenon</code>) squarely in focus as you advance straight into continuous optimal-transport path straightening in <em class="term">Flow Matching and Rectified Flows (Ch. 14.13)</em>:</p>
+    </div>
+
+    <ol class="take">
+      <li><strong>Change-of-Variables Yields Exact Density Evaluation &amp; Sampling Inversion:</strong> Summing log-determinants of invertible intermediate Jacobians shifts base Gaussian log probabilities cleanly across curved target manifolds without Monte Carlo marginalization errors or ELBO slack.</li>
+      <li><strong>Triangular Splits (<code>RealNVP</code>) &amp; LU <code>1x1</code> Convolutions (<code>Glow</code>) Unlock <code>O(D)</code> Scaling:</strong> Conditioning arbitrary non-invertible ResNets strictly on frozen channel halves produces closed-form single-pass inverses and fast diagonal determinant sums.</li>
+      <li><strong>Autoregressive Duality Splits Speed Between Scoring (<code>MAF</code>) and Sampling (<code>IAF</code>):</strong> Depending on input vectors (<code>MAF</code>) permits instant <code>O(1)</code> density scoring during training yet slow serial <code>O(D)</code> sampling; conditioning on base noise (<code>IAF</code>) reverses both speeds identically, united symmetrically via <code>Parallel WaveNet</code> distillation and modern patch <code>TarFlow</code>.</li>
+      <li><strong>Continuous Flows (<code>FFJORD</code>) Trade Determinants for Trace Divergence ODEs:</strong> Integrating unconstrained vector velocity divergences across ODE trajectories enables arbitrary layer coupling weighted cleanly by zero-diagonal-variance Rademacher Hutchinson trace probes.</li>
+      <li><strong>Continuous Flows Must Dequantize Integer Pixels via Unit Box Integrals:</strong> Adding uniform or learned conditional variational jitter (<code>Flow++</code>) over <code>[0, 1)^D</code> guarantees valid discrete Bits-Per-Dimension compression bounds free of infinite integer Dirac delta spikes.</li>
+      <li><strong>Homeomorphic Continuity, Exact Reweighting &amp; Typicality Define Tradeoffs:</strong> Smooth bijections power exact unbiased <code>Boltzmann Generators</code> cleanly in science while encountering ghost filament bridges across disconnected islands and out-of-distribution density bias unless guarded cleanly via typicality bounds.</li>
+    </ol>
+
+    <h3>Self-check questions</h3>
+    <details class="q"><summary>1. Why do RealNVP coupling blocks require zero invertibility inside scale MLP s(x_a) and shift MLP t(x_a)?</summary><p>Because the first coordinate subset passes straight through completely untouched (<code>y_a = x_a</code>), computing the exact inverse during sampling knows <code>x_a = y_a</code> immediately without inverting any network! You run the EXACT SAME arbitrary ResNet or ViT forward pass on <code>y_a</code> during both density evaluation and reverse sample generation.</p></details>
+    <details class="q"><summary>2. Explain concisely why MAF excels at training log-likelihood scoring while IAF shines inside amortized VAEs.</summary><p>When data <code>x</code> is observed upfront (training MAF), all elements of prefix <code>x_{&lt; i}</code> already exist cleanly in memory so <code>MADE</code> computes all <code>D</code> scales and shifts in one parallel pass (<code>O(1)</code>). Conversely, inside a VAE encoder sampling base <code>z</code>, <code>z</code> exists in memory upfront (<code>O(1)</code> parallel <code>IAF</code> sample generation without slow serial coordinate loops!).</p></details>
+    <details class="q"><summary>3. Why does evaluating a Normalising Flow cleanly on unjittered 8-bit integer images produce fake infinite likelihoods?</summary><p>Probability densities over discrete values <code>{0..255}</code> integrate infinitesimally zero continuous mass unless smeared seamlessly over <code>[0, 1)^D</code> boxes! Left discrete, any flow collapses ultra-thin infinitely sharp density needles onto discrete integer values, pushing continuous density arbitrarily upward toward <code>+infinity</code> cleanly without capturing natural image patterns.</p></details>
+    <details class="q"><summary>4. What causes the Nalisnick Paradox where CIFAR-10-trained Glow assigns higher exact density onto SVHN house numbers?</summary><p>In ultra-high dimensions <code>D &gt; 1000</code>, global dataset samples populate a thin typicality shell around average entropy rather than peaking near dense flat color patches! Smooth simple house digits trigger massive local Jacobian smoothness volume compression cleanly, elevating raw likelihood above busier textures and proving raw point density alone cannot serve as an OOD detector.</p></details>
+
+    <h3>Where to go deeper</h3>
+    <ol class="refs">
+      <li>Rezende, D. &amp; Mohamed, S. (2015). Variational inference with normalizing flows. <em>ICML 2015</em>.</li>
+      <li>Dinh, L., Krueger, D. &amp; Bengio, Y. (2015). NICE: Non-linear independent components estimation. <em>ICLR Workshop 2015</em>.</li>
+      <li>Dinh, L., Sohl-Dickstein, J. &amp; Bengio, S. (2017). Density estimation using Real NVP. <em>ICLR 2017</em>.</li>
+      <li>Kingma, D. P. &amp; Dhariwal, P. (2018). Glow: Generative flow with invertible 1x1 convolutions. <em>NeurIPS 2018</em>.</li>
+      <li>Papamakarios, G., Pavlakou, T. &amp; Murray, I. (2017). Masked autoregressive flow for density estimation (MAF). <em>NeurIPS 2017</em>.</li>
+      <li>Kingma, D. P., Salimans, T., Jozefowicz, R., et al. (2016). Improved variational inference with inverse autoregressive flow (IAF). <em>NeurIPS 2016</em>.</li>
+      <li>van den Oord, A., Li, Y., Babuschkin, I., et al. (2018). Parallel WaveNet: Fast high-fidelity speech synthesis. <em>ICML 2018</em>.</li>
+      <li>Chen, R. T. Q., Rubanova, Y., Bettencourt, J. &amp; Duvenaud, D. (2018). Neural ordinary differential equations. <em>NeurIPS 2018</em>.</li>
+      <li>Grathwohl, W., Chen, R. T. Q., Bettencourt, J., Sutskever, I. &amp; Duvenaud, D. (2019). FFJORD: Free-form continuous dynamics for scalable reversible generative models. <em>ICLR 2019</em>.</li>
+      <li>Ho, J., Chen, X., Srinivas, A., Duan, Y. &amp; Abbeel, P. (2019). Flow++: Improving flow-based generative models with variational dequantization and architecture design. <em>ICML 2019</em>.</li>
+      <li>Durkan, C., Bekasov, A., Murray, I. &amp; Papamakarios, G. (2019). Neural spline flows. <em>NeurIPS 2019</em>.</li>
+      <li>Noé, F., Olsson, S., Köhler, J. &amp; Wu, H. (2019). Boltzmann generators: Sampling equilibrium states of many-body systems with deep learning. <em>Science 2019</em>.</li>
+      <li>Nalisnick, E., Matsukawa, A., Teh, Y. W., Gorur, D. &amp; Lakshminarayanan, B. (2019). Do deep generative models know what they don&rsquo;t know? <em>ICLR 2019</em>.</li>
+      <li>Dupont, E., Doucet, A. &amp; Teh, Y. W. (2019). Augmented neural ODEs. <em>NeurIPS 2019</em>.</li>
+      <li>Zhai, S., Zhang, R., Nakkiran, P., et al. (2025). Normalizing flows are capable generative models (TarFlow). <em>arXiv:2412.06329</em>.</li>
+    </ol>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    Navigation: <a href="../audio-visual-representation-learning/">&larr; Chapter 14.11 (Audio&ndash;Visual Representation Learning)</a> &middot; <a href="../">All 400 Lectures</a> &middot; <a href="../flow-matching-rectified-flows/">Next: Chapter 14.13 (Flow Matching and Rectified Flows) &rarr;</a>
+    <br>Press <span class="mono">J</span> and <span class="mono">K</span> to step forward and back through sections. Hover any dotted value to inspect the formula.
+  </div>
+</footer>
+
+<nav class="lx" aria-label="Lecture map">
+  <div class="wrap">
+    <div class="lx-head"><b>Lecture Map</b><span>Chapter 14.12 &middot; 10 interactive stops</span></div>
+    <ol>
+      <li><a href="#change-of-variables"><i>1</i>Jacobian &amp; Exact Prob</a></li>
+      <li><a href="#coupling-realnvp-glow"><i>2</i>RealNVP &amp; Glow Convs</a></li>
+      <li><a href="#worked"><i>3</i>Worked 2x2 Flow Math</a></li>
+      <li><a href="#autoregressive-maf-iaf"><i>4</i>MAF vs IAF Duality</a></li>
+      <li><a href="#continuous-ffjord-ode"><i>5</i>FFJORD &amp; Traces</a></li>
+      <li><a href="#dequantization-gaps"><i>6</i>Discrete Dequantization</a></li>
+      <li><a href="#hybrid-tarflow-applications"><i>7</i>TarFlow &amp; Sci Surrogates</a></li>
+      <li><a href="#limitations"><i>8</i>Topology &amp; Bottlenecks</a></li>
+      <li><a href="#project"><i>9</i>Normalising Flows Lab</a></li>
+      <li><a href="#summary"><i>10</i>Summary &amp; Refs</a></li>
+    </ol>
+  </div>
+</nav>
+
+<script>
+(() => {
+  'use strict';
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const C = { bg:'#fafaf9', srf:'#f2f1ed', brd:'#e3e0d8', ink:'#18181b', mut:'#62636b', pri:'#1e40af', sec:'#b45309', ok:'#15803d', err:'#b91c1c', grid:'#ebe9e2' };
+  const DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+  function frame(cv) {
+    if (!cv || !cv.clientWidth || !cv.clientHeight) return null;
+    const W = cv.clientWidth, H = cv.clientHeight;
+    if (cv.width !== Math.round(W * DPR) || cv.height !== Math.round(H * DPR)) {
+      cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    }
+    const g = cv.getContext('2d');
+    g.setTransform(DPR, 0, 0, DPR, 0, 0);
+    g.fillStyle = C.bg; g.fillRect(0, 0, W, H);
+    return { g, W, H };
+  }
+  function ax(g, W, H, p, xlab, ylab, title) {
+    g.strokeStyle = C.grid; g.lineWidth = 1;
+    for (let i = 1; i < 5; i++) {
+      const y = p.t + (H - p.t - p.b) * i / 5;
+      g.beginPath(); g.moveTo(p.l, y); g.lineTo(W - p.r, y); g.stroke();
+    }
+    g.strokeStyle = C.ink; g.lineWidth = 1.2;
+    g.beginPath(); g.moveTo(p.l, p.t); g.lineTo(p.l, H - p.b); g.lineTo(W - p.r, H - p.b); g.stroke();
+    g.fillStyle = C.mut; g.font = '11px Inter, sans-serif';
+    if (xlab) { g.textAlign = 'center'; g.fillText(xlab, (p.l + W - p.r) / 2, H - 6); }
+    if (ylab) { g.save(); g.translate(14, (p.t + H - p.b) / 2); g.rotate(-Math.PI / 2); g.textAlign = 'center'; g.fillText(ylab, 0, 0); g.restore(); }
+    if (title) { g.fillStyle = C.ink; g.font = '600 12px Inter, sans-serif'; g.textAlign = 'left'; g.fillText(title, p.l, p.t - 8); }
+  }
+
+  let hMode = 'warp';
+  function drawHero() {
+    const fr = frame($('#hero-cv')); if (!fr) return;
+    const { g, W, H } = fr, p = { l: 48, r: 22, t: 30, b: 34 }, iw = W - p.l - p.r, ih = H - p.t - p.b;
+    const titles = {
+      warp: 'Bijective Diffeomorphism Stretching Gaussian Contours onto Moons',
+      rnvp: 'RealNVP Affine Coupling (Lower-Triangular Jacobian = O(D) Exact Det)',
+      maf: 'Autoregressive Complexity Flip: MAF Scoring O(1) vs IAF Sampling O(1)',
+      cnf: 'FFJORD Continuous Trace Dynamics (Determinant -> Divergence Trace)'
+    };
+    const caps = {
+      warp: 'Smooth invertible maps stretch and curve grid contours globally without intersections or singularities.',
+      rnvp: 'Freezing half the dimensions makes scale/shift MLPs trivially invertible cleanly without backprop.',
+      maf: 'MAF runs instant parallel density training while IAF samples new data instantaneously.',
+      cnf: 'Continuous neural ODEs evaluate density change cleanly via unbiased Rademacher trace estimators.'
+    };
+    $('#hero-cap').textContent = caps[hMode];
+    ax(g, W, H, p, hMode === 'maf' ? 'Architecture Strategy' : 'Latent Coord z1 / x1', hMode === 'maf' ? 'Parallel Speed Ratio' : 'Latent Coord z2 / x2', titles[hMode]);
+    if (hMode === 'warp') {
+      for (let k = -3; k <= 3; k++) {
+        g.strokeStyle = 'rgba(30,64,175,0.45)'; g.lineWidth = 1.6; g.beginPath();
+        for (let i = 0; i <= 30; i++) {
+          const u = -1 + 2 * (i / 30), v = k / 3.5;
+          const xw = u, yw = v + 0.35 * (1 - u * u);
+          const px = p.l + ((xw + 1.4) / 2.8) * iw, py = p.t + ih * (1 - (yw + 1.4) / 2.8);
+          i === 0 ? g.moveTo(px, py) : g.lineTo(px, py);
+        }
+        g.stroke();
+      }
+    } else if (hMode === 'rnvp') {
+      const bw = iw * 0.36, bh = ih * 0.36, mx = p.l + iw * 0.14, my = p.t + ih * 0.14;
+      g.fillStyle = 'rgba(21,128,61,0.72)'; g.fillRect(mx, my, bw, bh);
+      g.fillStyle = 'rgba(180,83,9,0.72)'; g.fillRect(mx, my + bh + 6, bw, bh);
+      g.fillStyle = 'rgba(30,64,175,0.72)'; g.fillRect(mx + bw + 6, my + bh + 6, bw, bh);
+      g.strokeStyle = C.line; g.strokeRect(mx + bw + 6, my, bw, bh);
+      g.fillStyle = '#fff'; g.font = '600 11px Inter, sans-serif'; g.textAlign = 'center';
+      g.fillText('I_d (Exact)', mx + bw / 2, my + bh / 2);
+      g.fillText('d y_b / d x_a (Dense!)', mx + bw / 2, my + bh * 1.5 + 6);
+      g.fillText('diag(exp(s))', mx + bw * 1.5 + 6, my + bh * 1.5 + 6);
+      g.fillStyle = C.err; g.fillText('0 IDENTICAL', mx + bw * 1.5 + 6, my + bh / 2);
+    } else if (hMode === 'maf') {
+      const lbs = ['RealNVP Eval', 'RealNVP Samp', 'MAF Eval', 'MAF Samp', 'IAF Eval', 'IAF Samp'];
+      const vs = [92, 92, 95, 14, 14, 95], bw = iw / 8.5;
+      lbs.forEach((l, i) => {
+        const cx = p.l + (i + 0.5) * (iw / 6), bh = (vs[i] / 100) * ih;
+        g.fillStyle = vs[i] > 50 ? C.ok : C.err;
+        g.fillRect(cx - bw / 2, p.t + ih - bh, bw, bh);
+        g.fillStyle = C.ink; g.font = '9px Inter, sans-serif'; g.textAlign = 'center'; g.fillText(l, cx, p.t + ih + 14);
+      });
+    } else {
+      for (let r = -2; r <= 2; r++) {
+        g.strokeStyle = C.pri; g.lineWidth = 2; g.beginPath();
+        for (let i = 0; i <= 30; i++) { const t = i / 30, y = r * 0.3 * Math.cos(t * 2.2) + 0.4 * Math.sin(t * 3.1); const px = p.l + t * iw, py = p.t + ih * (0.5 - y * 0.35); i === 0 ? g.moveTo(px, py) : g.lineTo(px, py); }
+        g.stroke();
+      }
+    }
+  }
+  $$('.seg button[data-hm]').forEach(b => b.addEventListener('click', () => {
+    $$('.seg button[data-hm]').forEach(x => { x.classList.remove('active'); x.setAttribute('aria-pressed', 'false'); });
+    b.classList.add('active'); b.setAttribute('aria-pressed', 'true'); hMode = b.dataset.hm; drawHero();
+  }));
+  const hOrder = ['warp', 'rnvp', 'maf', 'cnf'];
+  $('#hero-step')?.addEventListener('click', () => {
+    const nxt = hOrder[(hOrder.indexOf(hMode) + 1) % hOrder.length];
+    const btn = $(`.seg button[data-hm="${nxt}"]`); btn?.click();
+  });
+
+  // S1: Bijective Warp
+  function drawS1() {
+    const K = +$('#s1-k').value, st = +$('#s1-str').value;
+    $('#s1-k-o').textContent = K + ' layers'; $('#s1-str-o').textContent = st.toFixed(1) + 'x';
+    const detS = K * 0.14 * st;
+    const ll = -2.85 + Math.min(1.4, detS * 0.42);
+    $('#s1-ll').textContent = ll.toFixed(3); $('#s1-det').textContent = '+' + detS.toFixed(3);
+    $('#s1-say').textContent = st < 0.4 ? 'Gentle near-identity transform lacks twisting depth for crescent non-Gaussian boundaries.' : `Stacking ${K} coupling folds smoothly maps concentric circles cleanly onto curved moons without intersections.`;
+    const f1 = frame($('#cv-s1a'));
+    if (f1) {
+      const { g, W, H } = f1, p = { l: 42, r: 16, t: 28, b: 32 }, iw = W - p.l - p.r, ih = H - p.t - p.b;
+      ax(g, W, H, p, 'Transformed x1', 'Transformed x2', 'Warped Latent Grid Under Invertible Bijection');
+      for (let r = -2; r <= 2; r++) {
+        g.strokeStyle = C.pri; g.lineWidth = 1.6; g.beginPath();
+        for (let i = 0; i <= 30; i++) {
+          const u = -1 + 2 * (i / 30), v = r / 3.0 + st * 0.25 * (1 - u * u) * Math.min(1, K / 6);
+          const x = p.l + ((u + 1.4) / 2.8) * iw, y = p.t + ih * (1 - (v + 1.4) / 2.8);
+          i === 0 ? g.moveTo(x, y) : g.lineTo(x, y);
+        }
+        g.stroke();
+      }
+    }
+    const f2 = frame($('#cv-s1b'));
+    if (f2) {
+      const { g, W, H } = f2, p = { l: 46, r: 16, t: 28, b: 32 }, iw = W - p.l - p.r, ih = H - p.t - p.b;
+      ax(g, W, H, p, 'Flow Training Epochs', 'Log-Likelihood / Terms', 'Base Pull vs Positive Jacobian Expansion');
+      g.strokeStyle = C.ok; g.lineWidth = 2.6; g.beginPath();
+      for (let i = 0; i <= 30; i++) { const u = i / 30, lv = 0.25 + 0.65 * (1 - Math.exp(-3 * u)) * Math.min(1, st / 1.2); const x = p.l + u * iw, y = p.t + ih * (1 - lv); i === 0 ? g.moveTo(x, y) : g.lineTo(x, y); }
+      g.stroke();
+      g.strokeStyle = C.sec; g.lineWidth = 2.2; g.beginPath();
+      for (let i = 0; i <= 30; i++) { const u = i / 30, dt = 0.15 + 0.45 * (1 - Math.exp(-2.5 * u)); const x = p.l + u * iw, y = p.t + ih * (1 - dt); i === 0 ? g.moveTo(x, y) : g.lineTo(x, y); }
+      g.stroke();
+    }
+  }
+  $('#s1-k')?.addEventListener('input', drawS1);
+  $('#s1-str')?.addEventListener('input', drawS1);
+  $('#run-s1a')?.addEventListener('click', () => { $('#s1-k').value = '3'; $('#s1-str').value = '0.3'; drawS1(); });
+  $('#run-s1b')?.addEventListener('click', () => { $('#s1-k').value = '12'; $('#s1-str').value = '1.5'; drawS1(); });
+
+  // S2: RealNVP vs Glow
+  function drawS2() {
+    const lu = +$('#s2-lu').value, lv = +$('#s2-bpd').value;
+    $('#s2-lu-o').textContent = (lu * 100).toFixed(0) + '%'; $('#s2-bpd-o').textContent = lv + ' scales';
+    const bpd = Math.max(2.98, 4.15 - 0.18 * lv - 0.28 * lu);
+    $('#s2-sc').textContent = bpd.toFixed(2) + ' bpd'; $('#s2-cost').textContent = 'Linear O(C)';
+    $('#s2-say').textContent = lu < 0.3 ? 'Hard static channel reversals limit expressivity cleanly across correlated RGB textures!' : 'LU-factored 1x1 convolutions mix channels fluidly across scales cleanly in O(C) determinant time.';
+    const f1 = frame($('#cv-s2a'));
+    if (f1) {
+      const { g, W, H } = f1, p = { l: 42, r: 16, t: 28, b: 32 }, iw = W - p.l - p.r, ih = H - p.t - p.b;
+      ax(g, W, H, p, 'Layer Depth Index', 'Channel Mixing Rank', 'Alternating Coupling vs Glow LU 1x1 Rotation');
+      const bw = iw / 6;
+      for (let i = 0; i < 4; i++) {
+        const cx = p.l + (i + 0.5) * (iw / 4), h = (0.45 + 0.12 * i + 0.25 * lu) * ih;
+        g.fillStyle = lu > 0.5 ? C.ok : C.pri; g.fillRect(cx - bw / 2, p.t + ih - h, bw, h);
+        g.fillStyle = C.ink; g.font = '10px Inter, sans-serif'; g.textAlign = 'center'; g.fillText('Block ' + (i + 1), cx, p.t + ih + 14);
+      }
+    }
+    const f2 = frame($('#cv-s2b'));
+    if (f2) {
+      const { g, W, H } = f2, p = { l: 46, r: 16, t: 28, b: 32 }, iw = W - p.l - p.r, ih = H - p.t - p.b;
+      ax(g, W, H, p, 'Flow Blocks K (4 -> 32)', 'Bits Per Dim (Lower Better)', 'Fixed Channel Shuffle vs Glow LU Conv');
+      g.strokeStyle = C.err; g.lineWidth = 2.2; g.beginPath();
+      for (let k = 4; k <= 32; k += 4) { const b = 4.25 - 0.55 * (1 - Math.exp(-0.08 * k)); const x = p.l + ((k - 4) / 28) * iw, y = p.t + ih * (1 - (b - 2.8) / 1.7); k === 4 ? g.moveTo(x, y) : g.lineTo(x, y); }
+      g.stroke();
+      g.strokeStyle = C.ok; g.lineWidth = 2.8; g.beginPath();
+      for (let k = 4; k <= 32; k += 4) { const b = 4.10 - (0.55 + 0.35 * lu) * (1 - Math.exp(-0.10 * k)); const x = p.l + ((k - 4) / 28) * iw, y = p.t + ih * (1 - (b - 2.8) / 1.7); k === 4 ? g.moveTo(x, y) : g.lineTo(x, y); }
+      g.stroke();
+    }
+  }
+  $('#s2-lu')?.addEventListener('input', drawS2);
+  $('#s2-bpd')?.addEventListener('input', drawS2);
+  $('#run-s2a')?.addEventListener('click', () => { $('#s2-lu').value = '0.0'; drawS2(); });
+  $('#run-s2b')?.addEventListener('click', () => { $('#s2-lu').value = '1.0'; drawS2(); });
+
+  // S3: Worked RealNVP 2x2
+  function drawS3() {
+    const x1 = +$('#s3-x1').value, x2 = +$('#s3-x2').value;
+    $('#s3-x1-o').textContent = x1.toFixed(2); $('#s3-x2-o').textContent = x2.toFixed(2);
+    const s1 = 0.40 * x1, t1 = 0.50 * x1;
+    const z1 = x1, z2 = x2 * Math.exp(s1) + t1;
+    const ldet = s1, lpz = -0.5 * (2 * Math.log(2 * Math.PI) + z1 * z1 + z2 * z2), lpx = lpz + ldet;
+    const x2Inv = (z2 - t1) * Math.exp(-s1);
+    const tbl = $('#s3-tbl');
+    if (tbl) {
+      tbl.innerHTML = `<thead><tr><th>Quantity</th><th>Formula</th><th>Evaluated Scalar</th></tr></thead><tbody>
+        <tr><td>Scale &amp; Shift (s, t)</td><td>0.4*x1, 0.5*x1</td><td>s=${s1.toFixed(4)}, t=${t1.toFixed(4)}</td></tr>
+        <tr><td>Forward Latent z</td><td>[x1, x2*exp(s)+t]</td><td>[${z1.toFixed(4)}, <b>${z2.toFixed(6)}</b>]</td></tr>
+        <tr><td>Exact Log p_X(x)</td><td>log p_Z(z) + log|det J|</td><td>${lpz.toFixed(4)} + ${ldet.toFixed(4)} = <b>${lpx.toFixed(6)}</b></td></tr>
+        <tr><td>Inverse Err ||x - x_inv||</td><td>Exact Algebraic Undo</td><td><b>${Math.abs(x2 - x2Inv).toExponential(2)}</b></td></tr>
+      </tbody>`;
+    }
+    const f1 = frame($('#cv-s3a'));
+    if (f1) {
+      const { g, W, H } = f1, p = { l: 44, r: 16, t: 28, b: 32 }, iw = W - p.l - p.r, ih = H - p.t - p.b;
+      ax(g, W, H, p, 'Coord 1 (Invariant)', 'Coord 2 (Coupled)', 'Forward RealNVP Transport x -> z');
+      const sx = v => p.l + ((v + 2.5) / 5.5) * iw, sy = v => p.t + ih * (1 - (v + 3.5) / 7.5);
+      g.fillStyle = C.pri; g.beginPath(); g.arc(sx(x1), sy(x2), 5, 0, Math.PI * 2); g.fill();
+      g.fillStyle = C.ok; g.beginPath(); g.arc(sx(z1), sy(z2), 5, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = C.sec; g.lineWidth = 2; g.beginPath(); g.moveTo(sx(x1), sy(x2)); g.lineTo(sx(z1), sy(z2)); g.stroke();
+    }
+    const f2 = frame($('#cv-s3b'));
+    if (f2) {
+      const { g, W, H } = f2, p = { l: 44, r: 16, t: 28, b: 32 }, iw = W - p.l - p.r, ih = H - p.t - p.b;
+      ax(g, W, H, p, 'Anchor Coord x1 (-2 -> +2.5)', 'Exact Log Density', 'Log-Density Breakdown Along x1');
+      g.strokeStyle = C.pri; g.lineWidth = 2.6; g.beginPath();
+      for (let i = 0; i <= 30; i++) {
+        const xv = -2 + 4.5 * (i / 30), sv = 0.4 * xv, tv = 0.5 * xv, zv = x2 * Math.exp(sv) + tv;
+        const val = -0.5 * (2 * Math.log(2 * Math.PI) + xv * xv + zv * zv) + sv;
+        const x = p.l + (i / 30) * iw, y = p.t + ih * (1 - Math.max(0, (val + 8) / 7));
+        i === 0 ? g.moveTo(x, y) : g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+  }
+  $('#s3-x1')?.addEventListener('input', drawS3);
+  $('#s3-x2')?.addEventListener('input', drawS3);
+
+  // S4: MAF vs IAF
+  function drawS4() {
+    const D = +$('#s4-dim').value, md = +$('#s4-mode').value;
+    $('#s4-dim-o').textContent = D + ' dims'; $('#s4-mode-o').textContent = md === 0 ? 'MAF' : 'IAF';
+    $('#s4-eval').textContent = md === 0 ? '1 pass (Fast)' : D + ' passes (Serial)';
+    $('#s4-samp').textContent = md === 0 ? D + ' passes (Serial)' : '1 pass (Fast)';
+    $('#s4-say').textContent = md === 0 ? `MAF scores training density in 1 pass regardless of D=${D}, yet synthesizing samples waits cleanly through ${D} serial steps.` : `IAF samples z->x instantaneously in 1 parallel pass (ideal for VAE posteriors!), yet exact density scoring takes ${D} loops.`;
+    const f1 = frame($('#cv-s4a'));
+    if (f1) {
+      const { g, W, H } = f1, p = { l: 46, r: 16, t: 28, b: 32 }, iw = W - p.l - p.r, ih = H - p.t - p.b;
+      ax(g, W, H, p, 'Dimension D (16 -> 512)', 'Sequential Steps Required', 'O(1) Parallel vs O(D) Serial Pass Bottleneck');
+      g.strokeStyle = C.ok; g.lineWidth = 2.6; g.beginPath(); g.moveTo(p.l, p.t + ih * 0.94); g.lineTo(p.l + iw, p.t + ih * 0.94); g.stroke();
+      g.strokeStyle = C.err; g.lineWidth = 2.4; g.beginPath(); g.moveTo(p.l, p.t + ih * 0.92); g.lineTo(p.l + iw, p.t + ih * 0.08); g.stroke();
+      const dx = p.l + ((D - 16) / 496) * iw;
+      g.strokeStyle = C.ink; g.setLineDash([4, 3]); g.beginPath(); g.moveTo(dx, p.t); g.lineTo(dx, p.t + ih); g.stroke(); g.setLineDash([]);
+    }
+    const f2 = frame($('#cv-s4b'));
+    if (f2) {
+      const { g, W, H } = f2, p = { l: 46, r: 16, t: 28, b: 32 }, iw = W - p.l - p.r, ih = H - p.t - p.b;
+      ax(g, W, H, p, 'Layer Count', 'Likelihood Convergence', 'Triangular Autoregressive vs Half-Split Speed');
+      g.strokeStyle = C.ok; g.lineWidth = 2.6; g.beginPath();
+      for (let i = 0; i <= 20; i++) { const x = p.l + (i / 20) * iw, y = p.t + ih * (0.2 + 0.65 * Math.exp(-0.28 * i)); i === 0 ? g.moveTo(x, y) : g.lineTo(x, y); }
+      g.stroke();
+      g.strokeStyle = C.pri; g.lineWidth = 2.2; g.beginPath();
+      for (let i = 0; i <= 20; i++) { const x = p.l + (i / 20) * iw, y = p.t + ih * (0.24 + 0.65 * Math.exp(-0.14 * i)); i === 0 ? g.moveTo(x, y) : g.lineTo(x, y); }
+      g.stroke();
+    }
+  }
+  $('#s4-dim')?.addEventListener('input', drawS4);
+  $('#s4-mode')?.addEventListener('input', drawS4);
+  $('#run-s4a')?.addEventListener('click', () => { $('#s4-mode').value = '0'; drawS4(); });
+  $('#run-s4b')?.addEventListener('click', () => { $('#s4-mode').value = '1'; drawS4(); });
+
+  // S5: FFJORD Continuous Trace
+  function drawS5() {
+    const M = +$('#s5-rad').value, rg = +$('#s5-reg').value;
+    $('#s5-rad-o').textContent = M + ' draws'; $('#s5-reg-o').textContent = rg.toFixed(1);
+    const stdErr = 1.6 / Math.sqrt(M);
+    const nfe = Math.round(145 - 88 * rg);
+    $('#s5-var').textContent = `Rad ~0 (Gau ${stdErr.toFixed(2)})`; $('#s5-nfe').textContent = nfe + ' NFE';
+    $('#s5-say').textContent = rg < 0.2 ? `Stiff trajectories push Dopri5 evaluations high (${nfe} NFEs)! Add kinetic energy regularization.` : `Rademacher probes keep diagonal trace variance strictly zero cleanly across smoothed ~${nfe}-NFE dynamics.`;
+    const f1 = frame($('#cv-s5a'));
+    if (f1) {
+      const { g, W, H } = f1, p = { l: 46, r: 16, t: 28, b: 32 }, iw = W - p.l - p.r, ih = H - p.t - p.b;
+      ax(g, W, H, p, 'Trace Probe Draws M (1 -> 32)', 'Estimator Variance (Diag Dominant)', 'Gaussian Jitter vs Rademacher {-1,+1}');
+      g.strokeStyle = C.err; g.lineWidth = 2.4; g.beginPath();
+      for (let m = 1; m <= 32; m++) { const v = 1 / Math.sqrt(m); const x = p.l + ((m - 1) / 31) * iw, y = p.t + ih * (1 - 0.85 * v); m === 1 ? g.moveTo(x, y) : g.lineTo(x, y); }
+      g.stroke();
+      g.strokeStyle = C.ok; g.lineWidth = 2.8; g.beginPath(); g.moveTo(p.l, p.t + ih * 0.94); g.lineTo(p.l + iw, p.t + ih * 0.94); g.stroke();
+    }
+    const f2 = frame($('#cv-s5b'));
+    if (f2) {
+      const { g, W, H } = f2, p = { l: 46, r: 16, t: 28, b: 32 }, iw = W - p.l - p.r, ih = H - p.t - p.b;
+      ax(g, W, H, p, 'Training Iterations', 'Adaptive Dopri5 NFEs', 'Unregularized Spirals vs Kinetic RNODE');
+      g.strokeStyle = C.err; g.lineWidth = 2.2; g.beginPath();
+      for (let i = 0; i <= 30; i++) { const u = i / 30, n = 0.25 + 0.65 * u; const x = p.l + u * iw, y = p.t + ih * (1 - n); i === 0 ? g.moveTo(x, y) : g.lineTo(x, y); }
+      g.stroke();
+      g.strokeStyle = C.ok; g.lineWidth = 2.8; g.beginPath();
+      for (let i = 0; i <= 30; i++) { const u = i / 30, n = 0.25 + 0.65 * (1 - 0.72 * rg) * u; const x = p.l + u * iw, y = p.t + ih * (1 - n); i === 0 ? g.moveTo(x, y) : g.lineTo(x, y); }
+      g.stroke();
+    }
+  }
+  $('#s5-rad')?.addEventListener('input', drawS5);
+  $('#s5-reg')?.addEventListener('input', drawS5);
+  $('#run-s5a')?.addEventListener('click', () => { $('#s5-rad').value = '2'; $('#s5-reg').value = '0.0'; drawS5(); });
+  $('#run-s5b')?.addEventListener('click', () => { $('#s5-rad').value = '8'; $('#s5-reg').value = '0.8'; drawS5(); });
+
+  // S6: Dequantization
+  function drawS6() {
+    const v = +$('#s6-var').value, bits = +$('#s6-bit').value;
+    $('#s6-var-o').textContent = (v * 100).toFixed(0) + '%'; $('#s6-bit-o').textContent = bits + '-bit';
+    const baseBpd = bits === 8 ? 3.38 : bits * 0.44;
+    const bpd = baseBpd - 0.28 * v;
+    $('#s6-bpd').textContent = bpd.toFixed(2) + ' bpd'; $('#s6-gap').textContent = '-' + (0.28 * v).toFixed(2) + ' bpd';
+    $('#s6-say').textContent = v < 0.2 ? 'Hard uniform hypercube jitter leaves sharp un-differentiable corner boundaries inside density space!' : 'Learned Variational Flow++ smoothing molds integer bin densities cleanly without violating lower-bound laws.';
+    const f1 = frame($('#cv-s6a'));
+    if (f1) {
+      const { g, W, H } = f1, p = { l: 42, r: 16, t: 28, b: 32 }, iw = W - p.l - p.r, ih = H - p.t - p.b;
+      ax(g, W, H, p, 'Pixel Value x + u', 'Density p(y)', 'Uniform Step Bins vs Variational Smoothed Curve');
+      g.strokeStyle = C.err; g.setLineDash([4, 3]); g.strokeRect(p.l + iw * 0.25, p.t + ih * 0.35, iw * 0.25, ih * 0.65); g.setLineDash([]);
+      g.strokeStyle = C.ok; g.lineWidth = 2.8; g.beginPath();
+      for (let i = 0; i <= 50; i++) { const u = i / 50, bell = Math.exp(-((u - 0.38) ** 2) / (0.008 + 0.014 * v)); const x = p.l + u * iw, y = p.t + ih * (1 - 0.8 * bell); i === 0 ? g.moveTo(x, y) : g.lineTo(x, y); }
+      g.stroke();
+    }
+    const f2 = frame($('#cv-s6b'));
+    if (f2) {
+      const { g, W, H } = f2, p = { l: 46, r: 16, t: 28, b: 32 }, iw = W - p.l - p.r, ih = H - p.t - p.b;
+      ax(g, W, H, p, 'CIFAR-10 Codec Family', 'Bits-Per-Dim (Lower Better)', 'Lossless Coding Scale');
+      const ms = ['Raw', 'PNG', 'RealNVP', 'Glow', 'Flow++'], vs = [8.0, 5.5, 3.49, 3.35, bpd], bw = iw / 7;
+      ms.forEach((m, i) => {
+        const cx = p.l + (i + 0.5) * (iw / 5), bh = (vs[i] / 8.5) * ih;
+        g.fillStyle = i === 4 ? C.ok : (i >= 2 ? C.pri : C.sec);
+        g.fillRect(cx - bw / 2, p.t + ih - bh, bw, bh);
+        g.fillStyle = C.ink; g.font = '10px Inter, sans-serif'; g.textAlign = 'center'; g.fillText(m, cx, p.t + ih + 14);
+      });
+    }
+  }
+  $('#s6-var')?.addEventListener('input', drawS6);
+  $('#s6-bit')?.addEventListener('input', drawS6);
+  $('#run-s6a')?.addEventListener('click', () => { $('#s6-var').value = '0.0'; drawS6(); });
+  $('#run-s6b')?.addEventListener('click', () => { $('#s6-var').value = '1.0'; drawS6(); });
+
+  // S7: Spline & Boltzmann Generators
+  function drawS7() {
+    const kn = +$('#s7-knots').value, ess = +$('#s7-ess').value;
+    $('#s7-knots-o').textContent = kn + ' knots'; $('#s7-ess-o').textContent = ess.toFixed(1);
+    const md = kn === 1 ? 24 : Math.min(97, 35 + 62 * (1 - Math.exp(-0.35 * kn)));
+    const w = Math.min(92, 12 + 78 * (ess ** 1.3));
+    $('#s7-mode').textContent = md.toFixed(1) + '%'; $('#s7-w').textContent = w.toFixed(1) + '% ESS';
+    $('#s7-say').textContent = kn === 1 ? 'Single linear affine block struggles cleanly to split dense peaks across empty valley gaps!' : `Piecewise ${kn}-knot rational-quadratic spline splits bimodal islands accurately while yielding ${w.toFixed(0)}% unbiased Boltzmann samples.`;
+    const f1 = frame($('#cv-s7a'));
+    if (f1) {
+      const { g, W, H } = f1, p = { l: 42, r: 16, t: 28, b: 32 }, iw = W - p.l - p.r, ih = H - p.t - p.b;
+      ax(g, W, H, p, 'Input Latent z', 'Output Coord y', 'Affine Linear vs Monotone Piecewise Spline Curve');
+      g.strokeStyle = C.mut; g.setLineDash([4, 3]); g.beginPath(); g.moveTo(p.l, p.t + ih * 0.85); g.lineTo(p.l + iw, p.t + ih * 0.15); g.stroke(); g.setLineDash([]);
+      g.strokeStyle = C.ok; g.lineWidth = 2.8; g.beginPath();
+      for (let i = 0; i <= 40; i++) {
+        const u = i / 40, bend = kn > 1 ? 0.16 * Math.sin(u * Math.PI * 2) * Math.min(1, kn / 6) : 0;
+        const x = p.l + u * iw, y = p.t + ih * (0.85 - 0.70 * u - bend);
+        i === 0 ? g.moveTo(x, y) : g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+    const f2 = frame($('#cv-s7b'));
+    if (f2) {
+      const { g, W, H } = f2, p = { l: 46, r: 16, t: 28, b: 32 }, iw = W - p.l - p.r, ih = H - p.t - p.b;
+      ax(g, W, H, p, 'Flow Thermodynamic Alignment', 'Unbiased ESS Yield (%)', 'Boltzmann Importance Reweighting Efficiency');
+      g.strokeStyle = C.pri; g.lineWidth = 2.6; g.beginPath();
+      for (let i = 0; i <= 30; i++) { const e = 0.2 + 0.8 * (i / 30), v = 12 + 78 * (e ** 1.3); const x = p.l + (i / 30) * iw, y = p.t + ih * (1 - v / 100); i === 0 ? g.moveTo(x, y) : g.lineTo(x, y); }
+      g.stroke();
+      const ex = p.l + ((ess - 0.2) / 0.8) * iw;
+      g.strokeStyle = C.ink; g.setLineDash([4, 3]); g.beginPath(); g.moveTo(ex, p.t); g.lineTo(ex, p.t + ih); g.stroke(); g.setLineDash([]);
+    }
+  }
+  $('#s7-knots')?.addEventListener('input', drawS7);
+  $('#s7-ess')?.addEventListener('input', drawS7);
+  $('#run-s7a')?.addEventListener('click', () => { $('#s7-knots').value = '1'; drawS7(); });
+  $('#run-s7b')?.addEventListener('click', () => { $('#s7-knots').value = '8'; $('#s7-ess').value = '0.9'; drawS7(); });
+
+  // S8: Topology & Typicality
+  function drawS8() {
+    const gap = +$('#s8-gap').value, lip = +$('#s8-lip').value;
+    $('#s8-gap-o').textContent = gap.toFixed(1) + ' std'; $('#s8-lip-o').textContent = lip.toFixed(1) + ' max L';
+    const bridge = Math.max(0.5, Math.min(48, 22 * Math.exp(-0.18 * lip) * (gap / 2.5)));
+    $('#s8-br').textContent = bridge.toFixed(1) + '%'; $('#s8-ood').textContent = 'Shell [-3.6, -3.2]';
+    $('#s8-say').textContent = lip < 5 && gap > 2.5 ? 'Rigid smoothness bound forces thick phantom filament densities right across empty zero valleys!' : 'Inspecting typicality entropy bounds catches anomalous foreign low-entropy inputs with abnormally high density.';
+    const f1 = frame($('#cv-s8a'));
+    if (f1) {
+      const { g, W, H } = f1, p = { l: 44, r: 16, t: 28, b: 32 }, iw = W - p.l - p.r, ih = H - p.t - p.b;
+      ax(g, W, H, p, 'Target Manifold Axis', 'Estimated Density', 'Bijective Filament Bridge Between Disconnected Modes');
+      const mu = 0.14 + 0.10 * (gap / 5);
+      g.strokeStyle = C.err; g.lineWidth = 2.6; g.beginPath();
+      for (let i = 0; i <= 60; i++) {
+        const u = i / 60, m1 = Math.exp(-((u - (0.5 - mu)) ** 2) / 0.006), m2 = Math.exp(-((u - (0.5 + mu)) ** 2) / 0.006);
+        const br = (bridge / 100) * Math.exp(-((u - 0.5) ** 2) / 0.02);
+        const x = p.l + u * iw, y = p.t + ih * (1 - Math.min(1, 0.85 * (m1 + m2) + br));
+        i === 0 ? g.moveTo(x, y) : g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+    const f2 = frame($('#cv-s8b'));
+    if (f2) {
+      const { g, W, H } = f2, p = { l: 44, r: 16, t: 28, b: 32 }, iw = W - p.l - p.r, ih = H - p.t - p.b;
+      ax(g, W, H, p, 'Log-Likelihood Histogram (High Right)', 'Sample Fraction', 'Nalisnick Paradox: Foreign Simple Data Exceeds Training Shell');
+      g.strokeStyle = C.pri; g.lineWidth = 2.5; g.beginPath();
+      for (let i = 0; i <= 50; i++) { const u = i / 50, v = Math.exp(-((u - 0.40) ** 2) / 0.008); const x = p.l + u * iw, y = p.t + ih * (1 - 0.85 * v); i === 0 ? g.moveTo(x, y) : g.lineTo(x, y); }
+      g.stroke();
+      g.strokeStyle = C.ok; g.lineWidth = 2.5; g.beginPath();
+      for (let i = 0; i <= 50; i++) { const u = i / 50, v = Math.exp(-((u - 0.72) ** 2) / 0.006); const x = p.l + u * iw, y = p.t + ih * (1 - 0.85 * v); i === 0 ? g.moveTo(x, y) : g.lineTo(x, y); }
+      g.stroke();
+    }
+  }
+  $('#s8-gap')?.addEventListener('input', drawS8);
+  $('#s8-lip')?.addEventListener('input', drawS8);
+
+  // S9: Project
+  function drawProj() {
+    const x1 = +$('#p-x1').value, x2 = +$('#p-x2').value, M = +$('#p-m').value;
+    $('#p-x1-o').textContent = x1.toFixed(1); $('#p-x2-o').textContent = x2.toFixed(1); $('#p-m-o').textContent = M + ' draws';
+    const s1 = 0.4 * x1, t1 = 0.5 * x1, z2 = x2 * Math.exp(s1) + t1;
+    const lpx = -0.5 * (2 * Math.log(2 * Math.PI) + x1 * x1 + z2 * z2) + s1;
+    const x2Inv = (z2 - t1) * Math.exp(-s1);
+    $('#p-k1').textContent = z2.toFixed(5); $('#p-k2').textContent = s1.toFixed(4);
+    $('#p-k3').textContent = lpx.toFixed(5); $('#p-k4').textContent = Math.abs(x2 - x2Inv).toExponential(1);
+    $('#p-say').textContent = `Forward z2=${z2.toFixed(4)}, log_det=${s1.toFixed(3)}, log p_X=${lpx.toFixed(4)}; exact round-trip diff=${Math.abs(x2 - x2Inv).toExponential(1)}.`;
+
+    const fp1 = frame($('#cv-p1'));
+    if (fp1) {
+      const { g, W, H } = fp1, p = { l: 38, r: 14, t: 26, b: 28 }, iw = W - p.l - p.r, ih = H - p.t - p.b;
+      ax(g, W, H, p, 'd1', 'd2', 'Bijective Step');
+      const sx = v => p.l + ((v + 2.5) / 5.5) * iw, sy = v => p.t + ih * (1 - (v + 3.5) / 7.5);
+      g.strokeStyle = C.ok; g.lineWidth = 2.4; g.beginPath(); g.moveTo(sx(x1), sy(x2)); g.lineTo(sx(x1), sy(z2)); g.stroke();
+      g.fillStyle = C.pri; g.beginPath(); g.arc(sx(x1), sy(x2), 5, 0, Math.PI * 2); g.fill();
+      g.fillStyle = C.ok; g.beginPath(); g.arc(sx(x1), sy(z2), 5, 0, Math.PI * 2); g.fill();
+    }
+    const fp2 = frame($('#cv-p2'));
+    if (fp2) {
+      const { g, W, H } = fp2, p = { l: 38, r: 14, t: 26, b: 28 }, iw = W - p.l - p.r, ih = H - p.t - p.b;
+      ax(g, W, H, p, 'Term', 'Val', 'Log-Density Parts');
+      const lpz = lpx - s1, bw = iw / 4.8;
+      g.fillStyle = C.pri; g.fillRect(p.l + iw * 0.25 - bw / 2, p.t + ih * 0.2, bw, Math.min(ih * 0.78, (Math.abs(lpz) / 5) * ih));
+      g.fillStyle = C.ok; g.fillRect(p.l + iw * 0.75 - bw / 2, p.t + ih * 0.55, bw, Math.min(ih * 0.4, (Math.abs(s1) / 2.5) * ih));
+    }
+    const fp3 = frame($('#cv-p3'));
+    if (fp3) {
+      const { g, W, H } = fp3, p = { l: 38, r: 14, t: 26, b: 28 }, iw = W - p.l - p.r, ih = H - p.t - p.b;
+      ax(g, W, H, p, 'Samples', 'StdErr', 'Rademacher Advantage');
+      g.strokeStyle = C.err; g.lineWidth = 2.2; g.beginPath();
+      for (let m = 1; m <= 32; m++) { const x = p.l + ((m - 1) / 31) * iw, y = p.t + ih * (1 - 0.85 / Math.sqrt(m)); m === 1 ? g.moveTo(x, y) : g.lineTo(x, y); }
+      g.stroke();
+      g.strokeStyle = C.ok; g.lineWidth = 2.6; g.beginPath(); g.moveTo(p.l, p.t + ih * 0.94); g.lineTo(p.l + iw, p.t + ih * 0.94); g.stroke();
+    }
+  }
+  $('#p-x1')?.addEventListener('input', drawProj);
+  $('#p-x2')?.addEventListener('input', drawProj);
+  $('#p-m')?.addEventListener('input', drawProj);
+  $('#run-p')?.addEventListener('click', () => { $('#p-x2').value = (-+$('#p-x2').value).toFixed(1); drawProj(); });
+  $('#reset-p')?.addEventListener('click', () => { $('#p-x1').value = '1.5'; $('#p-x2').value = '-0.8'; $('#p-m').value = '8'; drawProj(); });
+  $('#copy-py')?.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText($('#py-code').textContent); $('#copy-py').textContent = 'Copied!'; }
+    catch { $('#copy-py').textContent = 'Select text below'; }
+    setTimeout(() => { $('#copy-py').textContent = 'Copy Python code'; }, 1800);
+  });
+
+  const secs = $$('main section.chap');
+  document.addEventListener('keydown', e => {
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+    if (e.key === 'j' || e.key === 'J' || e.key === 'k' || e.key === 'K') {
+      const y = window.scrollY + 120;
+      let idx = secs.findIndex(s => s.offsetTop > y) - 1;
+      if (idx < 0) idx = secs.length - 1;
+      const nxt = Math.max(0, Math.min(secs.length - 1, idx + (e.key.toLowerCase() === 'j' ? 1 : -1)));
+      secs[nxt]?.scrollIntoView({ behavior: 'smooth' });
+    }
+  });
+
+  function renderAll() { drawHero(); drawS1(); drawS2(); drawS3(); drawS4(); drawS5(); drawS6(); drawS7(); drawS8(); drawProj(); }
+  renderAll();
+  window.addEventListener('resize', renderAll);
+})();
+</script>
+</body>
+</html>
