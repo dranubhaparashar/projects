@@ -259,11 +259,11 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 
 | Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
 |---|---|---|---|---|---|---|---|
-| 16.1 | Graph Theory for Machine Learning | graph-theory-machine-learning | pending | pending | pending | pending | planned |
-| 16.2 | Network Science | network-science | pending | pending | pending | pending | planned |
-| 16.3 | Graph Embeddings | graph-embeddings | pending | pending | pending | pending | planned |
-| 16.4 | Graph Convolutional Networks | graph-convolutional-networks | pending | pending | pending | pending | planned |
-| 16.5 | Graph Attention Networks | graph-attention-networks | pending | pending | pending | pending | planned |
+| 16.1 | Graph Theory for Machine Learning | graph-theory-machine-learning | done | `141KB, 8510w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 16.2 | Network Science | network-science | done | `145KB, 8515w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 16.3 | Graph Embeddings | graph-embeddings | done | `142KB, 8543w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 16.4 | Graph Convolutional Networks | graph-convolutional-networks | done | `142KB, 8504w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 16.5 | Graph Attention Networks | graph-attention-networks | done | `142KB, 8521w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 16.6 | Message-Passing Neural Networks | message-passing-neural-networks | pending | pending | pending | pending | planned |
 | 16.7 | Graph Transformers | graph-transformers | pending | pending | pending | pending | planned |
 | 16.8 | Temporal Graph Learning | temporal-graph-learning | pending | pending | pending | pending | planned |
