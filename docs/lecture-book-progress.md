@@ -264,11 +264,11 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 | 16.3 | Graph Embeddings | graph-embeddings | done | `142KB, 8543w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 16.4 | Graph Convolutional Networks | graph-convolutional-networks | done | `142KB, 8504w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 16.5 | Graph Attention Networks | graph-attention-networks | done | `142KB, 8521w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
-| 16.6 | Message-Passing Neural Networks | message-passing-neural-networks | pending | pending | pending | pending | planned |
-| 16.7 | Graph Transformers | graph-transformers | pending | pending | pending | pending | planned |
-| 16.8 | Temporal Graph Learning | temporal-graph-learning | pending | pending | pending | pending | planned |
-| 16.9 | Heterogeneous Graphs | heterogeneous-graphs | pending | pending | pending | pending | planned |
-| 16.10 | Knowledge Graph Embeddings | knowledge-graph-embeddings | pending | pending | pending | pending | planned |
+| 16.6 | Message-Passing Neural Networks | message-passing-neural-networks | done | `142KB, 8506w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 16.7 | Graph Transformers | graph-transformers | done | `141KB, 8537w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 16.8 | Temporal Graph Learning | temporal-graph-learning | done | `142KB, 8502w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 16.9 | Heterogeneous Graphs | heterogeneous-graphs | done | `139KB, 8500w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 16.10 | Knowledge Graph Embeddings | knowledge-graph-embeddings | done | `141KB, 8508w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 16.11 | Link Prediction | link-prediction | pending | pending | pending | pending | planned |
 | 16.12 | Graph-Based Reasoning | graph-based-reasoning | pending | pending | pending | pending | planned |
 | 16.13 | GraphRAG and Graph-Based Retrieval | graphrag-retrieval | pending | pending | pending | pending | planned |
