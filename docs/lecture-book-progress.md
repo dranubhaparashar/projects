@@ -279,11 +279,11 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 |---|---|---|---|---|---|---|---|
 | 17.1 | Convex Analysis and Duality | convex-analysis-duality | done | `142KB, 8648w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 17.2 | Advanced Numerical Linear Algebra | advanced-numerical-linear-algebra | done | `141KB, 8578w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
-| 17.3 | Matrix and Tensor Decompositions | matrix-tensor-decompositions | pending | pending | pending | pending | planned |
-| 17.4 | Fourier and Spectral Analysis | fourier-spectral-analysis | pending | pending | pending | pending | planned |
-| 17.5 | Stochastic Processes | stochastic-processes | pending | pending | pending | pending | planned |
-| 17.6 | Stochastic Differential Equations | stochastic-differential-equations | pending | pending | pending | pending | planned |
-| 17.7 | Optimal Transport and Wasserstein Distances | optimal-transport-wasserstein | pending | pending | pending | pending | planned |
+| 17.3 | Matrix and Tensor Decompositions | matrix-tensor-decompositions | done | `138KB, 8557w, 20cv, 29eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 17.4 | Fourier and Spectral Analysis | fourier-spectral-analysis | done | `142KB, 8556w, 20cv, 29eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 17.5 | Stochastic Processes | stochastic-processes | done | `142KB, 8517w, 20cv, 29eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 17.6 | Stochastic Differential Equations | stochastic-differential-equations | done | `138KB, 8506w, 20cv, 29eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 17.7 | Optimal Transport and Wasserstein Distances | optimal-transport-wasserstein | done | `143KB, 8505w, 20cv, 28eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 17.8 | Information Geometry | information-geometry | pending | pending | pending | pending | planned |
 | 17.9 | Differential Geometry and Manifold Learning | differential-geometry-manifolds | pending | pending | pending | pending | planned |
 | 17.10 | Combinatorial and Mixed-Integer Optimisation | combinatorial-mixed-integer-optimisation | pending | pending | pending | pending | planned |
