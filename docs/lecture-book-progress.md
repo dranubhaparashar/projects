@@ -269,16 +269,16 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 | 16.8 | Temporal Graph Learning | temporal-graph-learning | done | `142KB, 8502w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 16.9 | Heterogeneous Graphs | heterogeneous-graphs | done | `139KB, 8500w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 16.10 | Knowledge Graph Embeddings | knowledge-graph-embeddings | done | `141KB, 8508w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
-| 16.11 | Link Prediction | link-prediction | pending | pending | pending | pending | planned |
-| 16.12 | Graph-Based Reasoning | graph-based-reasoning | pending | pending | pending | pending | planned |
-| 16.13 | GraphRAG and Graph-Based Retrieval | graphrag-retrieval | pending | pending | pending | pending | planned |
+| 16.11 | Link Prediction | link-prediction | done | `141KB, 8504w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 16.12 | Graph-Based Reasoning | graph-based-reasoning | done | `143KB, 8504w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 16.13 | GraphRAG and Graph-Based Retrieval | graphrag-retrieval | done | `146KB, 8518w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 
 ### Part 17: Advanced AI Mathematics & Optimisation (12 chapters)
 
 | Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
 |---|---|---|---|---|---|---|---|
-| 17.1 | Convex Analysis and Duality | convex-analysis-duality | pending | pending | pending | pending | planned |
-| 17.2 | Advanced Numerical Linear Algebra | advanced-numerical-linear-algebra | pending | pending | pending | pending | planned |
+| 17.1 | Convex Analysis and Duality | convex-analysis-duality | done | `142KB, 8648w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 17.2 | Advanced Numerical Linear Algebra | advanced-numerical-linear-algebra | done | `141KB, 8578w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 17.3 | Matrix and Tensor Decompositions | matrix-tensor-decompositions | pending | pending | pending | pending | planned |
 | 17.4 | Fourier and Spectral Analysis | fourier-spectral-analysis | pending | pending | pending | pending | planned |
 | 17.5 | Stochastic Processes | stochastic-processes | pending | pending | pending | pending | planned |
