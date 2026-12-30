@@ -284,11 +284,11 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 | 17.5 | Stochastic Processes | stochastic-processes | done | `142KB, 8517w, 20cv, 29eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 17.6 | Stochastic Differential Equations | stochastic-differential-equations | done | `138KB, 8506w, 20cv, 29eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 17.7 | Optimal Transport and Wasserstein Distances | optimal-transport-wasserstein | done | `143KB, 8505w, 20cv, 28eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
-| 17.8 | Information Geometry | information-geometry | pending | pending | pending | pending | planned |
-| 17.9 | Differential Geometry and Manifold Learning | differential-geometry-manifolds | pending | pending | pending | pending | planned |
-| 17.10 | Combinatorial and Mixed-Integer Optimisation | combinatorial-mixed-integer-optimisation | pending | pending | pending | pending | planned |
-| 17.11 | Differentiable Optimisation | differentiable-optimisation | pending | pending | pending | pending | planned |
-| 17.12 | Multi-Objective Optimisation | multi-objective-optimisation | pending | pending | pending | pending | planned |
+| 17.8 | Information Geometry | information-geometry | done | `145KB, 8711w, 20cv, 32eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 17.9 | Differential Geometry and Manifold Learning | differential-geometry-manifolds | done | `139KB, 8609w, 20cv, 32eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 17.10 | Combinatorial and Mixed-Integer Optimisation | combinatorial-mixed-integer-optimisation | done | `136KB, 8532w, 20cv, 32eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 17.11 | Differentiable Optimisation | differentiable-optimisation | done | `136KB, 8504w, 20cv, 32eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 17.12 | Multi-Objective Optimisation | multi-objective-optimisation | done | `139KB, 8519w, 20cv, 32eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 
 ### Part 18: Advanced Causal Inference & Statistical Intelligence (12 chapters)
 
