@@ -239,11 +239,11 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 
 | Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
 |---|---|---|---|---|---|---|---|
-| 15.1 | Time-Series Decomposition | time-series-decomposition | pending | pending | pending | pending | planned |
-| 15.2 | Stationarity, Autocorrelation and Statistical Time-Series Analysis | stationarity-autocorrelation-time-series | pending | pending | pending | pending | planned |
-| 15.3 | ARIMA and Exponential Smoothing | arima-exponential-smoothing | pending | pending | pending | pending | planned |
-| 15.4 | Frequency-Domain Signal Analysis | frequency-domain-signal-analysis | pending | pending | pending | pending | planned |
-| 15.5 | Digital Signal Processing and Filtering | digital-signal-processing-filtering | pending | pending | pending | pending | planned |
+| 15.1 | Time-Series Decomposition | time-series-decomposition | done | `140KB, 8510w, 20cv, 31eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 15.2 | Stationarity, Autocorrelation and Statistical Time-Series Analysis | stationarity-autocorrelation-time-series | done | `142KB, 8512w, 20cv, 31eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 15.3 | ARIMA and Exponential Smoothing | arima-exponential-smoothing | done | `142KB, 8525w, 20cv, 31eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 15.4 | Frequency-Domain Signal Analysis | frequency-domain-signal-analysis | done | `141KB, 8507w, 20cv, 31eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 15.5 | Digital Signal Processing and Filtering | digital-signal-processing-filtering | done | `143KB, 8500w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 15.6 | Multivariate Time-Series Forecasting | multivariate-time-series-forecasting | pending | pending | pending | pending | planned |
 | 15.7 | Deep Learning for Time Series | deep-learning-time-series | pending | pending | pending | pending | planned |
 | 15.8 | Temporal Convolutional Networks | temporal-convolutional-networks | pending | pending | pending | pending | planned |
