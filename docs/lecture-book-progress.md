@@ -299,11 +299,11 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 | 18.3 | Causal Discovery | causal-discovery | done | `138KB, 8504w, 20cv, 32eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 18.4 | Randomised Controlled Experiments | randomised-controlled-experiments | done | `137KB, 8506w, 20cv, 32eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 18.5 | A/B Testing and Sequential Experimentation | ab-testing-sequential-experimentation | done | `139KB, 8503w, 20cv, 27eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
-| 18.6 | Propensity-Score Methods | propensity-score-methods | pending | pending | pending | pending | planned |
-| 18.7 | Instrumental Variables | instrumental-variables | pending | pending | pending | pending | planned |
-| 18.8 | Difference-in-Differences | difference-in-differences | pending | pending | pending | pending | planned |
-| 18.9 | Regression Discontinuity | regression-discontinuity | pending | pending | pending | pending | planned |
-| 18.10 | Treatment-Effect Estimation | treatment-effect-estimation | pending | pending | pending | pending | planned |
+| 18.6 | Propensity-Score Methods | propensity-score-methods | done | `141KB, 8642w, 20cv, 26eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 18.7 | Instrumental Variables | instrumental-variables | done | `138KB, 8585w, 20cv, 26eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 18.8 | Difference-in-Differences | difference-in-differences | done | `142KB, 8524w, 20cv, 26eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 18.9 | Regression Discontinuity | regression-discontinuity | done | `138KB, 8500w, 20cv, 25eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 18.10 | Treatment-Effect Estimation | treatment-effect-estimation | done | `138KB, 8515w, 20cv, 26eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 18.11 | Uncertainty Calibration | uncertainty-calibration | pending | pending | pending | pending | planned |
 | 18.12 | Conformal Prediction | conformal-prediction | pending | pending | pending | pending | planned |
 
