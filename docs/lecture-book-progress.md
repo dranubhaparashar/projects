@@ -219,11 +219,11 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 
 | Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
 |---|---|---|---|---|---|---|---|
-| 14.1 | Contrastive Language–Image Pretraining | contrastive-language-image-pretraining | pending | pending | pending | pending | planned |
-| 14.2 | CLIP and Visual-Language Representations | clip-visual-language-representations | pending | pending | pending | pending | planned |
-| 14.3 | Vision-Language Models | vision-language-models | pending | pending | pending | pending | planned |
-| 14.4 | Visual Question Answering | visual-question-answering | pending | pending | pending | pending | planned |
-| 14.5 | Multimodal Attention and Feature Fusion | multimodal-attention-fusion | pending | pending | pending | pending | planned |
+| 14.1 | Contrastive Language–Image Pretraining | contrastive-language-image-pretraining | done | `153KB, 8511w, 20cv, 28eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 14.2 | CLIP and Visual-Language Representations | clip-visual-language-representations | done | `148KB, 8532w, 20cv, 31eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 14.3 | Vision-Language Models | vision-language-models | done | `145KB, 8517w, 20cv, 31eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 14.4 | Visual Question Answering | visual-question-answering | done | `144KB, 8505w, 20cv, 31eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 14.5 | Multimodal Attention and Feature Fusion | multimodal-attention-fusion | done | `144KB, 8503w, 20cv, 31eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 14.6 | Advanced Diffusion Architectures | advanced-diffusion-architectures | pending | pending | pending | pending | planned |
 | 14.7 | Text-to-Image Generation | text-to-image-generation | pending | pending | pending | pending | planned |
 | 14.8 | Image Editing, Inpainting and Outpainting | image-editing-inpainting-outpainting | pending | pending | pending | pending | planned |
