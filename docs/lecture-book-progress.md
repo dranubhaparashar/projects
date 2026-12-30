@@ -249,11 +249,11 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 | 15.8 | Temporal Convolutional Networks | temporal-convolutional-networks | done | `140KB, 8520w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 15.9 | Time-Series Transformers | time-series-transformers | done | `146KB, 8512w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 15.10 | Probabilistic Forecasting | probabilistic-forecasting | done | `146KB, 8505w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
-| 15.11 | Change-Point Detection | change-point-detection | pending | pending | pending | pending | planned |
-| 15.12 | Anomaly Detection | time-series-anomaly-detection | pending | pending | pending | pending | planned |
-| 15.13 | Remaining Useful Life Estimation | remaining-useful-life-estimation | pending | pending | pending | pending | planned |
-| 15.14 | Predictive Maintenance and Fault Diagnosis | predictive-maintenance-fault-diagnosis | pending | pending | pending | pending | planned |
-| 15.15 | Multi-Sensor Fusion | multi-sensor-fusion | pending | pending | pending | pending | planned |
+| 15.11 | Change-Point Detection | change-point-detection | done | `143KB, 8532w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 15.12 | Anomaly Detection | time-series-anomaly-detection | done | `145KB, 8511w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 15.13 | Remaining Useful Life Estimation | remaining-useful-life-estimation | done | `144KB, 8570w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 15.14 | Predictive Maintenance and Fault Diagnosis | predictive-maintenance-fault-diagnosis | done | `149KB, 8715w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 15.15 | Multi-Sensor Fusion | multi-sensor-fusion | done | `146KB, 8545w, 20cv, 30eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 
 ### Part 16: Graph Machine Learning & Knowledge Graphs (13 chapters)
 
