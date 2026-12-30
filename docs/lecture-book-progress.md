@@ -203,11 +203,11 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 | 13.7 | Metric Learning, Contrastive Loss and Triplet Loss | metric-learning-contrastive-triplet | done | `146KB, 8549w, 20cv, 26eq, 12how` | OK | desktop+mobile clean | indexed (branch) |
 | 13.8 | Optical Flow and Motion Estimation | optical-flow-motion-estimation | done | `143KB, 8586w, 20cv, 26eq, 12how` | OK | desktop+mobile clean | indexed (branch) |
 | 13.9 | Single-Object and Multi-Object Tracking | object-tracking-mot | done | `147KB, 8565w, 20cv, 26eq, 12how` | OK | desktop+mobile clean | indexed (branch) |
-| 13.10 | Person Re-Identification | person-reidentification | done | `153KB, 8832w, 20cv, 26eq, 13how` | OK | desktop+mobile clean | indexed (branch) |
+| 13.10 | Person Re-Identification | person-reidentification | done | `153KB, 8830w, 20cv, 26eq, 13how` | OK | desktop+mobile clean | indexed (branch) |
 | 13.11 | Human Pose Estimation and Skeleton Extraction | human-pose-estimation | done | `148KB, 8510w, 20cv, 26eq, 14how` | OK | desktop+mobile clean | indexed (branch) |
 | 13.12 | Gait Recognition and Biometric Recognition | gait-biometric-recognition | done | `150KB, 8535w, 20cv, 26eq, 14how` | OK | desktop+mobile clean | indexed (branch) |
 | 13.13 | Human Action and Activity Recognition | human-action-recognition | done | `146KB, 8568w, 20cv, 26eq, 14how` | OK | desktop+mobile clean | indexed (branch) |
-| 13.14 | Video Transformers and Temporal Representation Learning | video-transformers-temporal | done | `149KB, 8531w, 20cv, 26eq, 14how` | OK | desktop+mobile clean | indexed (branch) |
+| 13.14 | Video Transformers and Temporal Representation Learning | video-transformers-temporal | done | `149KB, 8529w, 20cv, 26eq, 14how` | OK | desktop+mobile clean | indexed (branch) |
 | 13.15 | Depth Estimation and Stereo Vision | depth-estimation-stereo-vision | done | `146KB, 8562w, 20cv, 27eq, 14how` | OK | desktop+mobile clean | indexed (branch) |
 | 13.16 | 3D Point Clouds and PointNet Architectures | point-clouds-pointnet | done | `143KB, 8556w, 20cv, 27eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 13.17 | Neural Radiance Fields | neural-radiance-fields | done | `141KB, 8520w, 20cv, 28eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
@@ -224,11 +224,11 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 | 14.3 | Vision-Language Models | vision-language-models | done | `145KB, 8517w, 20cv, 31eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 14.4 | Visual Question Answering | visual-question-answering | done | `144KB, 8505w, 20cv, 31eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 14.5 | Multimodal Attention and Feature Fusion | multimodal-attention-fusion | done | `144KB, 8503w, 20cv, 31eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
-| 14.6 | Advanced Diffusion Architectures | advanced-diffusion-architectures | pending | pending | pending | pending | planned |
-| 14.7 | Text-to-Image Generation | text-to-image-generation | pending | pending | pending | pending | planned |
-| 14.8 | Image Editing, Inpainting and Outpainting | image-editing-inpainting-outpainting | pending | pending | pending | pending | planned |
-| 14.9 | Image-to-Video and Text-to-Video Generation | video-generation-diffusion | pending | pending | pending | pending | planned |
-| 14.10 | Multimodal Reasoning | multimodal-reasoning | pending | pending | pending | pending | planned |
+| 14.6 | Advanced Diffusion Architectures | advanced-diffusion-architectures | done | `143KB, 8505w, 20cv, 31eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 14.7 | Text-to-Image Generation | text-to-image-generation | done | `156KB, 8599w, 20cv, 28eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 14.8 | Image Editing, Inpainting and Outpainting | image-editing-inpainting-outpainting | done | `148KB, 8788w, 20cv, 29eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 14.9 | Image-to-Video and Text-to-Video Generation | video-generation-diffusion | done | `146KB, 8504w, 20cv, 29eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 14.10 | Multimodal Reasoning | multimodal-reasoning | done | `149KB, 8505w, 20cv, 29eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 14.11 | Audio–Visual Representation Learning | audio-visual-representation-learning | pending | pending | pending | pending | planned |
 | 14.12 | Normalising Flows | normalising-flows | pending | pending | pending | pending | planned |
 | 14.13 | Flow Matching and Rectified Flows | flow-matching-rectified-flows | pending | pending | pending | pending | planned |
