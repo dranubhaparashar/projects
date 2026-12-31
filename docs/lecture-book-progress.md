@@ -320,11 +320,11 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 | 19.7 | Hierarchical Reinforcement Learning | hierarchical-reinforcement-learning | done | `140KB, 8515w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 19.8 | World Models | world-models | done | `139KB, 8517w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 19.9 | Model-Predictive Control | model-predictive-control | done | `139KB, 8517w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
-| 19.10 | Vision-Language-Action Models | vision-language-action-models | pending | pending | pending | pending | planned |
-| 19.11 | Robotic Manipulation | robotic-manipulation | pending | pending | pending | pending | planned |
-| 19.12 | Simulation-to-Reality Transfer | sim-to-real-transfer | pending | pending | pending | pending | planned |
-| 19.13 | Autonomous Navigation | autonomous-navigation | pending | pending | pending | pending | planned |
-| 19.14 | Embodied AI Agents | embodied-ai-agents | pending | pending | pending | pending | planned |
+| 19.10 | Vision-Language-Action Models | vision-language-action-models | done | `141KB, 8500w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 19.11 | Robotic Manipulation | robotic-manipulation | done | `138KB, 8505w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 19.12 | Simulation-to-Reality Transfer | sim-to-real-transfer | done | `138KB, 8514w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 19.13 | Autonomous Navigation | autonomous-navigation | done | `138KB, 8507w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 19.14 | Embodied AI Agents | embodied-ai-agents | done | `141KB, 8504w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 
 ### Part 20: Edge AI, TinyML & Intelligent IoT (13 chapters)
 
