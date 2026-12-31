@@ -314,12 +314,12 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 | 19.1 | Proximal Policy Optimisation | proximal-policy-optimisation | done | `138KB, 8569w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 19.2 | Soft Actor-Critic | soft-actor-critic | done | `139KB, 8562w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 19.3 | TD3 and Continuous Control | td3-continuous-control | done | `141KB, 8514w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
-| 19.4 | Distributional Reinforcement Learning | distributional-reinforcement-learning | pending | pending | pending | pending | planned |
-| 19.5 | Offline Reinforcement Learning | offline-reinforcement-learning | pending | pending | pending | pending | planned |
-| 19.6 | Imitation Learning | imitation-learning | pending | pending | pending | pending | planned |
-| 19.7 | Hierarchical Reinforcement Learning | hierarchical-reinforcement-learning | pending | pending | pending | pending | planned |
-| 19.8 | World Models | world-models | pending | pending | pending | pending | planned |
-| 19.9 | Model-Predictive Control | model-predictive-control | pending | pending | pending | pending | planned |
+| 19.4 | Distributional Reinforcement Learning | distributional-reinforcement-learning | done | `137KB, 8583w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 19.5 | Offline Reinforcement Learning | offline-reinforcement-learning | done | `140KB, 8517w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 19.6 | Imitation Learning | imitation-learning | done | `140KB, 8544w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 19.7 | Hierarchical Reinforcement Learning | hierarchical-reinforcement-learning | done | `140KB, 8515w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 19.8 | World Models | world-models | done | `139KB, 8517w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 19.9 | Model-Predictive Control | model-predictive-control | done | `139KB, 8517w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 19.10 | Vision-Language-Action Models | vision-language-action-models | pending | pending | pending | pending | planned |
 | 19.11 | Robotic Manipulation | robotic-manipulation | pending | pending | pending | pending | planned |
 | 19.12 | Simulation-to-Reality Transfer | sim-to-real-transfer | pending | pending | pending | pending | planned |
