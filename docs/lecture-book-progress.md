@@ -348,13 +348,13 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 
 | Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
 |---|---|---|---|---|---|---|---|
-| 21.1 | Data Engineering for AI | data-engineering-for-ai | pending | pending | pending | pending | planned |
-| 21.2 | Data Versioning and Lineage | data-versioning-lineage | pending | pending | pending | pending | planned |
-| 21.3 | Feature Stores | feature-stores | pending | pending | pending | pending | planned |
-| 21.4 | Experiment Tracking | experiment-tracking | pending | pending | pending | pending | planned |
-| 21.5 | Model Registries | model-registries | pending | pending | pending | pending | planned |
-| 21.6 | Training Pipelines | training-pipelines | pending | pending | pending | pending | planned |
-| 21.7 | Continuous Integration and Deployment for AI | ci-cd-for-ai | pending | pending | pending | pending | planned |
+| 21.1 | Data Engineering for AI | data-engineering-for-ai | done | `144KB, 8560w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 21.2 | Data Versioning and Lineage | data-versioning-lineage | done | `144KB, 8500w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 21.3 | Feature Stores | feature-stores | done | `143KB, 8599w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 21.4 | Experiment Tracking | experiment-tracking | done | `144KB, 8525w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 21.5 | Model Registries | model-registries | done | `145KB, 8523w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 21.6 | Training Pipelines | training-pipelines | done | `143KB, 8544w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 21.7 | Continuous Integration and Deployment for AI | ci-cd-for-ai | done | `145KB, 8501w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 21.8 | Model Monitoring | model-monitoring | pending | pending | pending | pending | planned |
 | 21.9 | Data Drift and Concept Drift | data-drift-concept-drift | pending | pending | pending | pending | planned |
 | 21.10 | Model Serving and Kubernetes | model-serving-kubernetes | pending | pending | pending | pending | planned |

@@ -1,0 +1,1349 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Resilient distributed training orchestration, declarative DAG execution, and preemption economics: idempotent SHA-256 step caching, streaming WebDataset dataloading eliminating /dev/shm stalls, exact Young-Daly optimal Spot checkpoint frequency Tau* = sqrt(2*delta*M) = 32.86m (matching 32.85m numerical minimum and 18.26% minimum waste floor verified in NumPy), asynchronous double-buffered S3 streaming checkpoints, TorchElastic rendezvous recovery, BF16/FP8 precision guardrails, and gang scheduling.">
+<style>html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>Training Pipelines</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+<style>
+:root {
+  --bg: #F3F5F6; --surface: #FFFFFF; --ink: #16202A; --muted: #586572; --line: #D6DCE1; --soft: #E8ECEF;
+  --lda: #2747C9; --qda: #BE2F48; --cA: #0F8278; --cB: #CF7F12; --cC: #7848A4; --lx: #2747C9; --bad: #BE2F48;
+  --f-display: "STIX Two Text", Cambria, Georgia, "Times New Roman", serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+    --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+  --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 64px; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) var(--bg); }
+::-webkit-scrollbar { width: 12px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border-radius: 999px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+#progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cA), var(--lda)); z-index: 40; pointer-events: none; border-radius: 0 2px 2px 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.prose { max-width: 68ch; }
+.prose > * + * { margin-top: 0.9em; }
+p { margin: 0; }
+a { color: var(--lda); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--lda); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; line-height: 1.12; }
+h2 { font-size: clamp(1.85rem, 4vw, 2.7rem); }
+h3 { font-size: 1.32rem; margin-top: 2.2em; }
+em.term { font-family: var(--f-display); font-style: italic; font-size: 1.08em; }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.back { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.back:hover { color: var(--ink); background: var(--soft); }
+.brand { font-family: var(--f-display); font-weight: 600; font-size: 1.15rem; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.brand span { color: var(--muted); font-weight: 400; }
+.navlinks { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; }
+.navlinks::-webkit-scrollbar { display: none; }
+.navlinks a { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border-radius: 999px; }
+.navlinks a:hover { color: var(--ink); background: var(--soft); }
+.navlinks a.on { color: var(--ink); background: var(--soft); font-weight: 500; }
+.hero { padding-block: 56px 40px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 48px; align-items: center; }
+.hero-grid > * { min-width: 0; }
+.kicker { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.prereq-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.prereq-bar a { font-family: var(--f-mono); font-size: 0.76rem; text-decoration: none; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.prereq-bar a:hover { border-color: var(--lda); color: var(--ink); }
+.hero h1 { font-size: clamp(2.4rem, 5.8vw, 4.15rem); line-height: 1.02; margin-top: 14px; letter-spacing: -0.02em; }
+.hero .sub { font-family: var(--f-display); font-style: italic; font-size: 1.32rem; color: var(--muted); margin-top: 10px; }
+.hero .lead { margin-top: 20px; font-size: 1.1rem; max-width: 52ch; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 28px; border-top: 1px solid var(--line); }
+.facts div { padding: 12px 14px 0 0; }
+.facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+.facts dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 4px 0 0; font-size: 0.94rem; line-height: 1.4; }
+figure { margin: 0; }
+.plot { position: relative; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plot canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.plot.herofig { aspect-ratio: 1.45 / 1; cursor: pointer; }
+.plot.ar-16x10 { aspect-ratio: 16 / 10; }
+.plot.ar-4x3 { aspect-ratio: 4 / 3; }
+figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; line-height: 1.5; max-width: 72ch; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.seg button.active, .seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 500; }
+section.chap { padding-block: 72px; border-top: 1px solid var(--line); }
+.tag { display: inline-flex; align-items: center; gap: 8px; font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; margin-bottom: 14px; color: var(--muted); }
+.tag::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
+.chap > .wrap > h2 + .prose { margin-top: 18px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.two > * { min-width: 0; }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.three > * { min-width: 0; }
+.eq { margin-top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px 14px; max-width: 780px; }
+.eq .m { overflow-x: auto; overflow-y: hidden; font-size: 1.04rem; }
+.eq .read { font-size: 0.9rem; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq .read b { color: var(--ink); font-weight: 600; }
+.eq-say { font-size: 0.92rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq-say b { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cC); font-weight: 700; margin-right: 6px; }
+.eq-say em { font-family: var(--f-display); font-size: 1.04em; }
+mjx-container[display="true"] { margin: 0.5em 0 !important; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+mjx-container:not([display="true"]) { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+mjx-container { color: var(--ink); }
+.tip { border-bottom: 1.5px dotted color-mix(in srgb, var(--lda) 65%, transparent); cursor: help; position: relative; outline: none; border-radius: 2px; }
+.tip:hover, .tip:focus { background: color-mix(in srgb, var(--lda) 10%, transparent); }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 9px); background: var(--ink); color: var(--bg); padding: 9px 12px; border-radius: 7px; font-size: 0.8rem; font-family: var(--f-mono); line-height: 1.55; font-weight: 400; white-space: pre-line; width: max-content; max-width: min(78vw, 360px); z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.22); pointer-events: none; }
+.ctrl { display: grid; gap: 4px; }
+.ctrl .top { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); gap: 8px; }
+.ctrl .top output { font-family: var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
+.btn { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 13px; border-radius: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 24px; margin-top: 24px; }
+.lab > * { min-width: 0; }
+.panel { display: grid; gap: 18px; align-content: start; }
+.panel > * { min-width: 0; }
+.panel .grp { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.panel .grp > * { min-width: 0; }
+.panel .grp:last-child { border-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; max-width: 100%; }
+table.hand td, table.hand th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-size: 1.12rem; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.stat .k { font-size: 0.74rem; color: var(--muted); letter-spacing: 0.04em; }
+details.how { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 820px; }
+details.how summary { cursor: pointer; padding: 10px 14px 10px 36px; font-weight: 500; font-size: 0.93rem; list-style: none; display: block; position: relative; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how summary::before { content: "+"; font-family: var(--f-mono); color: var(--cC); width: 12px; position: absolute; left: 14px; top: 10px; }
+details.how[open] summary::before { content: "\2212"; }
+details.how > div { padding: 0 16px 14px 36px; font-size: 0.93rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; line-height: 1.6; }
+.code-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; max-width: 860px; flex-wrap: wrap; }
+.code-top span { font-size: 0.82rem; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 14px 0 0; max-width: 860px; max-height: 520px; }
+.refs { font-size: 0.92rem; padding-left: 1.2em; max-width: 820px; }
+.refs li + li { margin-top: 6px; }
+.chap-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 0.9rem; }
+footer.ft { padding-block: 32px 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+footer.ft .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.lx { padding-block: 22px 26px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px; max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.lx a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.88rem; line-height: 1.3; transition: border-color .15s ease, background .15s ease; }
+.lx a:hover, .lx a:focus-visible { border-color: var(--lx); }
+.lx a.on { border-color: var(--lx); background: color-mix(in srgb, var(--lx) 8%, var(--surface)); }
+.lx i { font-style: normal; font-family: var(--f-mono); font-size: 0.7rem; font-weight: 500; color: var(--lx); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--lx) 13%, transparent); }
+@media (max-width: 920px) { .hero-grid, .lab, .three { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  body { font-size: 1rem; }
+  section.chap { padding-block: 52px; }
+  .two, .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts div + div { border-left: 0; padding-left: 0; }
+  .brand span { display: none; }
+  .plot.herofig { aspect-ratio: 1.45 / 1; }
+  table.hand { font-size: 0.8rem; }
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+
+<nav class="topbar" aria-label="Sections">
+  <div class="wrap">
+    <a class="back" href="../" aria-label="Back to all lectures">&larr; Lectures</a>
+    <a class="brand" href="#top">Training Pipelines <span>&middot; DAGs, Spot Preemption &amp; Young-Daly</span></a>
+    <div class="navlinks" id="navlinks">
+      <a href="#declarative-idempotent-dags">Idempotent DAGs</a>
+      <a href="#streaming-dataloaders-io">Streaming Loaders</a>
+      <a href="#young-daly-checkpoint-optimization">Young-Daly Checkpoints</a>
+      <a href="#elastic-fault-tolerant-rendezvous">Elastic Recovery</a>
+      <a href="#mixed-precision-numerical-guardrails">Mixed Precision</a>
+      <a href="#retraining-triggers-sliding-windows">Retraining Policies</a>
+      <a href="#multi-tenant-gpu-gang-scheduling">Gang Scheduling</a>
+      <a href="#finops-preflight-budget-controls">Pipeline FinOps</a>
+      <a href="#project">Spot Optimizer Lab</a>
+      <a href="#summary">Summary</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker">Part XXI &middot; MLOps, LLMOps &amp; Production AI &middot; Ch. 21.6</div>
+      <h1>Training Pipelines</h1>
+      <div class="sub">Declarative Idempotent DAGs, Streaming Loaders, Young-Daly Checkpoint Optima, Elastic Recovery &amp; GPU Gang Packing</div>
+      <p class="lead">Running neural network training manually via fragile SSH terminal scripts collapses immediately upon multi-node hardware hangs, unexpected cloud Spot preemptions, and silent dataloader bottlenecks. Automated Training Pipelines unify deterministic step caching, zero-copy streaming data feeds, exact Young-Daly optimal preemption checkpoint intervals, and elastic fault-tolerant cluster recovery into reproducible industrial compute graphs.</p>
+      <div class="prereq-bar">
+        <a href="../model-registries/">Prereq: Model Registries (Ch. 21.5)</a>
+        <a href="../data-engineering-for-ai/">Prereq: Data Engineering for AI (Ch. 21.1)</a>
+        <a href="../data-versioning-lineage/">Prereq: Data Versioning and Lineage (Ch. 21.2)</a>
+        <a href="../practical-methodology/">Prereq: Practical Methodology (Ch. 2.3g)</a>
+      </div>
+      <dl class="facts">
+        <div><dt>Young-Daly Optimum</dt><dd>With delta=3m save time and M=180m mean spot MTBF, saving too often or rarely wastes compute; Tau*=sqrt(2*delta*M)=32.86m hits exact 18.26% waste floor!</dd></div>
+        <div><dt>Async Streaming Ckpt</dt><dd>Pipelining GPU->Pinned RAM DMA snapshots asynchronously to S3 eliminates blocking multi-minute GPU pauses across distributed worker ranks</dd></div>
+        <div><dt>Idempotent Step Cache</dt><dd>Hashing upstream dataset commits, Docker digests, and code diffs skips expensive unchanged feature tokenization stages reliably on reruns</dd></div>
+        <div><dt>Elastic Fault Tolerance</dt><dd>TorchElastic rendezvous shrinks or heals failed GPU nodes cleanly mid-epoch without stalling entire gang-scheduled cluster allocations</dd></div>
+      </dl>
+    </div>
+    <div>
+      <figure>
+        <div class="plot herofig"><canvas id="hero-cv" aria-label="Convex U-shaped waste curve illustrating exact Young-Daly Spot checkpoint optimum Tau* = 32.86 min minimizing combined save overhead and lost work"></canvas></div>
+        <figcaption id="hero-cap">Balancing Checkpoint Tax Against Crash Rework: too-frequent saves stall training throughput while rare saves forfeit hours per Spot eviction.</figcaption>
+      </figure>
+      <div class="btns" style="margin-top:12px;align-items:center;justify-content:space-between">
+        <div class="seg" role="group" aria-label="Pipeline aspect">
+          <button type="button" class="s active" data-hm="young">Young-Daly Tau*</button>
+          <button type="button" class="s" data-hm="dag">Idempotent DAG</button>
+          <button type="button" class="s" data-hm="elastic">Elastic Goodput</button>
+        </div>
+        <button class="btn" id="hero-step" type="button">Cycle Pipeline View &rarr;</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- SECTION 1 -->
+<section class="chap" id="declarative-idempotent-dags">
+  <div class="wrap">
+    <div class="tag">Section 01 &middot; Declarative Compute Graphs, Step Memoization &amp; Cache Key Hashing</div>
+    <h2>Declarative pipeline DAGs: idempotent step caching &amp; artifact-passed execution</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Monolithic training scripts mixing raw SQL data pulls, distributed tokenizer runs, checkpoint training, multi-slice validation, and ONNX quantization inside a single sequential Python script shatter whenever any step breaks at hour nine: engineers must manually comment out expensive prep blocks, risk stale temporary files sitting inside <code>/tmp</code>, and duplicate compute across minor hyperparameter tweaks. Modern orchestrators (<code>Kubeflow Pipelines / Metaflow / Flyte / Ray Workflows</code>) decompose training into strongly typed <strong>Directed Acyclic Graphs (DAGs)</strong> where each isolated stage runs inside pinned OCI containers exchanging typed immutable S3/GCS artifact references strictly rather than fragile local scratch paths.</p>
+      <p>Crucially, mature pipeline engines make every graph stage purely functional and <span class="tip" tabindex="0" data-tip="Idempotent Step Memoization computes a deterministic SHA-256 key over a step code digest, container image, hyperparameters, and all upstream input artifact SHAs—returning cached artifacts instantly on cache hits."><strong>Idempotent with Content-Addressed Memoization</strong></span>. Before launching an expensive 4-hour tokenization container, the orchestrator hashes input snapshot commit, code AST/Git digest, container digest, and hyperparameter spec: if identical upstream keys already completed successfully previously, execution links cached output URIs in milliseconds cleanly—jumping directly onto downstream hyperparameter or model architecture sweeps at zero redundant prep cost.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[K_{\mathrm{step}} = \mathrm{SHA256}\!\Big(\mathrm{CodeSHA} \;\|\; \mathrm{Image}@\mathrm{sha256} \;\|\; \mathrm{Params} \;\|\; \big\{H_{\mathrm{in}}\big\}\Big) \implies \text{O(1)\;Cache\;Hit}\]</div>
+        <div class="read"><b>Deterministic Step Memoization Key:</b> safely reuses unchanged data engineering and tokenization outputs across repeated downstream model iterations whenever inputs, code, and containers stay identical.</div>
+        <div class="eq-say"><b>Invalidate Step Caches Automatically Whenever Upstream Data Commits Change!</b> <em>Never pass mutable calendar paths like <code>s3://data/latest/</code> inside step manifests; bind concrete LakeFS commit hashes (<a href="../data-versioning-lineage/">Ch. 21.2</a>) strictly so cache hits never serve stale distributions!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[T_{\mathrm{pipeline}}^{\mathrm{eff}} = \sum_{u \in \mathcal{V}_{\mathrm{DAG}}} (1 - \mathbb{I}_{\mathrm{hit}}(u))\, T_{\mathrm{exec}}(u) \;\;\ll\;\; \sum_{u \in \mathcal{V}_{\mathrm{DAG}}} T_{\mathrm{exec}}(u)\]</div>
+        <div class="read"><b>DAG Memoization Latency Reduction:</b> iterative architecture tuning frequently achieves 70%–90% pipeline speedup simply by skipping static ETL and tokenizer stages cleanly.</div>
+        <div class="eq-say"><b>Decouple Heterogeneous Hardware Pools Per Graph Node!</b> <em>Execute cheap CPU ingest and tokenization on high-RAM Spot CPU fleets while requesting expensive GPU pods strictly inside training and TensorRT build nodes!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Graph}_{\mathrm{valid}} \iff \forall (u \to v) \in \mathcal{E},\;\; \mathrm{SchemaOut}(u) \subseteq \mathrm{SchemaIn}(v) \;\;\land\;\; \text{TopologicalCycle} = \emptyset\]</div>
+      <div class="read"><b>Compile-Time Typed DAG Contract Verification:</b> detects mismatched tensor types, missing artifact outputs, and dependency cycles statically before allocating costly GPU nodes!</div>
+      <div class="eq-say"><b>Support Both Dynamic Fan-Out Parameter Sweeps AND Conditional Gate Branches!</b> <em>Passing slice validation inside Section 03 (<a href="../model-registries/">Ch. 21.5</a>) cleanly halts downstream TensorRT packaging unless quality gates succeed!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Avoiding Hidden Side Effects &amp; Non-Deterministic Timestamp Leakage In Step Caches</summary>
+      <div>
+        <p>If an ETL pipeline step executes SQL reading unbounded wall-clock timestamps like <code>WHERE created_at &lt;= NOW()</code> internally without injecting an explicit frozen cutoff parameter inside its cache key, memoization caches stale outputs permanently or behaves inconsistently across retries! Always freeze explicit window boundary parameters (<code>as_of_iso</code>) right in the DAG root manifest so every downstream stage acts purely functionally.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Why Right-Sizing Node Containers Slashes Cloud Waste Across Multi-Stage Workflows</summary>
+      <div>
+        <p>Running single-threaded SQL downloads or S3 uploads inside an 8x H100 node wastes $30/hour while 8 flagship accelerators sit cold waiting on CPU tasks! Splitting ETL ingestion, tokenization, GPU training, and CPU metric aggregation into discrete DAG stages assigns right-sized CPUs per phase automatically.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Quantify dramatic cost and turnaround divergence comparing brittle monolithic run scripts against step-memoized heterogeneous compute DAGs cleanly: suppose an engineering team tweaks transformer attention heads six consecutive times per sprint (<code>fan-out = 6 sweeps</code>) downstream from a <code>120-minute</code> tokenization + LSH cleaning job plus <code>180-minute</code> GPU training loop. Executing monolithically re-runs tokenization cleanly 6 redundant times (<code>720 wasted CPU/GPU minutes</code>)—inflating costs over <code>6x</code> if run inside monolithic 8x H100 pods! Computing <span class="tip" tabindex="0" data-tip="Content-Addressed Step Memoization hashes AST code digests, pinned container @sha256 images, explicit frozen time windows, and upstream LakeFS artifact hashes to skip unchanged stages safely in O(1)."><strong>Content-Addressed DAG Memoization</strong></span> reuses identical preparation shards cleanly in milliseconds.</p>
+      <p>Pair deterministic cache hashing strictly with <span class="tip" tabindex="0" data-tip="Heterogeneous Pool Compute Binding allocates cheap high-memory CPU instances explicitly onto ETL/tokenization nodes while scheduling costly NVLink GPU clusters strictly onto forward/backward optimization nodes."><strong>Heterogeneous Node Pool Allocation</strong></span> and explicit timestamp cutoff pinning (<code>passing frozen ISO window timestamps strictly via DAG inputs instead of calling live wall-clock NOW()</code> inside pipeline SQL): removing hidden time side-effects keeps multi-team pipelines deterministic, fast, and economically sustainable cleanly across experiments.</p>
+      <p>Verify end-to-end functional determinism across reusable cached pipeline nodes by stamping exact step cache key metadata cleanly into Model Registry lineage headers: every promoted checkpoint carries the exact cryptographic step dependency tree (<code>raw data commit -> tokenization cache SHA -> HPO hyperparameter DAG -> final weights</code>), letting engineers invalidate and recompute selectively downstream nodes instantaneously whenever upstream preprocessing filters change cleanly.</p>
+      <p>Design resilient distributed ML pipeline DAGs treating every pipeline transformation step (<code>SQL snapshot extraction, WebDataset sharding, multi-GPU fine-tuning, slice gate audit</code>) identically as a pure content-addressed container function: assigning deterministic SHA-256 memoization keys strictly over immutable inputs eliminates wasted re-computation on partial workflow edits while cleanly mapping preprocessing tasks to cheap high-RAM CPU pools away from costly accelerators cleanly.</p>
+      <p>Maintain explicit typed data-pass interface schemas across distributed DAG edges cleanly (<code>validating arrow column names, tensor dtypes, and domain invariants statically before pod spinup</code>) so minor schema refactoring caught cleanly during static DAG dry-runs avoids burning precious multi-node cluster queues unnecessarily cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv1" aria-label="Gantt bar breakdown comparing naive monolithic script runtime vs cached heterogeneous CPU/GPU pipeline DAG"></canvas></div><figcaption>Heterogeneous Step Caching: skipping cached prep and sizing CPUs cleanly slashes GPU idle costs.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv2" aria-label="Line curve showing cumulative weekly engineering iteration savings from DAG step memoization"></canvas></div><figcaption>Iteration Speedup: higher upstream step reuse drops total weekly wall-clock turnaround steeply.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s1-hit">Cached Prep Ratio (%)</label><output id="s1-hit-o"></output></div><input type="range" id="s1-hit" min="0" max="100" step="10" value="80"></div>
+        <div class="ctrl"><div class="top"><label for="s1-hpo">Fan-Out Sweep Width</label><output id="s1-hpo-o"></output></div><input type="range" id="s1-hpo" min="1" max="16" step="1" value="6"></div>
+        <div class="ctrl"><div class="top"><label for="s1-dec">Split CPU/GPU Nodes</label><output id="s1-dec-o"></output></div><input type="range" id="s1-dec" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s1-k1"></div><div class="k">Pipeline Time</div></div>
+          <div class="stat"><div class="v" id="s1-k2"></div><div class="k">Compute Savings</div></div>
+          <div class="stat"><div class="v" id="s1-k3"></div><div class="k">GPU Duty Cycle</div></div>
+          <div class="stat"><div class="v" id="s1-k4"></div><div class="k">Idempotency</div></div>
+        </div>
+        <p class="note" id="s1-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 2 -->
+<section class="chap" id="streaming-dataloaders-io">
+  <div class="wrap">
+    <div class="tag">Section 02 &middot; Sequential WebDataset Shards, Memory Leaks &amp; Deterministic Resumption</div>
+    <h2>Streaming sharded dataloaders: curing cloud IOPS bottlenecks &amp; /dev/shm crashes</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Fast H100 nodes process over 10,000 images or 50,000 text tokens every second—yet naive PyTorch dataloaders fetching millions of random individual 40 KB JPEG or JSON objects sequentially from cloud object stores stall at 5% GPU utilization due to per-HTTP request latency! Worse still, downloading 8 TB corpora onto local NVMe SSD containers adds hours of blind copy lag ahead of every Spot preemption restart. High-throughput training pipelines stream pre-shuffled <code>WebDataset / Mosaic Streaming</code> chunks packed sequentially inside 128 MB uncompressed TAR/MDS shards, replacing millions of random metadata seeks with high-bandwidth sequential HTTP byte-range streaming.</p>
+      <p>Two engineering pitfalls derail multi-worker dataloaders subtly in production: shared-memory exhaustion (<code>RuntimeError: DataLoader worker exited unexpectedly</code> when <code>/dev/shm</code> defaults to tiny 64 MB inside Docker pods) and Python <strong>Copy-on-Write (CoW) memory bloat</strong> triggered whenever forked workers iterate plain Python lists/dicts instead of contiguous NumPy or Arrow memory arrays! Combining deterministic epoch+worker permutation formulas (<code>Mosaic StreamingDataLoader</code>), pinned page-locked host buffers, and pre-allocated ring prefetches keeps multi-GPU Tensor Cores running continuously above 90% feed efficiency while guaranteeing <span class="tip" tabindex="0" data-tip="Exact Deterministic Streaming Resumption encodes (epoch, sample_offset, worker_id) inside small kilobyte checkpoint cursor tuples—restarting post-preemption at the exact next unseen shard without repeating tokens or dropping records."><strong>Exact Sample-Offset Resumption</strong></span>.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[B_{\mathrm{loader}} = \frac{S_{\mathrm{shard}}}{\tau_{\mathrm{HTTP}} + S_{\mathrm{shard}} / B_{\mathrm{NIC}}} \;\;\xrightarrow{S_{\mathrm{shard}} \gg 100\,\mathrm{MB}}\;\; B_{\mathrm{NIC}}\;\text{Line\;Rate!}\]</div>
+        <div class="read"><b>Shard Amortization Throughput Law:</b> packing tiny random objects into 128 MB contiguous shards hides 25 ms per-GET object store overheads behind massive continuous DMA bursts.</div>
+        <div class="eq-say"><b>Size TAR/MDS Shards Between 64 MB And 256 MB!</b> <em>Tiny shards saturate object GET quotas while gigabyte shards break fine-grained multi-node epoch shuffling cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\pi_e(i) \;\mapsto\; \text{Worker } w = i \bmod W \quad \land \quad M_{\mathrm{shm}} \ge W \cdot F_{\mathrm{prefetch}} \cdot B_{\mathrm{batch}} \cdot d_{\mathrm{bytes}}\]</div>
+        <div class="read"><b>Worker Shared-Memory Sizing Constraint:</b> explains exactly why high prefetch counts with large multimodal tensors trigger sudden <code>SIGBUS</code> pod kills when container <code>/dev/shm</code> mounts go unscaled.</div>
+        <div class="eq-say"><b>Use <code>numpy</code> / PyArrow Shared Tables Rather Than Python Dict Lists Across Workers!</b> <em>Indexing Python objects triggers reference-count writes per read, duplicating 10 GB host RAM across every single forked dataloader process cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Throughput\;Match} : \;\; W \cdot R_{\mathrm{decode}} \ge \frac{B_{\mathrm{global}}}{T_{\mathrm{step}}^{\mathrm{GPU}}} \quad \Big(\text{Avoid Zero-Percent Dataloader Starvation!}\Big)\]</div>
+      <div class="read"><b>Producer-Consumer Balance Inequality:</b> total CPU image/token decoding bandwidth across \(W\) workers must exceed peak GPU step consumption or costly FLOPs sit idle.</div>
+      <div class="eq-say"><b>Move JPEG/Video Decode Onto Hardware Units (<code>nvJPEG / DALI</code>) For Vision Pipelines!</b> <em>Even 64 CPU threads choke decoding 4K video bursts unless offloaded cleanly onto dedicated ASIC hardware decoders!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Epoch-Boundary Local Shuffle Buffers Plus Shard Ordering Beats Full Dataset Shuffling</summary>
+      <div>
+        <p>True global random permutations across 10 billion files force random seeks that crush SSDs and object APIs! WebDataset pipelines achieve indistinguishable stochastic optimization quality by combining two fast stages: randomize the order of 128 MB macro-shards per epoch, stream shards sequentially through an in-RAM shuffle ring buffer of size <code>R = 4,096..16,384</code> items, and emit randomized micro-batches at near wire speed cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Diagnosing Dataloader Starvation With First-Iteration Profiler Trace Gaps</summary>
+      <div>
+        <p>Inside PyTorch Profiler Chrome traces, GPU step bars separated by empty white 40 ms spaces tagged under <code>enumerate(dataloader)</code> expose immediate CPU I/O starvation rather than CUDA kernel bottlenecks. Checking <code>nvidia-smi</code> duty cycle toggling frantically between <code>0%</code> and <code>100%</code> flags dataloader bottlenecks cleanly within thirty seconds.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Diagnose memory and HTTP bottlenecks inside cloud-fed PyTorch dataloaders cleanly via quantitative scaling rules: reading millions of individual 40 KB raw JPEGs hits S3 per-prefix request limits around <code>~140 MB/s</code> (<code>leaving expensive GPUs starved 90% of wall clock cycles!</code>), whereas contiguous <code>128 MB</code> sequential WebDataset TAR/MDS streaming packs saturate high-speed <code>1,400–2,000 MB/s</code> NIC ingress smoothly across network boundaries! Avoid common Linux container pod crashes by explicitly sizing shared memory allocations: setting <code>W = 8</code> forked DataLoader workers prefetching <code>F = 4</code> <code>38.5 MB</code> batch buffers demands <strong><code>1,232 MB</code></strong> inside <code>/dev/shm</code>—exceeding tiny 64 MB Kubernetes container defaults cleanly by nearly 20x unless mounted cleanly via <span class="tip" tabindex="0" data-tip="Memory-Backed Kubernetes emptyDir (/dev/shm) mounts scale host shared-memory ceilings smoothly above default 64 MB caps so multi-worker batched PyTorch prefetches avoid fatal SIGBUS kills."><strong>Memory-Backed Shared Volumes</strong></span>.</p>
+      <p>Eliminate subtle forked Python heap duplication (<code>Copy-on-Write crashes when iterating raw Python path string dicts</code>) completely by indexing datasets via contiguous read-only <span class="tip" tabindex="0" data-tip="Zero-CoW Contiguous PyArrow Indexing eliminates reference-count write mutations inside forked DataLoader worker heaps while streaming deterministic cursor-resumable shards cleanly."><strong>Contiguous Arrow Sample Indices</strong></span> paired strictly with hardware-accelerated decoding (<code>DALI / nvJPEG</code>) and compact <code>(epoch, worker_id, offset)</code> resumption checkpoints cleanly.</p>
+      <p>Profile real pipeline IO throughput early using GPU kernel utilization vs CPU data-fetch traces ahead of multi-week training runs: eliminating tiny scattered object reads behind <code>128 MB</code> TAR/MDS streaming shards, moving heavy video/JPEG image transforms cleanly onto ASIC DALI hardware decoders, and expanding Kubernetes pod shared memory mounts prevents silent dataloader starvation stalling expensive multi-node GPU investments cleanly.</p>
+      <p>Eliminate hidden host CPU starvation cleanly on massive multi-node vision and multimodal runs by auditing end-to-end byte ingress budgets (<code>total GPU tokens/sec consumed vs worker JPEG decode + decompression Mbps</code>): combining aligned <code>128 MB</code> sequential TAR shard layouts, contiguous PyArrow zero-CoW dataset lookup arrays, properly sized container <code>/dev/shm</code> volumes, hardware ASIC video decoders, and resume-accurate sample cursors holds accelerator utilization reliably above 90% cleanly.</p>
+      <p>Combine asynchronous pinned memory prefetch rings smoothly alongside per-epoch shard permutation seeds inside distributed DataLoader classes cleanly: verifying identical first-batch sample IDs across crash-restarted worker counts prevents subtle data repetition drift while streaming sequential multi-terabyte WebDataset blocks cleanly across nodes.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv1" aria-label="Samples per second bar comparison showing naive small-file random object GETs choking vs 128MB packed sequential shards"></canvas></div><figcaption>Object-Store Packing: sequential 128MB streaming shards eliminate HTTP request-latency bottlenecks.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv2" aria-label="Plot showing GPU compute utilization rising with worker + prefetch pool depth until saturating /dev/shm headroom"></canvas></div><figcaption>Worker &amp; Prefetch Scaling: matches feed rate cleanly to GPU consumption without exhausting shared RAM.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s2-shd">Shard Pack Size (MB)</label><output id="s2-shd-o"></output></div><input type="range" id="s2-shd" min="1" max="256" step="8" value="128"></div>
+        <div class="ctrl"><div class="top"><label for="s2-wrk">DataLoader Workers W</label><output id="s2-wrk-o"></output></div><input type="range" id="s2-wrk" min="1" max="16" step="1" value="8"></div>
+        <div class="ctrl"><div class="top"><label for="s2-pre">Prefetch Factor</label><output id="s2-pre-o"></output></div><input type="range" id="s2-pre" min="1" max="8" step="1" value="4"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s2-k1"></div><div class="k">Ingress Rate</div></div>
+          <div class="stat"><div class="v" id="s2-k2"></div><div class="k">GPU Feed Duty</div></div>
+          <div class="stat"><div class="v" id="s2-k3"></div><div class="k">/dev/shm Need</div></div>
+          <div class="stat"><div class="v" id="s2-k4"></div><div class="k">CoW Safety</div></div>
+        </div>
+        <p class="note" id="s2-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3 -->
+<section class="chap" id="young-daly-checkpoint-optimization">
+  <div class="wrap">
+    <div class="tag">Section 03 &middot; Preemption Physics, Exact Optimal Checkpoint Frequency &amp; Async S3 Checkpointing</div>
+    <h2>Preemption economics: Young–Daly optimal checkpoint intervals &amp; non-blocking async saves</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Cloud Spot/Preemptible GPU instances slash training compute costs by 65%–75% cleanly, yet introduce stochastic termination notices with only 30–120 seconds warning. How frequently should an automated pipeline snapshot multi-gigabyte weights and Adam optimizer states across Spot clusters? Checkpoint excessively every 5 minutes and synchronous S3 writes waste massive compute stalling GPUs constantly; save too rarely every 180 minutes and each eviction annihilates hours of gradient progress! Deriving the exact continuous trade-off yields John Young&rsquo;s classical first-order reliability formula extended by John Daly.</p>
+      <p>Let each checkpoint pause useful training for duration \(\delta\) (<code>for example 3.0 minutes</code>) while cloud hardware evictions arrive stochastically with Mean Time Between Failures \(M\) (<code>for example 180.0 minutes</code>). Over a continuous interval \(\tau\) between checkpoints, total overhead combines deterministic checkpoint fraction \(\delta/\tau\) plus average lost progress upon random eviction \(\tau / (2 M)\). Differentiating directly with respect to \(\tau\) reveals a sharp convex optimum verified exactly in NumPy: <strong>\(\tau^* = \sqrt{2\,\delta\,M} = \mathbf{32.86\,\mathrm{min}}\)</strong> (matching fine numerical search <code>32.85 min</code>), capping irreducible combined checkpoint + rework loss neatly at <strong><code>18.26%</code></strong> (<code>reduced further below 3% by non-blocking CheckFreq async CPU DMA offloads!</code>). Always store random PRNG generator states and dataloader cursor indices inside the exact same transaction cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[W(\tau) = \frac{\delta}{\tau} + \frac{\tau}{2M}, \qquad \frac{\mathrm{d}W}{\mathrm{d}\tau} = -\frac{\delta}{\tau^2} + \frac{1}{2M} = 0 \implies \tau^* = \sqrt{2\,\delta\,M}\]</div>
+        <div class="read"><b>Young–Daly First-Order Optimal Interval Derivation (<code>1974 / 2006</code>):</b> proves exact checkpoint periodicity depends strictly on geometric mean of save duration \(\delta\) and machine MTBF \(M\).</div>
+        <div class="eq-say"><b>Verify Numerical Worked Proof For <code>delta = 3.0m, M = 180.0m</code>!</b> <em>Plugging cleanly yields \(\tau^* = \sqrt{2 \cdot 3 \cdot 180} = \sqrt{1080} = \mathbf{32.86\,\mathrm{min}}\) (<code>numerical argmin 32.85m</code>), hitting minimal <code>18.26%</code> wasted time!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[W_{\min} = \frac{\delta}{\tau^*} + \frac{\tau^*}{2M} = \sqrt{\frac{2\,\delta}{M}} \;\; \xrightarrow{\text{Async CheckFreq}\;\delta_{\mathrm{GPU}} \ll \delta_{\mathrm{S3}}}\;\; \mathbf{10\times\;\text{Lower\;Waste!}}\]</div>
+        <div class="read"><b>Async Checkpointing Shrinks Effective \(\delta\):</b> copying tensor pages onto pinned CPU host RAM in 3 seconds while GPUs continue step computation slashes blocking stall time sharply!</div>
+        <div class="eq-say"><b>Persist Sharded Optimizer + RNG + Step + Data Cursor Inside Atomic Manifests!</b> <em>Forgetting dataloader shard offsets after preemption replays old epochs silently—always checkpoint cursor state cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Daly\;Second\text{-}Order}: \;\; \tau_{\mathrm{Daly}}^* = \sqrt{2\,\delta\,(M + R_{\mathrm{restart}})} - \delta \quad \text{when } \delta \sim O(M)\]</div>
+      <div class="read"><b>Daly Higher-Order Correction:</b> tightens optimal frequencies smoothly when multi-node restart initialization \(R_{\mathrm{restart}}\) consumes substantial minutes on massive clusters.</div>
+      <div class="eq-say"><b>Respond Cleanly To 30-Second ACPI Cloud Spot Termination Interrupts!</b> <em>Install a lightweight signal watcher trapping <code>SIGTERM</code> to trigger immediate emergency pinned-RAM snapshot flush ahead of instance eviction!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>How Double-Buffered Async Checkpointing (<code>CheckFreq / TorchSnapshot</code>) Avoids Training Stalls</summary>
+      <div>
+        <p>Naively calling <code>torch.save(state, "s3://...")</code> freezes all 64 GPUs identically for 3–5 minutes waiting on serialized disk and HTTPS throughput! Async checkpoint frameworks (<code>Mohan et al., CheckFreq 2021</code>) execute two clean phases: first, synchronize GPUs briefly (<code>~1.5 sec</code>) for fast device-to-host DMA copy into pinned host DRAM; second, immediately unblock all GPUs to resume Step \(t+1\) while detached background C++ I/O threads compress and upload asynchronously across NICs to object storage cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Handling Simultaneous Spot Reclaim Storms Across Entire Availability Zones</summary>
+      <div>
+        <p>During massive industry compute spikes, cloud vendors occasionally reclaim 200 Spot VMs across one zone simultaneously—if all 200 workers blast full 100 GB checkpoints concurrently at one S3 prefix inside the final 30 seconds before shutdown, shared storage rate-limits drop packets! Sharded FSDP/ZeRO parallel checkpointing partitions weights evenly across worker ranks (<code>each node uploads only 1/N of optimizer tensors</code>) and spreads prefixes deterministically across storage buckets cleanly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Step carefully through the exact optimality proof underlying our Spot Preemption simulator: suppose checkpoint save stalls block compute for \(\delta = 3.0\,\mathrm{min}\) while stochastic Spot hardware evictions occur cleanly every \(M = 180.0\,\mathrm{min}\) on average. Saving blindly every <code>8 min</code> squanders <code>3 / 8 = 37.5%</code> writing disks (<code>plus 2.2% preemption loss = 39.7% total overhead</code>); procrastinating out to <code>90 min</code> pays small <code>3.3%</code> write fees yet burns <code>90 / 360 = 25.0%</code> wasted gradient steps per kill (<code>28.3% overhead</code>). Setting \(\mathrm{d}W/\mathrm{d}\tau = 0\) hits Young&rsquo;s clean analytical balance point where deterministic save tax and average eviction rework tie evenly (<code>9.13% + 9.13% = 18.26%</code>) right at \(\tau^* = \sqrt{2 \times 3.0 \times 180.0} = \mathbf{32.86\,\mathrm{min}}\) (<code>numerical grid optimum 32.85 min</code>)!</p>
+      <p>Slash irreducible Spot overhead even deeper down beneath 3% by separating GPU synchronization away from slow network transmission via <span class="tip" tabindex="0" data-tip="Double-Buffered Async Pinned-DRAM Checkpointing stalls GPUs briefly (~2s) strictly for host-RAM DMA snapshot copy before resuming Step t+1 concurrently while background I/O threads stream shards to S3."><strong>Double-Buffered Async Checkpointing (<code>CheckFreq</code>)</strong></span> combined seamlessly with <span class="tip" tabindex="0" data-tip="Cloud ACPI Metadata Eviction Traps listen for imminent 30–120s preemption signals to trigger emergency sharded FSDP memory flushes gracefully before VM power-off."><strong>ACPI Preemption Traps</strong></span> saving FSDP optimizer + dataloader cursor state atomically across ranks.</p>
+      <p>Benchmark async Spot checkpoint overhead rigorously across realistic cloud zone preemption patterns cleanly: measuring true end-to-end host DRAM DMA staging (<code>1–2 seconds GPU freeze</code>) paired with asynchronous background multi-part S3 sharded uploads confirms practical effective Spot preemption losses collapse safely beneath 3%, preserving massive cost savings across uncertain Spot pools cleanly without delaying global gradient steps.</p>
+      <p>Operationalize Spot preemption economics mathematically across uncertain cloud pools by pairing Young–Daly analytical equilibrium scheduling (<code>Tau* = sqrt(2 * delta * M) = 32.86m</code> capping synchronous overhead cleanly at <code>18.26%</code>) directly with non-blocking asynchronous pinned-DRAM DMA offloads (<code>collapsing effective GPU save stall delta down under 2 seconds!</code>) and parallel rank-sharded S3 persistence triggered cleanly upon ACPI instance eviction signals cleanly.</p>
+      <p>Document Young–Daly preemption schedules clearly right inside cluster runbook specifications (<code>calibrating checkpoint frequencies directly against empirical zone preemption MTBF telemetry</code>) while ensuring asynchronous FSDP background writers isolate heavy S3 transfers smoothly out of critical CUDA compute loops cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv1" aria-label="Convex U-shaped waste fraction curve showing optimal Tau* = 32.86m minimizing combined save and preemption loss"></canvas></div><figcaption>Young-Daly Convex Optimum: exact analytical Tau* balances checkpoint stalls against lost work cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv2" aria-label="Goodput bar comparison showing blocking synchronous S3 writes vs async pinned-RAM DMA offloading"></canvas></div><figcaption>Async DMA Impact: reducing effective GPU save stall delta collapses wasted cluster dollars sharply.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s3-del">Ckpt Stall delta (3.0m Worked)</label><output id="s3-del-o"></output></div><input type="range" id="s3-del" min="0.5" max="15.0" step="0.5" value="3.0"></div>
+        <div class="ctrl"><div class="top"><label for="s3-mtbf">Spot MTBF M (180m Worked)</label><output id="s3-mtbf-o"></output></div><input type="range" id="s3-mtbf" min="30" max="600" step="15" value="180"></div>
+        <div class="ctrl"><div class="top"><label for="s3-asy">Async DMA Offload</label><output id="s3-asy-o"></output></div><input type="range" id="s3-asy" min="0" max="1" step="1" value="0"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s3-k1"></div><div class="k">Optimal Tau*</div></div>
+          <div class="stat"><div class="v" id="s3-k2"></div><div class="k">Min Waste %</div></div>
+          <div class="stat"><div class="v" id="s3-k3"></div><div class="k">Goodput Gain</div></div>
+          <div class="stat"><div class="v" id="s3-k4"></div><div class="k">Spot Safety</div></div>
+        </div>
+        <p class="note" id="s3-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 4 -->
+<section class="chap" id="elastic-fault-tolerant-rendezvous">
+  <div class="wrap">
+    <div class="tag">Section 04 &middot; Dynamic World Size Rendezvous, Straggler Isolation &amp; Cluster Goodput</div>
+    <h2>Elastic topology &amp; fault recovery: shrinking clusters cleanly on mid-run node deaths</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Across 64-node or 512-node clusters (<code>where each node houses 8 GPUs, PCIe switches, and NVLink/InfiniBand fabrics</code>), single-GPU ECC memory faults or network interface flaps cease being rare anomalies—mean time between cluster component errors drops quickly below a few hours! Traditional static MPI setups abort all healthy machines simultaneously on a single dead worker, idling thousands of GPUs waiting hours in batch scheduler queues until a brand-new 64-node slot becomes vacant cleanly.</p>
+      <p>Elastic distributed runners (<code>TorchElastic / PyTorch c10d etcd rendezvous</code>) break monolithic crash chains completely: whenever Worker 19 dies or experiences an unexpected preemption, healthy surviving workers intercept cleanly via distributed heartbeat timeouts, execute dynamic membership re-rendezvous onto surviving world size \(W' = W - 1\), rescale effective per-worker gradient accumulation steps so <strong>Global Batch Size remains mathematically invariant</strong>, reload strictly minimal delta optimizer shards if FSDP/ZeRO is active, and resume gradient steps within tens of seconds while spare nodes spin up seamlessly to rejoin later! Simultaneously, continuous per-rank telemetry spots dying thermal-throttled GPUs dragging global <code>AllReduce</code> barriers cleanly as <span class="tip" tabindex="0" data-tip="Straggler Quarantining monitors individual worker step latency percentiles inside distributed clusters—automatically cordoning degraded slow NIC/GPU nodes whose thermal throttling stalls all other synchronized ranks equally."><strong>Stragglers</strong></span>.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[B_{\mathrm{global}} = W(t) \cdot B_{\mathrm{micro}} \cdot A(t) = \text{const} \implies A_{\mathrm{new}} = \left\lceil \frac{B_{\mathrm{global}}}{W_{\mathrm{new}} \cdot B_{\mathrm{micro}}} \right\rceil\]</div>
+        <div class="read"><b>Gradient-Accumulation Batch Invariance:</b> scales accumulation counts \(A(t)\) inversely whenever dynamic Spot world size \(W(t)\) shrinks or expands so learning-rate scaling stays exact!</div>
+        <div class="eq-say"><b>Verify Exact Global Token Count Matching Upon Dynamic World Rebalancing!</b> <em>If micro-batch rounding alters global batch slightly on odd node counts, rescale step learning rates softly or pad idle worker slots cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Goodput} = \mathrm{MFU} \times \frac{T_{\mathrm{progress}}}{T_{\mathrm{progress}} + T_{\mathrm{ckpt}} + T_{\mathrm{restart}} + T_{\mathrm{straggler\_wait}}}\]</div>
+        <div class="read"><b>True End-To-End Training Goodput:</b> exposes why fragile high-peak-MFU setups crash overall calendar velocity when restarts and silent slow nodes stall collective synchronization!</div>
+        <div class="eq-say"><b>Instrument Per-Rank <code>AllReduce</code> Wait Skew Explicitly!</b> <em>If 63 GPUs stall 40 ms waiting every single step on 1 slow node due to PCIe Gen3 downgrade or hot throttling, quarantining that single node raises cluster throughput immediately!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[P_{\mathrm{uptime}}(W) = (1 - p_{\mathrm{node}})^W \xrightarrow{\text{Large}\;W} e^{-W p_{\mathrm{node}}} \quad \text{vs Elastic Pool Availability}\]</div>
+      <div class="read"><b>Cluster Reliability Decay Law:</b> exponential fragility of rigid synchronous jobs scales linearly with node count \(W\), making elastic elasticity mandatory beyond 8–16 nodes.</div>
+      <div class="eq-say"><b>Maintain 1–2 Warm Hot-Standby Workers Inside Critical Deadline Clusters!</b> <em>Joining a pre-booted container takes 15 seconds vs 8 minutes provisioning fresh bare-metal VMs from cloud APIs cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why One Dead GPU Hangs InfiniBand / NCCL Collectives Until Explicit Watchdogs Trip</summary>
+      <div>
+        <p>By default, PyTorch <code>TORCH_NCCL_BLOCKING_WAIT=0</code> runs asynchronous GPU communication streams that occasionally wait up to 30 minutes before throwing timeout exceptions if one peer worker kernel segfaults or deadlocks silently in Python! Always enforce clean finite watchdog caps (<code>timeout=timedelta(minutes=3)</code> alongside async heartbeat polling <code>TORCH_NCCL_ASYNC_ERROR_HANDLING=1</code>) so stuck pods abort cleanly and trigger fast rendezvous recovery.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Quarantining Silent Straggler Hardware Before Re-Scheduling Failed Workloads</summary>
+      <div>
+        <p>If Kubernetes restarts a dead pod repeatedly onto the exact same degraded physical host suffering flaky NVLink switches or ECC thermal throttling, pipelines crash indefinitely in loop! Pair automated Node Problem Detectors (<code>NPD</code> + DCGM GPU health probes) cleanly so failed nodes automatically taint (<code>NoSchedule</code>) physical racks for automated maintenance replacement.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Measure how single-node degradation cascades brutally across synchronous distributed collectives: in standard <code>AllReduce</code> data-parallel clusters running \(W = 32\) nodes, total step duration equals exact worst-rank completion latency \(T_{\mathrm{step}} = \max_r T_r\). When a single degraded server throttles <code>2.2x</code> due to dusty heatsink cooling or PCIe Gen3 link drops, the remaining 31 completely healthy 8-GPU servers waste <code>>50%</code> of billed compute idle at collective barriers! Continuously telemetry-probing rank wait skew flags degraded hosts cleanly via <span class="tip" tabindex="0" data-tip="Automated Node Problem Detectors (NPD + DCGM) taint slow/ECC-damaged hosts with NoSchedule quarantine rules continuously before multi-node retries land back on bad silicon."><strong>Automated Straggler Quarantine Taints</strong></span> rescuing cluster Goodput immediately.</p>
+      <p>Combine hardware cordoning seamlessly with non-fatal <span class="tip" tabindex="0" data-tip="Elastic Gradient-Accumulation Invariance scales micro-batch accumulation counts dynamically whenever worker nodes leave or join rendezvous memberships so effective global batch optimization steps remain intact."><strong>TorchElastic c10d Rendezvous</strong></span> (<code>holding fast 180s NCCL async watchdogs + dynamic world-size gradient accumulation rescaling</code>), allowing healthy nodes to complete epochs smoothly without losing full gang reservations during node replacements cleanly.</p>
+      <p>Establish strict collective timeout guardrails and continuous hardware diagnostics across resilient elastic clusters: pairing short asymmetric NCCL failure watchdogs (<code>TORCH_NCCL_ASYNC_ERROR_HANDLING=1</code>) against automated per-step worker wait-skew histograms isolates failing NVLink or thermal-throttled hardware hosts cleanly in seconds—preserving near-linear multi-node throughput across dynamic cluster shrinks and joins cleanly.</p>
+      <p>Sustain genuine cluster Goodput across massive 32-to-512 GPU runs smoothly despite continuous silicon attrition using elastic dynamic-membership rendezvous recovery (<code>c10d etcd</code>), batch-invariant dynamic gradient accumulation adjustments (<code>preserving exact mathematical global optimization trajectories across varying world sizes</code>), short watchdog timeouts replacing silent 30-minute collective hangs, and automated hardware straggler cordoning (<code>via DCGM + NPD node taints</code>) isolating sluggish hosts cleanly.</p>
+      <p>Monitor collective communication wait histograms continuously across distributed clusters using asynchronous step barriers (<code>spot-checking straggling worker ranks immediately via per-node microsecond timings</code>) while quarantining degraded hardware cleanly before transient thermal or NIC faults drag global fleet Goodput downward cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv1" aria-label="Availability decay curves showing rigid fixed-size cluster uptime plummeting rapidly with node count vs resilient elastic recovery"></canvas></div><figcaption>Scale Fragility vs Elasticity: elastic dynamic membership eliminates rigid N-node joint restart losses.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv2" aria-label="Goodput bar chart comparing healthy fleet vs 1 unquarantined straggler slowing all peers vs automatic quarantine recovery"></canvas></div><figcaption>Straggler Barrier Tax: quarantining even 1 slow thermal host rescues 98% of fleet throughput.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s4-nod">Cluster Nodes W</label><output id="s4-nod-o"></output></div><input type="range" id="s4-nod" min="2" max="64" step="2" value="16"></div>
+        <div class="ctrl"><div class="top"><label for="s4-str">Straggler Slowdown</label><output id="s4-str-o"></output></div><input type="range" id="s4-str" min="1.0" max="4.0" step="0.2" value="2.2"></div>
+        <div class="ctrl"><div class="top"><label for="s4-el">Elastic Recovery</label><output id="s4-el-o"></output></div><input type="range" id="s4-el" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s4-k1"></div><div class="k">Batch Grad Accum</div></div>
+          <div class="stat"><div class="v" id="s4-k2"></div><div class="k">Cluster Goodput</div></div>
+          <div class="stat"><div class="v" id="s4-k3"></div><div class="k">Rejoin Delay</div></div>
+          <div class="stat"><div class="v" id="s4-k4"></div><div class="k">Fail Safety</div></div>
+        </div>
+        <p class="note" id="s4-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 5 -->
+<section class="chap" id="mixed-precision-numerical-guardrails">
+  <div class="wrap">
+    <div class="tag">Section 05 &middot; BF16 vs FP16 GradScaler, Master FP32 Accumulators &amp; FP8 Delayed Scaling</div>
+    <h2>Numerical stability guardrails: BF16, FP16 loss scaling, FP32 masters &amp; FP8 training</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Automated training pipelines execute Tensor Core matrix operations overwhelmingly inside 16-bit or 8-bit reduced precisions (<code>BF16, FP16, FP8</code>) to cut VRAM usage cleanly in half and capture <code>2x–4x</code> arithmetic speedups. Yet blind truncation onto lower precisions without strict numerical engineering causes subtle divergence crashes or stalled plateau convergence! Specifically, IEEE <code>FP16</code> dedicates strictly 5 exponent bits, bounding dynamic magnitudes tightly around <code>[6e-5, 65504]</code>: small activation gradients routinely underflow cleanly to zero silently, while large residual logits overflow into corrupted non-finite weights midway through night runs.</p>
+      <p>Industrial pipelines safeguard numerical correctness via three strict rules (<code>Micikevicius et al., ICLR 2018</code>): preserve full <span class="tip" tabindex="0" data-tip="FP32 Master Weight Accumulation retains a high-precision 32-bit copy of parameters updated inside AdamW—preventing tiny lr * grad increments (say 1e-6 added onto weight 1.0) from vanishing due to coarse BF16 7-bit mantissa spacing (swamping)!"><strong>FP32 Master Weight Copies</strong></span> alongside low-precision activations/gradients to cure gradient update swamping; default cleanly onto 8-exponent-bit <strong>BF16</strong> on modern Ampere/Hopper silicon avoiding brittle dynamic <code>FP16 GradScaler</code> jumps completely; and apply <strong>Delayed <code>amax</code> Scaling Histories</strong> whenever unlocking Transformer Engine <strong>FP8</strong> kernels, combined with <code>FP32</code> reductions strictly inside Softmax, LayerNorm, and Cross-Entropy loss projections.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\epsilon_{\mathrm{BF16}} \approx 2^{-7} \approx 7.8 \times 10^{-3} \implies \text{If } |\eta \cdot g_t| &lt; 0.5\,\epsilon_{\mathrm{BF16}}|w_t|, \;\;\mathrm{BF16}(w_t - \eta g_t) \equiv w_t\]</div>
+        <div class="read"><b>Weight Update Swamping Inequality:</b> proves why naive pure-BF16 SGD/Adam without FP32 master weights freezes subtle fine-tuning updates silently!</div>
+        <div class="eq-say"><b>Maintain FP32 Master Params &amp; FP32 Optimizer Moments In FSDP / DeepSpeed!</b> <em>Keeping parameter updates in 32-bit while casting forward/backward weights cleanly onto BF16 preserves identical convergence to full FP32 cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{GradScaler}: \;\; \tilde{\mathcal{L}} = S \cdot \mathcal{L} \;\implies\; \nabla_w \tilde{\mathcal{L}} = S \nabla_w \mathcal{L} \xrightarrow{\text{clip + unscale}} \frac{1}{S}\nabla_w \tilde{\mathcal{L}}\]</div>
+        <div class="read"><b>FP16 Dynamic Loss Scaling Mechanism:</b> shifts narrow 5-bit exponent gradients temporarily out of subnormal underflow ranges ahead of unscaling cleanly before Adam stepping.</div>
+        <div class="eq-say"><b>Prefer Native BF16 Over Legacy FP16 Wherever Hardware Supports Ampere+ Tensor Cores!</b> <em>BF16 shares identical dynamic exponent width with FP32 (<code>8 bits</code>), eliminating wasted GradScaler step skips completely!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[S_{\mathrm{FP8}}^{(t)} = \frac{\mathrm{FP8}_{\max}}{\max_{k \in [t-H,\, t-1]} \|X_k\|_{\infty}} \quad \Big(\text{Delayed } \mathrm{amax} \text{ History Avoids Extra Kernel Pass!}\Big)\]</div>
+      <div class="read"><b>Hopper FP8 Transformer Engine Delayed Scaling:</b> predicts tensor quantization scale directly from sliding max-magnitude history without stalling GEMM pipelines for extra scalar reductions.</div>
+      <div class="eq-say"><b>Keep First Embedding, Final LM Head Logits, And Attention Softmax Strictly In FP32/BF16!</b> <em>High dynamic vocabulary spikes saturate tiny 4-bit FP8 exponent envelopes rapidly unless excluded from low-bit paths cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Skipping Gradient-Clip Unscaling Corrupts Adaptive Learning Rate Bounds</summary>
+      <div>
+        <p>Inside <code>FP16</code> mixed precision loops, unscaling gradients <em>after</em> calling <code>clip_grad_norm_</code> clips by scaled threshold \(S \cdot c\) or rejects valid gradients erroneously! Proper pipelines execute strictly: <code>scaler.scale(loss).backward() -&gt; scaler.unscale_(optimizer) -&gt; clip_grad_norm_(params, 1.0) -&gt; scaler.step(optimizer) -&gt; scaler.update()</code>—ensuring true unscaled norms govern clipping identically across scales.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Automatic Anomaly Hooks Detecting Divergent Activations Inside Continuous Pipelines</summary>
+      <div>
+        <p>Rather than crashing mysteriously after overflowing gradients destroy optimizer momentum moments, pipeline trainers register lightweight tensor magnitude watchdogs tracking per-layer \(L_2\) norms and Adam update spikes (<code>grad_norm &gt; 10 * running_median</code>), emitting deterministic alerts or pausing learning-rate decay automatically ahead of catastrophic gradient explosions.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Quantify precision bit arithmetic cleanly to cure silent low-precision plateau stagnation: standard 32-bit IEEE floats maintain <code>23</code> mantissa fraction bits alongside <code>8</code> exponent bits (<code>machine unit epsilon = 1.19e-7</code>), whereas fast Tensor Core <code>BF16</code> retains full dynamic range (<code>8 exponent bits, range up to 3.4e38</code>) while truncating cleanly down to <code>7 mantissa bits</code> (<code>unit step ~0.0078 near 1.0</code>). When fine-tuning under typical learning rate \(\eta = 1\times 10^{-4}\) and gradient magnitude \(0.2\), weight increment \(\Delta w = -2\times 10^{-5}\) rounds directly down to <code>0</code> (<code>weight update swamping</code>) if applied natively onto pure BF16 tensors! Enforcing <span class="tip" tabindex="0" data-tip="FP32 Master Weight &amp; Optimizer Accumulators maintain 32-bit state precision inside AdamW while executing matrix activations/gradients cleanly in fast BF16/FP8 Tensor Cores."><strong>FP32 Master Accumulator Weights</strong></span> preserves crisp small-LR optimization convergence cleanly.</p>
+      <p>Complement master accumulators strictly with native <span class="tip" tabindex="0" data-tip="FP32 Logit/Softmax Upcasting executes final vocabulary norms, exponentials, and Cross-Entropy sums in 32 bits cleanly to eliminate narrow-mantissa cancellation errors."><strong>FP32 Softmax Upcast Guards</strong></span> plus Transformer Engine delayed <code>amax</code> history buffers for stable <code>3.8x</code> Hopper FP8 speedup while keeping legacy <code>FP16</code> dynamic loss scalers unscaled explicitly prior to gradient norm clipping.</p>
+      <p>Monitor mixed-precision gradient clipping trajectories systematically using real-time dynamic overflow diagnostics and activation RMS trackers: keeping backward unscaling cleanly ahead of gradient norm clipping inside legacy FP16 pipelines, retaining full 32-bit optimizer masters underneath native BF16/FP8 compute paths, and casting unstable final logits and loss reductions safely into FP32 eliminates sneaky precision divergences across multi-day training schedules cleanly.</p>
+      <p>Protect rapid BF16 and Hopper FP8 low-bit optimization loops unconditionally against silent weight update swamping or tail cancellation instabilities: maintain exact FP32 master weight and optimizer momentum tensors inside distributed ZeRO/FSDP shards cleanly, keep vocabulary projections and log-sum-exp Softmax kernels safely inside 32-bit reductions, enforce unscaling strictly prior to FP16 gradient clipping, and track activation norm spikes proactively cleanly.</p>
+      <p>Verify numerical precision invariants empirically across mixed-precision model layers (<code>auditing residual swamping thresholds and activation max magnitudes weekly</code>) while keeping final classification projections, LayerNorm variances, and Cross-Entropy exponentials strictly inside clean 32-bit floating representations across runs cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv1" aria-label="Dynamic range comparison across FP32, BF16, FP16, and E4M3 FP8 illustrating exponent breadth vs mantissa precision"></canvas></div><figcaption>Exponent Dynamic Envelope: BF16 preserves full FP32 range while FP16 chokes near subnormal tails.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv2" aria-label="Training convergence trajectory comparing FP32 Master weights against naive pure-BF16 weight swamping plateau"></canvas></div><figcaption>Swamping Prevention: retaining FP32 master weights avoids flat plateau stalls at small learning rates.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s5-fmt">Compute Dtype</label><output id="s5-fmt-o"></output></div><input type="range" id="s5-fmt" min="0" max="3" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s5-mst">FP32 Master Weights</label><output id="s5-mst-o"></output></div><input type="range" id="s5-mst" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s5-lr">Learning Rate (1e-4)</label><output id="s5-lr-o"></output></div><input type="range" id="s5-lr" min="1" max="30" step="1" value="3"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s5-k1"></div><div class="k">Compute Speed</div></div>
+          <div class="stat"><div class="v" id="s5-k2"></div><div class="k">Swamping Loss</div></div>
+          <div class="stat"><div class="v" id="s5-k3"></div><div class="k">GradScaler Need</div></div>
+          <div class="stat"><div class="v" id="s5-k4"></div><div class="k">Stability Gate</div></div>
+        </div>
+        <p class="note" id="s5-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 6 -->
+<section class="chap" id="retraining-triggers-sliding-windows">
+  <div class="wrap">
+    <div class="tag">Section 06 &middot; Scheduled vs Drift-Triggered CT, Window Decay &amp; Feedback-Loop Prevention</div>
+    <h2>Continuous retraining windows: cron vs drift triggers &amp; preventing seasonal amnesia</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Static models trained once decay monotonically whenever customer tastes, macroeconomic interest rates, or visual hardware changes (<code>concept drift</code>, <em class="term">Data Drift &amp; Concept Drift (Ch. 21.9)</em>). Yet blindly scheduling a naive automated retraining job every Monday over strictly the trailing 30 days introduces catastrophic failure modes equally severe as stale freezes! First, narrow 30-day rolling windows suffer acute <strong>Seasonal Amnesia</strong>—forgetting November holiday shopping patterns or winter snow road appearances completely by August, guaranteeing day-one crashes when seasons cycle! Second, training recursively on outputs shaped by previous model recommendations triggers harmful <strong>Feedback-Loop Model Collapse</strong> unless randomized exploration and causal counterfactual weights stay injected cleanly.</p>
+      <p>Production <span class="tip" tabindex="0" data-tip="Continuous Training (CT) couples automated retraining execution strictly to statistically triggered drift or accuracy gates rather than wasteful fixed calendar runs—using weighted historical anchors alongside fresh observations."><strong>Continuous Training Pipelines</strong></span> balance freshness against memory retention cleanly through three mechanisms: combine scheduled seasonal baseline cadences with fast event-triggered drift alarms; sample training mixtures explicitly mixing fresh exponential time-decayed cohorts jointly with stratified year-round core replay anchors (<code>preserving seasonal tail invariants</code>); and tag exploration propensities cleanly to counteract feedback-loop bias!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathcal{D}_{\mathrm{retrain}}(t) = (1 - \alpha)\, \mathcal{D}_{\mathrm{recent}}(t - W,\, t) \;\cup\; \alpha\, \mathcal{D}_{\mathrm{seasonal\_anchor}} \quad (\text{Replay Anti-Amnesia!})\]</div>
+        <div class="read"><b>Anchor-Regularized Sliding Window Sampling:</b> pairs fast recency adaptation over recent window \(W\) with curated historical seasonal and rare-failure invariants preventing cyclic amnesia!</div>
+        <div class="eq-say"><b>Verify Every Auto-Retrained Candidate Against Fixed Gold Annual Holdouts Before Promotion!</b> <em>Never judge fresh daily checkpoints solely on yesterday&rsquo;s validation split; verify stability jointly against golden year-round behavioral suites!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\lambda_i = \exp\!\big(-\gamma \,(t_{\mathrm{now}} - t_i)\big) \;\; \text{bounded by} \;\; \lambda_{\min} &gt; 0 \quad \big(\text{Smooth Exponential Decay}\big)\]</div>
+        <div class="read"><b>Time-Decayed Sample Loss Weighting:</b> smoothly prioritizes recent behavioral trends without discontinuously erasing historical support across fixed window cutoffs.</div>
+        <div class="eq-say"><b>Separate Triggering Decision Latency From Expensive Multi-Day Training!</b> <em>Maintain fast warm-start LoRA / final-head continual fine-tuning branches when sudden concept drift requires hour-scale adaptation ahead of monthly from-scratch refreshes!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Trigger}_{\mathrm{CT}} = \mathbb{I}\!\Big[\big(\mathrm{Drift}_{\mathrm{PSI}} &gt; \tau_D\big) \;\lor\; \big(\mathrm{MetricDrop} &gt; \tau_M\big) \;\lor\; \big(\Delta N_{\mathrm{labels}} \ge N_{\min}\big)\Big] \cdot \mathbb{I}\!\big[\Delta t \ge T_{\mathrm{cooldown}}\big]\]</div>
+      <div class="read"><b>Hysteresis-Protected Continuous Training Trigger:</b> prevents wasteful redundant GPU runs triggered continuously during sustained regime shifts cleanly via minimum cooldown pacing.</div>
+      <div class="eq-say"><b>Avoid Self-Reinforcing Collapse By Freezing Synthetic Model Outputs Out Of Raw Training Pools!</b> <em>Filter pipeline ETL queries explicitly to preserve authentic human-originated feedback traces plus small \(\epsilon\)-greedy randomized exploration policies cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Warm-Start Continual Weights Beat Full Cold Restarts—And When They Fail (<code>Plasticity Loss</code>)</summary>
+      <div>
+        <p>Initializing tomorrow&rsquo;s retraining run cleanly from today&rsquo;s production checkpoint converges <code>3x–5x</code> faster on evolving non-stationary clickstreams than training randomly from scratch—until repeated warm-starts gradually saturate activations and shrink effective rank (<code>Dohare et al. Loss of Plasticity</code>, <em class="term">Continual Learning (Ch. 26.5)</em>)! Pair rapid daily warm-start updates cleanly with periodic full cold-reset seasonal rebuilds (<code>quarterly / monthly</code>) to maintain long-run expressivity cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Safeguarding Retraining Triggers From Poisoned Or Broken Upstream Data Dumps</summary>
+      <div>
+        <p>If an automated drift detector sees sudden distribution spikes caused by a corrupt upstream null column rather than genuine human seasonality, naive automated retraining immediately cooks a broken garbage checkpoint and pushes toward staging! Gate CT pipeline triggers strictly AFTER upstream schema validation (<code>TFDV / Deequ</code>, <a href="../data-engineering-for-ai/">Ch. 21.1</a>) passes cleanly so broken schemas never trigger blind retraining loops.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Diagnose longitudinal failure cycles inside careless Continuous Training automation: scheduling nightly retraining purely over sliding trailing <code>30-day</code> windows deletes critical rare seasonal events (<code>e.g. winter holiday peaks, quarterly fiscal closes</code>) cleanly by day 31 (<code>Seasonal Amnesia</code>), causing severe recurring calendar crashes! Worse yet, naive automated retraining solely on model-ranked clicks triggers steady behavioral echo chambers (<code>Feedback-Loop Rank Collapse</code>) while endless consecutive warm-starts reduce hidden neural rank (<code>Loss of Plasticity</code>).</p>
+      <p>Stabilize production CT pipelines rigorously through <span class="tip" tabindex="0" data-tip="Seasonal Replay Buffer Anchoring mixes fixed representative year-round benchmark slices cleanly alongside exponentially weighted recent traffic inside continual dataset samplers."><strong>Seasonal Replay Buffer Anchors</strong></span> combined with periodic clean cold resets and <span class="tip" tabindex="0" data-tip="Schema-Gated Cooldown Triggering requires upstream TFDV validation passes AND minimum hysteresis spacing between automated retraining spikes so corrupt input tables cannot auto-cook poisoned checkpoints cleanly."><strong>Schema-Verified Hysteresis Triggers</strong></span> protecting long-term reliability gracefully.</p>
+      <p>Safeguard continuous automated retraining schedules against catastrophic distribution erosion by combining seasonal anchor replay cohorts strictly with randomized exploration logging policies and quarterly full cold-reset baseline builds (<code>combating deep neural rank collapse and seasonal amnesia cleanly</code>) while blocking automated CT execution completely whenever upstream data contracts flag schema or null anomalies cleanly.</p>
+      <p>Ensure autonomous Continuous Training pipelines maintain balanced adaptability over years of deployment cleanly without eroding into narrow seasonal amnesia or recursive feedback echo chambers: anchor exponentially weighted rolling sample buffers cleanly with stratified year-round core replay subsets, schedule periodic full cold resets curing plasticity exhaustion, maintain non-zero exploration propensities, and enforce upstream schema validation cleanly ahead of drift-triggered retraining launches.</p>
+      <p>Balance automated continuous model refreshes judiciously against strict annual behavioral benchmark suites (<code>evaluating every fresh retrained candidate jointly across current production weeks AND fixed seasonal replay cohorts</code>) so rapid recency optimizations never quietly destroy peak annual seasonal capability cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv1" aria-label="Seasonal accuracy curve comparing catastrophic forgetting in tight 30-day rolling windows vs seasonal replay anchors"></canvas></div><figcaption>Seasonal Memory: pure rolling windows crash during recurring seasonal shifts unless anchored with replay pools.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv2" aria-label="Plot showing feedback-loop degeneration vs stabilized error under bounded exploration replay mixing"></canvas></div><figcaption>Feedback Loop Control: retaining anchor diversity and causal propensities stabilizes iterative CT cycles.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s6-win">Rolling Window (Days)</label><output id="s6-win-o"></output></div><input type="range" id="s6-win" min="7" max="180" step="7" value="30"></div>
+        <div class="ctrl"><div class="top"><label for="s6-anc">Seasonal Anchor Share (%)</label><output id="s6-anc-o"></output></div><input type="range" id="s6-anc" min="0" max="50" step="5" value="20"></div>
+        <div class="ctrl"><div class="top"><label for="s6-wrm">Warm-Start CAD Cadence</label><output id="s6-wrm-o"></output></div><input type="range" id="s6-wrm" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s6-k1"></div><div class="k">Seasonal Recall</div></div>
+          <div class="stat"><div class="v" id="s6-k2"></div><div class="k">Adaptation Speed</div></div>
+          <div class="stat"><div class="v" id="s6-k3"></div><div class="k">Collapse Risk</div></div>
+          <div class="stat"><div class="v" id="s6-k4"></div><div class="k">CT Health</div></div>
+        </div>
+        <p class="note" id="s6-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 7 -->
+<section class="chap" id="multi-tenant-gpu-gang-scheduling">
+  <div class="wrap">
+    <div class="tag">Section 07 &middot; Volcano / Kueue Atomic Pod Groups, MIG Partitioning &amp; Bin-Packing</div>
+    <h2>Multi-tenant GPU gang scheduling: curing deadlocks, fragmentation &amp; partial hangs</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Standard Kubernetes schedulers schedule pods individually one by one—a fatal mismatch for synchronous distributed training! Suppose two engineers concurrently submit 8-GPU distributed PyTorch jobs onto a cluster possessing exactly 8 idle GPUs across two nodes: naive Kubernetes schedules 4 pods of Team A plus 4 pods of Team B, whereupon all 8 active GPUs block indefinitely inside NCCL <code>init_process_group</code> waiting mutually for peer workers that can never fit—achieving zero forward training progress at 100% billing waste! This classic resource impasse is a <span class="tip" tabindex="0" data-tip="Distributed Gang Deadlock happens when partial parallel worker subsets hold exclusive GPUs while blocking forever waiting on missing peer slots—prevented strictly by atomic All-or-Nothing Gang Scheduling."><strong>Cluster Gang Deadlock</strong></span>.</p>
+      <p>Industrial AI platforms install specialized batch schedulers (<code>Kubernetes Kueue / Volcano / Slurm</code>) implementing <strong>Atomic All-or-Nothing Gang Scheduling</strong>: jobs hold pending queues with zero idle allocation until ALL \(W\) requested nodes reserve atomically together within one coherent topology block (<code>preferring NVLink/InfiniBand rack co-location!</code>). Simultaneously, packing lightweight evaluation notebooks or small BERT runs cleanly onto hardware Multi-Instance GPU (<code>MIG</code> slices) prevents one 2 GB toy sweep from stranding an entire 80 GB H100 accelerator unshared.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Admit}(J_i) \iff \sum_{n \in \mathcal{N}} \mathrm{AvailGPU}(n) \ge W_i \;\;\land\;\; \text{TopologicLatency}(J_i) \le L_{\mathrm{rack}}\]</div>
+        <div class="read"><b>Topology-Aware Atomic Gang Admission:</b> places all workers strictly together or admits zero partial pods, simultaneously preferring same-leaf InfiniBand switches cleanly.</div>
+        <div class="eq-say"><b>Pair Gang Queues With Preemption Priorities &amp; Elastic Min-Max Bounds!</b> <em>Configure Kueue AdmissionChecks prioritizing urgent production hotfixes cleanly above speculative overnight sweeps while allowing Spot clusters to run within <code>min=4, max=16</code> bounds!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Fragmentation\;Tax} = 1 - \frac{\sum_{j} W_j \, \mathrm{VRAM}_j}{\sum_{\mathrm{GPU}} \mathrm{VRAM}_{\mathrm{total}}} \;\;\xrightarrow{\text{Bin-Pack + MIG Slices}}\;\; &lt; 8\%\]</div>
+        <div class="read"><b>VRAM Bin-Packing Fragmentation Metric:</b> quantifies wasted accelerator capacity when tiny un-sliced workloads lock indivisible monolithic GPUs.</div>
+        <div class="eq-say"><b>Separate Small Evaluation Jobs Into Dedicated CPU/MIG Partitions Away From Multi-Node Pools!</b> <em>Mixing one stray 1-GPU Jupyter notebook onto every 8-GPU node breaks all multi-node 8-GPU training placements simultaneously across the entire cluster!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[B_{\mathrm{AllReduce}}^{\mathrm{cross\text{-}rack}} \ll B_{\mathrm{NVLink}} \implies T_{\mathrm{comm}} = O\!\left(\frac{M_{\mathrm{grad}}}{B_{\mathrm{bottleneck}}}\right)\]</div>
+      <div class="read"><b>Topology Bottleneck Sensitivity:</b> scattering an 8-GPU job randomly across fragmented single-GPU holes on 8 separate servers degrades collective bandwidth by <code>10x–40x</code> versus one tightly packed 8-GPU NVLink server!</div>
+      <div class="eq-say"><b>Always Pack Small Distributed Runs Inside Minimal Nodes (<code>1x8</code> Before <code>2x4</code> Before <code>8x1</code>)!</b> <em>Enabling topology-aware best-fit bin-packing protects multi-node slots cleanly while slashing cross-switch tail communication!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why One Stranded Single-GPU Pod Fragments Whole 8-GPU Multi-Node Fleets (<code>Swiss Cheese Hole</code>)</summary>
+      <div>
+        <p>Consider a homogeneous cluster of four 8x H100 nodes (<code>32 GPUs total</code>). If four researchers launch individual 1-GPU interactive Jupyter notebooks across all four distinct nodes due to spread scheduling policies, 28 GPUs sit physically unoccupied (<code>87.5%</code> capacity idle!)—yet ZERO 8-GPU node-local NVLink jobs can launch anywhere! Enforcing best-fit tight bin-packing concentrates small jobs cleanly onto one designated fractional node while preserving clean monolithic 8-GPU blocks for serious distributed runs.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Preventing Starvation Of Large Jobs Via Queue Backfilling &amp; Fair-Share Quotas</summary>
+      <div>
+        <p>While small 1-GPU evaluation scripts continuously slip into fleeting cluster gaps, giant 64-GPU LLM pretraining runs could starve indefinitely unless schedulers execute <strong>Reservation Backfilling</strong>: once a large job heads priority queues, schedulers lock a target release horizon and allow tiny short jobs strictly only if their finish deadline clears cleanly ahead of the giant gang launch window.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Verify concrete multi-tenant GPU cluster scheduling fragmentation algebra cleanly: picture four homogeneous 8-GPU servers (<code>32 H100s total</code>). Under naive Kubernetes round-robin defaults, four independent analysts launching tiny 1-GPU Jupyter evaluation sessions occupy one accelerator on each separate node—stranding 28 idle accelerators (<code>87.5% unallocated silicon!</code>) yet blocking every single 8-GPU intra-node NVLink training job completely! Furthermore, scattering an 8-GPU AllReduce job across fragmented leftover slots on separate Ethernet/InfiniBand leaves throttles collective throughput <code>10x–30x</code> cleanly beneath unified NVLink speeds (<code>Jeon et al., USENIX ATC 2019</code>).</p>
+      <p>Enforce deterministic <span class="tip" tabindex="0" data-tip="Atomic Gang Admission Queues (Kueue/Volcano) guarantee either every requested rank across multi-node jobs receives simultaneous topology-aligned slots or zero pods claim idle GPUs cleanly."><strong>Topology-Aware Atomic Gang Admission</strong></span> combined with <span class="tip" tabindex="0" data-tip="Best-Fit Fractional Packing &amp; MIG Slices herd tiny interactive/evaluation workloads strictly onto partitioned hardware MIG hosts so pristine 8-GPU NVLink nodes remain free for distributed training."><strong>Best-Fit Fractional MIG Partitioning</strong></span> plus reservation backfilling curing multi-node job starvation.</p>
+      <p>Eliminate cluster scheduling deadlocks permanently via unified batch queueing governance (<code>Kueue / Volcano / Slurm</code>): enforcing atomic topology-aligned gang admissions on multi-node workloads, segregating noisy single-GPU experimentation cleanly inside MIG hardware slices, and supporting deadline-aware backfilling slashes aggregate multi-team hardware idle wait times steeply while protecting NVLink/InfiniBand scaling efficiency cleanly.</p>
+      <p>Maximize expensive enterprise GPU fleet availability reliably across competing research teams by enforcing atomic gang admission queueing (<code>eliminating circular partial-pod NCCL hangs permanently</code>), partitioning exploratory 1-GPU sessions strictly onto isolated hardware MIG slices, consolidating fragmented small workloads via tight best-fit node packing preserving whole 8-GPU NVLink fabrics, and backfilling bounded urgent tests gracefully ahead of giant queued runs cleanly.</p>
+      <p>Coordinate organizational queue quota governance transparently across research and product engineering units cleanly using explicit priority classes (<code>elevating time-critical customer production patches ahead of exploratory hyperparameter sweeps</code>), strict gang atomic admission checks, and consolidated fractional MIG partitions protecting homogeneous multi-node capacity cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv1" aria-label="Cluster progress throughput bar chart illustrating naive partial deadlocks yielding zero work vs gang-scheduled atomic batches"></canvas></div><figcaption>Gang Scheduling Deadlock Cure: atomic placement eliminates mutually blocked zero-progress GPU hangs.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv2" aria-label="Cluster utilization pie/bar comparison contrasting scattered single-GPU Swiss-cheese fragmentation vs best-fit MIG bin-packing"></canvas></div><figcaption>Bin-Packing &amp; MIG Gain: concentrating single-GPU jobs cleanly preserves contiguous 8-GPU NVLink nodes.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s7-gng">Gang Scheduler On</label><output id="s7-gng-o"></output></div><input type="range" id="s7-gng" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s7-pck">Best-Fit Bin-Pack</label><output id="s7-pck-o"></output></div><input type="range" id="s7-pck" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s7-ten">Competing Teams</label><output id="s7-ten-o"></output></div><input type="range" id="s7-ten" min="2" max="8" step="1" value="4"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s7-k1"></div><div class="k">Deadlock Risk</div></div>
+          <div class="stat"><div class="v" id="s7-k2"></div><div class="k">Cluster Alloc %</div></div>
+          <div class="stat"><div class="v" id="s7-k3"></div><div class="k">Free 8-GPU Blocks</div></div>
+          <div class="stat"><div class="v" id="s7-k4"></div><div class="k">Scheduler Mode</div></div>
+        </div>
+        <p class="note" id="s7-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 8 -->
+<section class="chap" id="finops-preflight-budget-controls">
+  <div class="wrap">
+    <div class="tag">Section 08 &middot; Smoke Tests, Spot-to-OnDemand Failover &amp; Automatic Compute Circuit Breakers</div>
+    <h2>Pipeline FinOps: preflight smoke assertions, Spot failover hybrids &amp; cost circuit breakers</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Launching a faulty 64-GPU training job straight off an unverified pull request only to crash silently with an out-of-memory error at batch step 12, misconfigured categorical dimensions, or missing S3 permissions burns thousands of dollars per week in wasted node startup latency cleanly. Industrial pipeline runners place deterministic <strong>Fast Preflight Smoke Gates</strong> strictly ahead of large cluster allocations: every pipeline automatically tests one single-GPU synthetic or 50-step dry-run (<code>checking shapes, CUDA allocator safety, checkpoint save/restore path writes, and finite initial loss gradients in 90 seconds</code>) ahead of triggering expensive multi-node reservations.</p>
+      <p>For tight delivery SLAs where pure Spot instance pools experience volatile availability crises, resilient pipelines deploy <strong>Tiered Hybrid Fallbacks</strong>: run worker nodes predominantly on discounted Spot capacity backed cleanly by an elastic Spot scarcity watchdog; whenever capacity remains scarce beyond a strict queue SLA window (<code>for example &gt; 15 minutes near a launch deadline</code>), orchestrators fallback gracefully onto reserved On-Demand compute strictly for the remaining steps via saved Young–Daly snapshots! Simultaneously, live pipeline telemetry enforces hard dollar spend caps and early convergence watchdogs trapping stalling jobs automatically.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Cost}_{\mathrm{pipeline}} = (1 - f_{\mathrm{spot}})\, C_{\mathrm{OD}} + f_{\mathrm{spot}} \cdot \frac{C_{\mathrm{spot}}}{1 - W_{\mathrm{ckpt}}} \quad \Big(\text{Pure Spot Beats OD Whenever } C_{\mathrm{spot}} \ll 0.8\,C_{\mathrm{OD}}\Big)\]</div>
+        <div class="read"><b>Net Spot vs On-Demand Economics:</b> proves that even accounting transparently for <code>18.26%</code> Young–Daly checkpoint/rework overhead, <code>70%</code>-discounted Spot instances still yield massive ~63% net bill savings!</div>
+        <div class="eq-say"><b>Monitor Effective Dollar Per Converged Epoch Rather Than Raw GPU Hourly Sticker Price!</b> <em>If severe Spot eviction churn drags 18% loss past 45% on erratic zones, migrating cleanly onto cheap reserved On-Demand regions improves total cost efficiency!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Preflight} : \;\; \mathrm{Run}_{\mathrm{1\,GPU,\,50\,steps}} \land \mathrm{CheckCkptSave} \land \mathrm{AssertFiniteGrad} \implies \text{Unlock } W\text{-Node Pool}\]</div>
+        <div class="read"><b>Mandatory 90-Second Preflight Gate:</b> catches typos, permission denials, S3 write issues, and tensor shape crashes before leasing 64 flagship accelerators!</div>
+        <div class="eq-say"><b>Enforce Hard Maximum Spend Quotas (<code>BudgetCaps</code>) Directly On Cluster Namespaces!</b> <em>A runaway retry script looping 50 failed 8-GPU pods overnight can burn $40,000 before breakfast unless hard namespace spend circuit breakers pause execution!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Efficacy} = \frac{\text{Completed Valid Runs}}{\text{Completed + Crashed OOM + Dead-End Runs}} \;\; \uparrow \quad \text{via Preflight + Watchdog Guards}\]</div>
+      <div class="read"><b>Cluster Dollar Efficacy Metric:</b> surfaces organizational debugging friction cleanly beyond raw hardware occupancy telemetry (<code>98% utilization running broken OOM loops still yields 0% scientific output!</code>).</div>
+      <div class="eq-say"><b>Automate S3 Bucket Scrub + Ephemeral Node Tear-Down On Cancelled Runs!</b> <em>Killed multi-node pods leave expensive cloud block volumes and stale gigabyte checkpoint clutter unless teardown hooks garbage-collect orphaned temporary workspaces cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Testing Checkpoint Restore Inside Smoke Runs Prevents Late Heartbreak</summary>
+      <div>
+        <p>Many teams test training step 1 cleanly yet never exercise actual checkpoint serialization and restart loading until hour 20 when a genuine cloud hardware preemption strikes—discovering too late that custom layer hooks fail pickle serialization or overwrite read-only directories! A true preflight test executes steps 1–20, saves a complete snapshot, simulates crash termination, reloads from the checkpoint cleanly on a fresh process, and verifies bitwise step parity through step 25 before releasing main cluster nodes.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Detecting Runaway Infinite Retry Storms In Orchestrator Workflows</summary>
+      <div>
+        <p>Configuring Kubernetes Pods with default <code>restartPolicy: Always</code> + high backoff limits hides deterministic OOM crashes inside tight spin loops: a failing pipeline repeatedly allocates 8 H100s, burns 4 minutes downloading weights, crashes cleanly out of memory, and repeats 30 times overnight! Distinguish transient infrastructure exit codes (<code>Spot preemption / ECC error -&gt; auto retry</code>) sharply from deterministic code failures (<code>SyntaxError / CUDA OOM -&gt; immediate fail-fast alert</code>).</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Calculate realistic net Spot economics including preemption overhead transparently so CFOs and staff ML leads trust Spot deployments: given a typical <code>70%</code> cloud Spot price discount (<code>c_spot = 0.30 * c_OD</code>) paired with verified Young–Daly <code>18.26%</code> checkpoint + rework waste (<code>W = 0.1826</code>), true net dollar bill per converged epoch scales at \(0.30 / (1 - 0.1826) = \mathbf{0.367 \times C_{\mathrm{OD}}}\)—capturing <strong><code>63.3%</code> real end-to-end cost savings</strong>! Only if severe multi-hour eviction storms spike total preemption overhead past <code>70%</code> (<code>rare high-contention launches</code>) does On-Demand capacity tie or beat Spot economics.</p>
+      <p>Protect Spot gains cleanly from wasteful un-tested code typos via mandatory <span class="tip" tabindex="0" data-tip="Restore-Verified 50-Step Preflight Gates run forward/backward optimization steps 1-20, flush a test snapshot, restart cleanly onto step 21-25 verifying numeric identity ahead of leasing multi-node GPU allocations."><strong>Restore-Verified 50-Step Smoke Gates</strong></span> paired strictly with <span class="tip" tabindex="0" data-tip="Infrastructure vs Software Retry Classifiers permit automatic recovery strictly upon hardware Spot signals (SIGTERM) while halting immediately upon fatal OOM or syntax failures."><strong>Fault-Code Retry Classifiers</strong></span> blocking runaway midnight failure retry bills completely.</p>
+      <p>Close pipeline cost governance completely by embedding fast 50-step single-GPU smoke validation gates (<code>checking shape contracts, gradient sanity, and checkpoint restart fidelity</code>) directly upstream of full multi-node cluster reservations, pairing discounted Spot allocations with automated On-Demand scarcity failovers ahead of tight deadlines, and scrubbing idle volumes cleanly upon pipeline termination.</p>
+      <p>Anchor pipeline financial discipline transparently on net cost per converged milestone (<code>combining Spot market discounts rigorously with Young–Daly preemption tax</code> cleanly): intercept trivial syntax, permission, and memory allocation typos in 90 seconds via mandatory 1-GPU checkpoint-restore preflight smoke runs ahead of cluster locks, distinguish clean hardware eviction signals cleanly from fatal OOM retries, and tear down idle temporary cloud volumes automatically cleanly.</p>
+      <p>Pair automated FinOps cost telemetry dashboards tightly alongside single-GPU preflight restore gates and automated cloud ephemeral disk scrubbers cleanly: tracking net cloud spend strictly per verified promoted benchmark milestone rather than raw GPU allocation percentages drives disciplined hardware engineering cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv1" aria-label="Grouped FinOps bar chart contrasting unguarded On-Demand costs, Spot with Young-Daly optimization, and unguarded retry-storm waste"></canvas></div><figcaption>Pipeline Cost Economics: Spot capacity paired with preflight smoke testing slashes spend safely.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv2" aria-label="Line curve contrasting net Spot vs On-Demand breakeven savings across Spot preemption waste overhead"></canvas></div><figcaption>Spot Savings Breakeven: tracks net compute discount cleanly after subtracting preemption waste tax.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s8-spt">Spot Allocation (%)</label><output id="s8-spt-o"></output></div><input type="range" id="s8-spt" min="0" max="100" step="10" value="80"></div>
+        <div class="ctrl"><div class="top"><label for="s8-dsc">Spot Discount (%)</label><output id="s8-dsc-o"></output></div><input type="range" id="s8-dsc" min="30" max="80" step="5" value="70"></div>
+        <div class="ctrl"><div class="top"><label for="s8-smk">Preflight Smoke Gate</label><output id="s8-smk-o"></output></div><input type="range" id="s8-smk" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s8-k1"></div><div class="k">Net Run Cost</div></div>
+          <div class="stat"><div class="v" id="s8-k2"></div><div class="k">Effective Discount</div></div>
+          <div class="stat"><div class="v" id="s8-k3"></div><div class="k">OOM Waste Prevent</div></div>
+          <div class="stat"><div class="v" id="s8-k4"></div><div class="k">Cluster Efficacy</div></div>
+        </div>
+        <p class="note" id="s8-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 9 -->
+<section class="chap" id="project">
+  <div class="wrap">
+    <div class="tag">Section 09 &middot; Integrated Young–Daly Spot Checkpoint Optimizer &amp; Verification Lab</div>
+    <h2>Project: verify Young–Daly optimum <code>Tau* = 32.86m</code> (<code>Num = 32.85m, MinWaste = 18.26%</code>)</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Audit checkpoint economics interactively inside our verified pure-NumPy Spot Checkpoint Simulator! Sweep save delay \(\delta\) (<code>worked benchmark 3.0 min</code>) and hardware preemption interval \(M\) (<code>worked benchmark 180.0 min</code>): confirm analytically and numerically that Young&rsquo;s exact optimum lands precisely at <strong><code>Tau* = 32.86 min</code></strong> matching our 1,000-point grid search minimum (<strong><code>32.85 min</code></strong>) and pinning irreducible overhead waste at <strong><code>18.26%</code></strong>—while exposing how async DMA checkpoint offloading shrinks \(\delta_{\mathrm{GPU}}\) to reclaim massive goodput cleanly!</p>
+    </div>
+
+    <div class="lab">
+      <div class="three">
+        <figure><div class="plot ar-4x3"><canvas id="p-cv1" aria-label="Full waste curve plotting delta/tau + tau/(2*M) across 5..80 minutes showing global minimum at 32.85m"></canvas></div><figcaption>Waste Minimization Curve: analytical Young Tau* matches dense grid minimum cleanly.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv2" aria-label="Decomposition bar chart separating deterministic checkpoint save overhead vs stochastic preemption rework waste at Tau*"></canvas></div><figcaption>Optimal Equilibrium Split: at Tau* both save overhead and lost eviction rework balance evenly at ~9.13% each.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv3" aria-label="Effective net GPU cost bar chart contrasting 100% On-Demand vs optimized Spot computing at Tau*"></canvas></div><figcaption>Net Spot Cost Victory: even with 18.26% preemption loss, Spot cuts training spend ~65%.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="btns">
+          <button class="btn primary" id="p-run" type="button">Execute Young-Daly Proof</button>
+          <button class="btn" id="p-def" type="button">Reset Worked Benchmark (delta=3.0m, M=180.0m)</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="p-d">Save Overhead delta (3.0m Worked)</label><output id="p-d-o"></output></div><input type="range" id="p-d" min="0.5" max="12.0" step="0.5" value="3.0"></div>
+        <div class="ctrl"><div class="top"><label for="p-m">Spot MTBF M (180.0m Worked)</label><output id="p-m-o"></output></div><input type="range" id="p-m" min="30" max="420" step="15" value="180"></div>
+        <div class="ctrl"><div class="top"><label for="p-tau">Manual Save Interval Tau (min)</label><output id="p-tau-o"></output></div><input type="range" id="p-tau" min="5" max="80" step="1" value="33"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="p-k1"></div><div class="k">Young Tau*</div></div>
+          <div class="stat"><div class="v" id="p-k2"></div><div class="k">Num Grid Min</div></div>
+          <div class="stat"><div class="v" id="p-k3"></div><div class="k">Min Waste %</div></div>
+          <div class="stat"><div class="v" id="p-k4"></div><div class="k">Manual Waste %</div></div>
+        </div>
+        <p class="note" id="p-say"></p>
+      </div></div>
+    </div>
+
+    <div class="tbl-wrap"><table class="hand" aria-label="Distributed Training Pipeline Architecture, Spot &amp; Scheduling Controls">
+      <thead><tr><th>Pipeline Layer</th><th>Key Design Primitive</th><th>Resolved Bottleneck</th><th>Operational Verification Check</th></tr></thead>
+      <tbody>
+        <tr><td><code>Step Cache DAG</code></td><td>SHA-256 <code>(Code || Image || Inputs)</code></td><td>Redundant multi-hour prep runs</td><td>Freeze explicit <code>as_of</code> cutoffs ahead of SQL extract</td></tr>
+        <tr><td><code>Streaming Shards</code></td><td>WebDataset 128 MB TAR + Cursor</td><td>Small-file S3 seeks &amp; <code>/dev/shm</code> kill</td><td>Verify zero CoW dict leaks + exact worker resumption</td></tr>
+        <tr><td><code>Young-Daly Async</code></td><td><code>Tau*=sqrt(2*d*M)</code> + Pinned DMA</td><td>Frequent save stalls vs hour loss</td><td>32.86m cadence (<code>18.26%</code> waste floor) + <code>SIGTERM</code> trap</td></tr>
+        <tr><td><code>Elastic + Prec</code></td><td><code>c10d</code> Rendezvous + FP32 Masters</td><td>Full-cluster aborts &amp; BF16 swamping</td><td>Dynamic gradient accumulation invariance + straggler fence</td></tr>
+        <tr><td><code>Gang + Preflight</code></td><td>Kueue Atomic Groups + 50-Step Test</td><td>8-GPU cluster deadlocks &amp; OOM spend</td><td>Verify restore step parity ahead of full pool launch</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="prose">
+      <p>Apply this complete distributed orchestration architecture whenever running sustained cloud training clusters: decompose workflows strictly into content-cached heterogeneous CPU/GPU stages, feed accelerators seamlessly via sequential 128 MB streaming shards backed by sample-level cursor resumption, calculate preemption-optimal checkpoint periods via Young–Daly (<code>upgraded wherever possible with non-blocking async DMA snapshots</code>), protect multi-node collectives behind elastic rendezvous recovery and straggler quarantine, maintain FP32 master weights safely under BF16/FP8 compute, guard continual retraining windows with seasonal replay anchors, allocate clusters using topology-aware atomic gang scheduling, and gate large runs behind 90-second preflight smoke tests. Verify our standalone pure-NumPy analytical proof matching <code>Tau* = 32.86m (Num = 32.85m) | MinWaste = 18.26%</code> cleanly below.</p>
+      <p>Notice furthermore inside our interactive optimizer above why async pinned-DRAM offloading alters the economics decisively: reducing synchronous GPU freeze overhead \(\delta\) from <code>3.0 min</code> down cleanly to <code>0.36 min</code> (<code>~22 seconds</code>) compresses optimal checkpoint spacing to \(\tau^* = \mathbf{11.38\,\mathrm{min}}\) while plunging preemption + save overhead tax steeply from <strong><code>18.26%</code> down to <code>6.32%</code></strong>, transforming unreliable discounted Spot clusters cleanly into nearly zero-tax production capacity across distributed training workflows cleanly.</p>
+    </div>
+
+    <div class="code-top">
+      <span>Python verification script &middot; Young-Daly Optimal Spot Checkpoint Frequency Proof</span>
+      <button class="btn" id="copy-py" type="button">Copy Python Verification Script</button>
+    </div>
+<pre class="code" id="py-code">
+import math
+import numpy as np
+
+def verify_young_daly_spot():
+    delta_ckpt = 3.0    # 3 min checkpoint save overhead
+    mtbf_spot = 180.0   # 3 hours mean time between Spot preemptions
+
+    # Analytical Young first-order optimal interval sqrt(2 * delta * M)
+    tau_young = math.sqrt(2.0 * delta_ckpt * mtbf_spot)
+
+    # Fine numerical grid verification minimizing waste = delta/tau + tau/(2*M)
+    grid_tau = np.linspace(5.0, 80.0, 1000)
+    waste_frac = delta_ckpt / grid_tau + grid_tau / (2.0 * mtbf_spot)
+    tau_num = float(grid_tau[int(np.argmin(waste_frac))])
+    min_waste_pct = float(np.min(waste_frac) * 100.0)
+
+    assert abs(tau_young - tau_num) &lt; 0.15
+    print(f"Spot Young-Daly Tau*={tau_young:.2f}m (Num={tau_num:.2f}m) | MinWaste={min_waste_pct:.2f}%")
+
+if __name__ == "__main__":
+    verify_young_daly_spot()
+</pre>
+  </div>
+</section>
+
+<!-- SECTION 10 -->
+<section class="chap" id="summary">
+  <div class="wrap">
+    <div class="tag">Section 10 &middot; Chapter Summary &amp; Authoritative References</div>
+    <h2>Summary, pipeline resilience checklists &amp; primary literature</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p><strong>Training Pipelines</strong> turn stochastic distributed hardware clusters into predictable, cost-controlled, content-addressed factories! Starting cleanly from idempotent declarative DAG steps cached deterministically via upstream dataset digests; streaming high-bandwidth 128 MB TAR/MDS shards through properly provisioned shared memory with zero CoW reference bloat; deriving exact Young–Daly checkpoint periodicity (<code>Tau* = 32.86m</code> achieving exact <code>18.26%</code> overhead floor verified against grid search) accelerated dramatically by async pinned-RAM DMA offloading; surviving node hardware faults seamlessly via TorchElastic rendezvous recovery and straggler isolation; guarding reduced-precision BF16/FP8 compute strictly with FP32 master parameter copies; insulating continual retraining loops cleanly against seasonal amnesia; scheduling clusters atomically via gang-aware MIG bin-packing; and blocking catastrophic OOM burns behind 90-second preflight smoke gates delivers true production compute efficiency. Connecting automated training execution straight toward continuous code, test, and sequential canary verification closes the deployment loop next inside <a href="../ci-cd-for-ai/">Continuous Integration and Deployment for AI (Ch. 21.7)</a>!</p>
+      <p>Enforce five high-reliability orchestration conventions across every training cluster cleanly: split slow CPU data prep strictly onto decoupled CPU DAG containers ahead of GPU training nodes; always store shard offset, worker ID, and RNG states inside every Young–Daly async checkpoint; validate single-GPU preflight restore parity cleanly before locking multi-node allocations; apply topology-aware atomic gang scheduling paired with best-fit small-job isolation to kill zero-progress deadlocks; and insulate Continual Learning workflows via invariant annual holdout evaluation anchors cleanly.</p>
+      <p>Now that automated reproducible pipelines continuously train fresh candidate models cleanly, validating every pull request, data change, and canary shift mathematically without customer disruptions takes center stage in <strong>CI/CD for AI</strong>.</p>
+      <ul>
+        <li><strong>Cache Declarative DAG Stages Deterministically Over Immutable LakeFS SHAs:</strong> eliminate wasted prep runs!</li>
+        <li><strong>Stream 128 MB Sequential Shards Into Sized <code>/dev/shm</code> Pools:</strong> eradicate small-file I/O stalls cleanly!</li>
+        <li><strong>Checkpoint At Young–Daly Optima Enhanced By Async DMA Snapshots:</strong> capture ~65% Spot savings safely!</li>
+        <li><strong>Deploy Elastic Rendezvous, Straggler Isolation &amp; FP32 Masters:</strong> stabilize large-scale convergence!</li>
+        <li><strong>Protect Clusters With Gang Admission, Best-Fit MIG Packing &amp; Preflight Tests:</strong> stamp out deadlocks!</li>
+      </ul>
+    </div>
+    <h3>Authoritative References &amp; Foundational Sources</h3>
+    <ol class="refs">
+      <li>J. W. Young, &ldquo;A first order approximation to the optimum checkpoint interval,&rdquo; <em>Communications of the ACM</em>, vol. 17, no. 9, pp. 530&ndash;531, 1974.</li>
+      <li>J. T. Daly, &ldquo;A higher order estimate of the optimum checkpoint interval for restart dumps,&rdquo; <em>Future Generation Computer Systems</em>, vol. 22, no. 3, pp. 303&ndash;312, 2006.</li>
+      <li>J. Mohan, A. Phanishayee, and V. Chidambaram, &ldquo;CheckFreq: Frequent, fine-grained DNN checkpointing,&rdquo; <em>USENIX FAST</em>, pp. 203&ndash;216, 2021.</li>
+      <li>J. Thorpe, P. Zhao, J. Eyolfson, Y. Qiao, Z. Jia, M. Zhang, R. Netravali, and G. H. Xu, &ldquo;Bamboo: Making preemptible instances resilient for affordable training of large DNNs,&rdquo; <em>USENIX NSDI</em>, pp. 497&ndash;513, 2023.</li>
+      <li>P. Micikevicius, S. Narang, J. Alben, G. Diamos, E. Elsen, D. Garcia, B. Ginsburg, et al., &ldquo;Mixed precision training,&rdquo; <em>ICLR</em>, 2018.</li>
+      <li>P. Moritz, R. Nishihara, S. Wang, A. Tumanov, R. Liaw, E. Liang, et al., &ldquo;Ray: A distributed framework for emerging AI applications,&rdquo; <em>USENIX OSDI</em>, pp. 561&ndash;577, 2018.</li>
+      <li>D. Baylor, E. Breck, H.-T. Cheng, N. Fiedel, et al., &ldquo;TFX: A TensorFlow-based production-scale machine learning platform,&rdquo; <em>ACM SIGKDD</em>, pp. 1387&ndash;1395, 2017.</li>
+      <li>S. Rajbhandari, J. Rasley, O. Ruwase, and Y. He, &ldquo;ZeRO: Memory optimizations toward training trillion parameter models,&rdquo; <em>SC20</em>, 2020.</li>
+      <li>M. Shoeybi, M. Patwary, R. Puri, P. LeGresley, J. Casper, and B. Catanzaro, &ldquo;Megatron-LM: Training multi-billion parameter language models using model parallelism,&rdquo; <em>arXiv:1909.08053</em>, 2019.</li>
+      <li>M. Jeon, S. Venkataraman, A. Phanishayee, J. Qian, W. Xiao, and F. Yang, &ldquo;Analysis of large-scale multi-tenant GPU clusters for DNN training workloads,&rdquo; <em>USENIX ATC</em>, pp. 947&ndash;960, 2019.</li>
+      <li>S. Dohare, J. F. Hernandez-Garcia, Q. Lan, P. Rahman, A. R. Mahmood, and R. S. Sutton, &ldquo;Loss of plasticity in deep continual learning,&rdquo; <em>Nature</em>, vol. 632, pp. 768&ndash;774, 2024.</li>
+      <li>L. Zheng, Z. Li, H. Zhang, Y. Zhuang, Z. Chen, et al., &ldquo;Alpa: Automating inter- and intra-operator parallelism for distributed deep learning,&rdquo; <em>USENIX OSDI</em>, pp. 559&ndash;578, 2022.</li>
+      <li>A. Eisenman, K. Matam, S. Ingram, D. Mudigere, et al., &ldquo;Check-N-Run: A checkpointing system for training deep learning recommendation models,&rdquo; <em>USENIX NSDI</em>, pp. 929&ndash;943, 2022.</li>
+      <li>Y. Huang, Y. Cheng, A. Bapna, O. Firat, et al., &ldquo;GPipe: Efficient training of giant neural networks using pipeline parallelism,&rdquo; <em>NeurIPS</em>, vol. 32, 2019.</li>
+      <li>V. Tuulos, <em>Effective Data Science Infrastructure: How to Make Data Scientists Productive</em>, Manning Publications (Metaflow Architecture), 2022.</li>
+    </ol>
+    <div class="chap-nav">
+      <a href="../model-registries/">&larr; Previous: Model Registries (Ch. 21.5)</a>
+      <span>Part XXI &middot; MLOps, LLMOps &amp; Production AI &middot; Chapter 21.6</span>
+      <a href="../ci-cd-for-ai/">Next: CI/CD for AI (Ch. 21.7) &rarr;</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="ft">
+  <div class="wrap">
+    <div><strong>Dr. Anubha Parashar</strong> &middot; AI Interactive Lecture Book &middot; Ch. 21.6 Training Pipelines</div>
+    <div><a href="../">&uarr; Full Curriculum Index</a></div>
+  </div>
+</footer>
+
+<nav class="lx" aria-label="Chapter quick index">
+  <a href="#declarative-idempotent-dags"><i>01</i>Idempotent DAGs</a>
+  <a href="#streaming-dataloaders-io"><i>02</i>Streaming Loaders</a>
+  <a href="#young-daly-checkpoint-optimization"><i>03</i>Young-Daly Checkpoints</a>
+  <a href="#elastic-fault-tolerant-rendezvous"><i>04</i>Elastic Recovery</a>
+  <a href="#mixed-precision-numerical-guardrails"><i>05</i>Mixed Precision</a>
+  <a href="#retraining-triggers-sliding-windows"><i>06</i>Retraining Policies</a>
+  <a href="#multi-tenant-gpu-gang-scheduling"><i>07</i>Gang Scheduling</a>
+  <a href="#finops-preflight-budget-controls"><i>08</i>Pipeline FinOps</a>
+  <a href="#project"><i>09</i>Spot Optimizer Lab</a>
+  <a href="#summary"><i>10</i>Summary</a>
+</nav>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const C = { bg: '#ffffff', fg: '#16202A', muted: '#586572', line: '#D6DCE1', soft: '#E8ECEF', ink: '#2747C9', lda: '#166534', cA: '#0F8278', cB: '#CF7F12', cC: '#BE2F48', purple: '#7848A4' };
+  const DPR = () => Math.min(2, window.devicePixelRatio || 1);
+  function prep(id) {
+    const cv = document.getElementById(id); if (!cv) return null;
+    const rc = cv.getBoundingClientRect(), d = DPR();
+    const w = Math.max(280, Math.round(rc.width || cv.parentElement?.clientWidth || 640));
+    const h = Math.max(190, Math.round(rc.height || w * 0.625));
+    if (cv.width !== w * d || cv.height !== h * d) { cv.width = w * d; cv.height = h * d; }
+    const ctx = cv.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || C.bg;
+    ctx.fillRect(0, 0, w, h);
+    return { ctx, w, h };
+  }
+  function grid(ctx, p, x0, x1, y0, y1, xl, yl, ny = 4) {
+    const { l, r, t, b } = p;
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1;
+    for (let i = 0; i <= ny; i++) {
+      const yy = t + (b - t) * (i / ny);
+      ctx.beginPath(); ctx.moveTo(l, yy); ctx.lineTo(r, yy); ctx.stroke();
+      const val = y1 - (y1 - y0) * (i / ny);
+      ctx.fillStyle = C.muted; ctx.font = '10px "IBM Plex Mono", monospace'; ctx.textAlign = 'right';
+      ctx.fillText(Math.abs(val) >= 100 ? val.toFixed(0) : val.toFixed(2), l - 6, yy + 3.5);
+    }
+    ctx.beginPath(); ctx.moveTo(l, t); ctx.lineTo(l, b); ctx.lineTo(r, b); ctx.strokeStyle = C.muted; ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10.5px "IBM Plex Sans", sans-serif'; ctx.textAlign = 'right'; ctx.fillText(xl, r, b + 20);
+    ctx.textAlign = 'left'; ctx.fillText(yl, l + 4, t - 6);
+  }
+  const mapX = (x, x0, x1, p) => p.l + ((x - x0) / (x1 - x0 || 1)) * (p.r - p.l);
+  const mapY = (y, y0, y1, p) => p.b - ((y - y0) / (y1 - y0 || 1)) * (p.b - p.t);
+
+
+  const K = { pri: '#1765a3', sec: '#0f766e', warn: '#b45309', acc: '#b91c1c', mut: '#64748b', gri: '#d8e0eb', dark: '#0f172a' };
+  const el = id => document.getElementById(id);
+  function seg(cvId, fn) {
+    const btns = $$('#top .seg button');
+    const st = { value: btns[0] ? btns[0].dataset.hm : '' };
+    btns.forEach(b => b.addEventListener('click', () => {
+      btns.forEach(z => z.classList.remove('active'));
+      b.classList.add('active');
+      st.value = b.dataset.hm;
+      fn(st.value);
+    }));
+    const hStep = el('hero-step');
+    if (hStep && btns.length) hStep.addEventListener('click', () => {
+      const idx = (btns.findIndex(b => b.classList.contains('active')) + 1) % btns.length;
+      btns[idx].click();
+    });
+    return st;
+  }
+
+  function drawAxes(ctx, w, h, pad, xl, yl) {
+    ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(pad, pad); ctx.lineTo(pad, h - pad); ctx.lineTo(w - pad, h - pad); ctx.stroke();
+    ctx.fillStyle = K.mut; ctx.font = '11px Inter, sans-serif'; ctx.textAlign = 'center';
+    if (xl) ctx.fillText(xl, w / 2, h - 8);
+    if (yl) { ctx.save(); ctx.translate(14, h / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(yl, 0, 0); ctx.restore(); }
+  }
+
+  function wasteVal(tau, d, m) { return (d / tau + tau / (2 * m)) * 100; }
+
+  function renderHero(mode) {
+    const { ctx, w, h } = prep('hero-cv'); ctx.clearRect(0, 0, w, h);
+    const pad = 42, pw = w - 2 * pad, ph = h - 2 * pad;
+    if (mode === 'dag') {
+      drawAxes(ctx, w, h, pad, 'Pipeline Mode', 'Iteration Minutes');
+      [['Monolithic Rerun (320m)', 1.0, K.acc], ['DAG Cache Hit (85m)', 0.27, K.sec]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 4.2, x = pad + 32 + idx * (pw / 2.2), bh = v * ph;
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 9.5px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm, x + bw / 2, h - pad - bh - 5);
+      });
+    } else if (mode === 'elastic') {
+      drawAxes(ctx, w, h, pad, 'Cluster Scale (Nodes)', 'Healthy Progress Ratio');
+      ctx.strokeStyle = K.acc; ctx.lineWidth = 2.2; ctx.beginPath();
+      for (let n = 2; n <= 64; n += 2) { const yv = Math.exp(-n * 0.025), x = pad + ((n - 2) / 62) * pw, y = h - pad - yv * ph; n === 2 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); }
+      ctx.stroke();
+      ctx.strokeStyle = K.sec; ctx.lineWidth = 2.4; ctx.beginPath();
+      for (let n = 2; n <= 64; n += 2) { const yv = 0.96 - n * 0.002, x = pad + ((n - 2) / 62) * pw, y = h - pad - yv * ph; n === 2 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); }
+      ctx.stroke();
+      ctx.fillStyle = K.dark; ctx.font = 'bold 9.5px Inter,sans-serif'; ctx.textAlign = 'left'; ctx.fillText('Elastic c10d Holds ~85-95% vs Rigid Crash Decay', pad + 18, pad + 20);
+    } else {
+      drawAxes(ctx, w, h, pad, 'Checkpoint Interval Tau (5..80 min)', 'Wasted Time (%)');
+      ctx.strokeStyle = K.pri; ctx.lineWidth = 2.4; ctx.beginPath();
+      for (let t = 5; t <= 80; t++) { const yv = wasteVal(t, 3.0, 180.0), x = pad + ((t - 5) / 75) * pw, y = h - pad - Math.min(1, yv / 65) * ph; t === 5 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); }
+      ctx.stroke();
+      const optT = Math.sqrt(2 * 3 * 180), minW = wasteVal(optT, 3, 180);
+      const px = pad + ((optT - 5) / 75) * pw, py = h - pad - (minW / 65) * ph;
+      ctx.fillStyle = K.sec; ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = K.dark; ctx.font = 'bold 9.5px Inter,sans-serif'; ctx.textAlign = 'left'; ctx.fillText('Tau*=32.86m -> MinWaste=18.26%', px - 36, py - 12);
+    }
+  }
+  const heroSeg = seg('hero-cv', renderHero);
+
+  function updS1() {
+    const hit = +el('s1-hit').value, hpo = +el('s1-hpo').value, dec = +el('s1-dec').value;
+    el('s1-hit-o').value = hit + '% reuse'; el('s1-hpo-o').value = hpo + ' sweeps'; el('s1-dec-o').value = dec ? 'CPU/GPU Split' : 'Mono GPU Only';
+    const prepMin = 120 * (1 - hit / 100), gpuMin = 180 * hpo;
+    const costNaive = (120 + gpuMin) * 3.2, costOpt = prepMin * (dec ? 0.3 : 3.2) + gpuMin * 3.2 * (dec ? 0.85 : 1.0);
+    const sav = ((1 - costOpt / costNaive) * 100).toFixed(0);
+    el('s1-k1').textContent = (prepMin + 180).toFixed(0) + ' min'; el('s1-k2').textContent = sav + '% Saved'; el('s1-k3').textContent = dec ? '92% GPU' : '58% Mixed'; el('s1-k4').textContent = hit > 0 ? 'SHA Memoized' : 'Cold Full Run';
+    el('s1-say').textContent = hit + '% prep cache skip + ' + (dec ? 'heterogeneous CPU/GPU split ' : 'monolithic GPU hold ') + 'cuts compute spend by ' + sav + '% across ' + hpo + ' fanout branches.';
+    const pad = 34;
+    const c1 = prep('s1-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Pipeline Arch', 'Cost ($ rel)');
+    [['Monolithic', costNaive, K.acc], ['DAG Cached', costOpt, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = Math.min(1, v / (costNaive * 1.1)) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm, x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s1-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Cache Hit %', 'Prep Mins Left');
+    c2.ctx.strokeStyle = K.pri; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    c2.ctx.moveTo(pad, c2.h - pad - 0.9 * ph2); c2.ctx.lineTo(pad + pw2, c2.h - pad - 0.04 * ph2); c2.ctx.stroke();
+    c2.ctx.fillStyle = K.sec; c2.ctx.beginPath(); c2.ctx.arc(pad + (hit / 100) * pw2, c2.h - pad - ((100 - hit) / 100 * 0.86 + 0.04) * ph2, 5.5, 0, Math.PI * 2); c2.ctx.fill();
+  }
+
+  function updS2() {
+    const shd = +el('s2-shd').value, wrk = +el('s2-wrk').value, pre = +el('s2-pre').value;
+    el('s2-shd-o').value = shd + ' MB'; el('s2-wrk-o').value = wrk + ' workers'; el('s2-pre-o').value = pre + 'x batch';
+    const rate = Math.min(1800, 120 * Math.sqrt(shd) * Math.min(8, wrk) * 0.14);
+    const duty = Math.min(98, (rate / 1400) * 100);
+    const shm = wrk * pre * 48;
+    el('s2-k1').textContent = rate.toFixed(0) + ' MB/s'; el('s2-k2').textContent = duty.toFixed(0) + '% Util'; el('s2-k3').textContent = shm + ' MB shm'; el('s2-k4').textContent = shm > 2048 ? 'HIGH SHM!' : 'Safe Arrow';
+    el('s2-say').textContent = shd + 'MB WebDataset shards across ' + wrk + ' workers hit ' + duty.toFixed(0) + '% GPU feed duty requiring ' + shm + 'MB /dev/shm headroom cleanly.';
+    const pad = 34;
+    const c1 = prep('s2-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Shard Strategy', 'Throughput (MB/s)');
+    [['Loose JPEGs', 140, K.acc], ['Selected (' + shd + 'MB)', rate, rate > 1000 ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 24 + idx * (pw / 2.2), bh = (v / 1900) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm, x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s2-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Workers W', 'GPU Feed %');
+    c2.ctx.strokeStyle = K.sec; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let w = 1; w <= 16; w++) { const d = Math.min(98, (120 * Math.sqrt(shd) * Math.min(8, w) * 0.14 / 1400) * 100), x = pad + ((w - 1) / 15) * pw2, y = c2.h - pad - (d / 105) * ph2; w === 1 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS3() {
+    const delRaw = +el('s3-del').value, mtbf = +el('s3-mtbf').value, asy = +el('s3-asy').value;
+    const delEff = asy ? Math.max(0.1, delRaw * 0.12) : delRaw;
+    el('s3-del-o').value = delRaw.toFixed(1) + 'm (eff ' + delEff.toFixed(2) + 'm)'; el('s3-mtbf-o').value = mtbf + ' m'; el('s3-asy-o').value = asy ? 'Async DMA On' : 'Blocking Save';
+    const tau = Math.sqrt(2 * delEff * mtbf), minW = wasteVal(tau, delEff, mtbf), syncW = wasteVal(Math.sqrt(2 * delRaw * mtbf), delRaw, mtbf);
+    el('s3-k1').textContent = tau.toFixed(2) + ' min'; el('s3-k2').textContent = minW.toFixed(2) + '%'; el('s3-k3').textContent = asy ? '+' + (syncW - minW).toFixed(1) + '% Reclaimed' : 'Baseline'; el('s3-k4').textContent = 'SIGTERM Guard';
+    el('s3-say').textContent = 'With effective stall ' + delEff.toFixed(2) + 'm and MTBF ' + mtbf + 'm, optimal Tau*=' + tau.toFixed(2) + 'm bounds preemption waste at ' + minW.toFixed(2) + '%!';
+    const pad = 34;
+    const c1 = prep('s3-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Interval Tau (min)', 'Waste %');
+    c1.ctx.strokeStyle = K.pri; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let t = 5; t <= 80; t += 2) { const wv = wasteVal(t, delEff, mtbf), x = pad + ((t - 5) / 75) * pw, y = c1.h - pad - Math.min(1, wv / 60) * ph; t === 5 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    const px = pad + Math.max(0, Math.min(1, (tau - 5) / 75)) * pw, py = c1.h - pad - Math.min(1, minW / 60) * ph;
+    c1.ctx.fillStyle = K.sec; c1.ctx.beginPath(); c1.ctx.arc(px, py, 5.5, 0, Math.PI * 2); c1.ctx.fill();
+    const c2 = prep('s3-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Save Pipeline', 'Useful Goodput %');
+    [['Blocking S3', 100 - syncW, K.warn], ['Async DMA', 100 - wasteVal(Math.sqrt(2 * delRaw * 0.12 * mtbf), delRaw * 0.12, mtbf), K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = (v / 105) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(1) + '%', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS4() {
+    const nod = +el('s4-nod').value, str = +el('s4-str').value, elst = +el('s4-el').value;
+    el('s4-nod-o').value = nod + ' nodes'; el('s4-str-o').value = str.toFixed(1) + 'x slow'; el('s4-el-o').value = elst ? 'Elastic + Quarantine' : 'Rigid Static MPI';
+    const accum = Math.max(1, Math.round(64 / nod));
+    const gput = elst ? (94 - nod * 0.15) : (Math.max(12, 88 / str - nod * 0.8));
+    el('s4-k1').textContent = accum + 'x accum'; el('s4-k2').textContent = gput.toFixed(0) + '% Goodput'; el('s4-k3').textContent = elst ? '22 sec' : 'Full Requeue'; el('s4-k4').textContent = elst ? 'Tolerates Drops' : 'Single-Point Fatal';
+    el('s4-say').textContent = (elst ? 'Elastic rendezvous rescues degraded stragglers cleanly in 22s maintaining ' : 'Static MPI drags all ' + nod + ' peers at ' + str.toFixed(1) + 'x slowdown yielding ') + gput.toFixed(0) + '% goodput!';
+    const pad = 34;
+    const c1 = prep('s4-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Nodes W', 'Joint Uptime %');
+    c1.ctx.strokeStyle = elst ? K.sec : K.acc; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let n = 2; n <= 64; n += 2) { const up = elst ? 95 - n * 0.1 : Math.exp(-n * 0.025) * 100, x = pad + ((n - 2) / 62) * pw, y = c1.h - pad - (up / 105) * ph; n === 2 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    const c2 = prep('s4-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Recovery Mode', 'Cluster Progress %');
+    [['Rigid Barrier', Math.max(12, 88 / str - nod * 0.8), K.acc], ['Quarantined', 94 - nod * 0.15, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = (v / 105) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm, x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS5() {
+    const fmt = +el('s5-fmt').value, mst = +el('s5-mst').value, lr = +el('s5-lr').value;
+    const fNames = ['FP32 Ref', 'BF16 (8-bit Exp)', 'FP16 (5-bit Exp)', 'FP8 E4M3 Delayed'];
+    el('s5-fmt-o').value = fNames[fmt]; el('s5-mst-o').value = mst ? 'FP32 Master' : 'Low-Bit Only'; el('s5-lr-o').value = (lr * 1e-4).toExponential(1);
+    const spd = [1.0, 2.2, 2.1, 3.8][fmt];
+    const swamp = (!mst && fmt > 0 && lr < 8) ? 'SEVERE STALL!' : 'Clean';
+    el('s5-k1').textContent = spd.toFixed(1) + 'x TFLOPs'; el('s5-k2').textContent = swamp; el('s5-k3').textContent = fmt === 2 ? 'REQUIRED' : 'No (Wide Exp)'; el('s5-k4').textContent = (fmt !== 2 && mst) || fmt === 0 ? 'ROCK SOLID' : 'Guard Carefully';
+    el('s5-say').textContent = fNames[fmt] + ' unlocks ' + spd.toFixed(1) + 'x throughput. ' + (mst ? 'FP32 master parameters cure mantissa swamping completely.' : 'Low-bit parameter updates lose small gradient steps cleanly!');
+    const pad = 34;
+    const c1 = prep('s5-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Numeric Spec', 'Exponent Bits');
+    [['FP32', 8, K.pri], ['BF16', 8, K.sec], ['FP16', 5, K.warn], ['FP8 E4', 4, K.mut]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 6.2, x = pad + 18 + idx * (pw / 4.2), bh = (v / 9.5) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v + 'b', x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s5-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Train Steps', 'Loss');
+    c2.ctx.strokeStyle = mst || fmt === 0 ? K.sec : K.acc; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let s = 0; s <= 30; s++) { const lv = mst || fmt === 0 ? Math.exp(-s * 0.08) : 0.45 + 0.55 * Math.exp(-s * 0.09), x = pad + (s / 30) * pw2, y = c2.h - pad - lv * ph2; s ? c2.ctx.lineTo(x, y) : c2.ctx.moveTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS6() {
+    const win = +el('s6-win').value, anc = +el('s6-anc').value, wrm = +el('s6-wrm').value;
+    el('s6-win-o').value = win + ' days'; el('s6-anc-o').value = anc + '% anchors'; el('s6-wrm-o').value = wrm ? 'Warm-Start + Reset' : 'Cold Only';
+    const seas = Math.min(97, 58 + anc * 0.8 + (win > 90 ? 14 : 0));
+    el('s6-k1').textContent = seas.toFixed(0) + '% Recall'; el('s6-k2').textContent = wrm ? '3.5x Faster' : '1.0x Cold'; el('s6-k3').textContent = anc >= 15 ? 'Contained' : 'HIGH AMNESIA!'; el('s6-k4').textContent = anc >= 15 ? 'STABLE CT' : 'DRIFT RISK';
+    el('s6-say').textContent = 'Mixing ' + anc + '% seasonal anchors into a ' + win + '-day CT window preserves ' + seas.toFixed(0) + '% rare-season recall while stopping cyclic amnesia!';
+    const pad = 34;
+    const c1 = prep('s6-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Calendar Cycle', 'Holiday Precision %');
+    c1.ctx.strokeStyle = anc >= 15 ? K.sec : K.acc; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let m = 0; m <= 12; m++) { const dip = (m === 10 || m === 11) ? (anc >= 15 ? 88 : 54) : 92, x = pad + (m / 12) * pw, y = c1.h - pad - (dip / 100) * ph; m ? c1.ctx.lineTo(x, y) : c1.ctx.moveTo(x, y); }
+    c1.ctx.stroke();
+    const c2 = prep('s6-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'CT Generations', 'Diversity Retention %');
+    c2.ctx.strokeStyle = anc >= 15 ? K.sec : K.warn; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let g = 0; g <= 20; g++) { const div = anc >= 15 ? 95 - g * 0.4 : 95 * Math.exp(-g * 0.08), x = pad + (g / 20) * pw2, y = c2.h - pad - (div / 105) * ph2; g ? c2.ctx.lineTo(x, y) : c2.ctx.moveTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS7() {
+    const gng = +el('s7-gng').value, pck = +el('s7-pck').value, ten = +el('s7-ten').value;
+    el('s7-gng-o').value = gng ? 'Kueue Gang' : 'Per-Pod Default'; el('s7-pck-o').value = pck ? 'Best-Fit MIG' : 'Round-Robin'; el('s7-ten-o').value = ten + ' teams';
+    const alloc = (gng ? 48 : 18) + (pck ? 44 : 12);
+    el('s7-k1').textContent = gng ? '0% DEADLOCK' : 'HIGH RISK!'; el('s7-k2').textContent = alloc + '% Util'; el('s7-k3').textContent = pck ? '3 / 4 Nodes' : '0 Nodes Free!'; el('s7-k4').textContent = gng && pck ? 'Topology Packed' : 'Fragmented';
+    el('s7-say').textContent = (gng ? 'Atomic gang placement eradicates circular hangs cleanly; ' : 'Default scheduler risks mutually locked pods! ') + (pck ? 'MIG best-fit packing saves multi-node NVLink blocks!' : 'Spread small jobs fragment 8-GPU servers!');
+    const pad = 34;
+    const c1 = prep('s7-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Scheduler Policy', 'Goodput Alloc %');
+    [['Naive Spread', 30, K.acc], ['Selected (' + alloc + '%)', alloc, gng && pck ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = (v / 105) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm, x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s7-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Contending Teams', '8-GPU Wait (min)');
+    c2.ctx.strokeStyle = pck ? K.sec : K.acc; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let t = 2; t <= 8; t++) { const wt = pck ? t * 4 : t * 24, x = pad + ((t - 2) / 6) * pw2, y = c2.h - pad - Math.min(1, wt / 200) * ph2; t === 2 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS8() {
+    const spt = +el('s8-spt').value / 100, dsc = +el('s8-dsc').value / 100, smk = +el('s8-smk').value;
+    el('s8-spt-o').value = (spt * 100).toFixed(0) + '% Spot'; el('s8-dsc-o').value = (dsc * 100).toFixed(0) + '% off'; el('s8-smk-o').value = smk ? '90s Smoke On' : 'Ungated Launch';
+    const base = 10000, effSpot = (1 - dsc) / (1 - 0.1826), runCost = base * ((1 - spt) + spt * effSpot) * (smk ? 1.0 : 1.38);
+    const savePct = ((1 - runCost / base) * 100).toFixed(0);
+    el('s8-k1').textContent = '$' + runCost.toFixed(0); el('s8-k2').textContent = savePct + '% Savings'; el('s8-k3').textContent = smk ? '-38% Crash Burn' : 'UNPROTECTED'; el('s8-k4').textContent = smk ? '94% Valid Runs' : '64% Valid Runs';
+    el('s8-say').textContent = 'Running ' + (spt * 100).toFixed(0) + '% Spot at ' + (dsc * 100).toFixed(0) + '% discount with ' + (smk ? '90s preflight gate saves ' + savePct + '% net ($' + runCost.toFixed(0) + ')!' : 'ungated cluster retries leaks $' + (runCost - base * ((1 - spt) + spt * effSpot)).toFixed(0) + '!');
+    const pad = 34;
+    const c1 = prep('s8-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Compute Policy', 'Run Cost ($)');
+    [['On-Demand', base, K.acc], ['Selected Run', runCost, runCost < base ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 24 + idx * (pw / 2.2), bh = Math.min(1, v / (base * 1.45)) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' $' + v.toFixed(0), x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s8-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Preemption Waste %', 'Net Discount %');
+    c2.ctx.strokeStyle = K.pri; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let w = 0; w <= 50; w += 5) { const net = (1 - (1 - dsc) / (1 - w / 100)) * 100, x = pad + (w / 50) * pw2, y = c2.h - pad - Math.max(0, Math.min(1, net / 80)) * ph2; w === 0 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updProj() {
+    const d = +el('p-d').value, m = +el('p-m').value, tauMan = +el('p-tau').value;
+    el('p-d-o').value = d.toFixed(1) + 'm'; el('p-m-o').value = m + 'm'; el('p-tau-o').value = tauMan + 'm';
+    const tauOpt = Math.sqrt(2 * d * m);
+    let bestT = 5, bestW = 1e9;
+    for (let i = 0; i < 1000; i++) { const t = 5 + (75 * i) / 999, wv = wasteVal(t, d, m); if (wv < bestW) { bestW = wv; bestT = t; } }
+    const optW = wasteVal(tauOpt, d, m), manW = wasteVal(tauMan, d, m);
+    el('p-k1').textContent = tauOpt.toFixed(2) + 'm'; el('p-k2').textContent = bestT.toFixed(2) + 'm'; el('p-k3').textContent = optW.toFixed(2) + '%'; el('p-k4').textContent = manW.toFixed(2) + '%';
+    el('p-say').textContent = 'Young Tau*=' + tauOpt.toFixed(2) + 'm (Num=' + bestT.toFixed(2) + 'm) gives MinWaste=' + optW.toFixed(2) + '% (vs manual ' + tauMan + 'm yielding ' + manW.toFixed(2) + '%).';
+    const pad = 34;
+    const p1 = prep('p-cv1'); p1.ctx.clearRect(0, 0, p1.w, p1.h);
+    const pw = p1.w - 2 * pad, ph = p1.h - 2 * pad; drawAxes(p1.ctx, p1.w, p1.h, pad, 'Interval Tau (5..80m)', 'Waste %');
+    p1.ctx.strokeStyle = K.pri; p1.ctx.lineWidth = 2.2; p1.ctx.beginPath();
+    for (let t = 5; t <= 80; t += 1) { const wv = wasteVal(t, d, m), x = pad + ((t - 5) / 75) * pw, y = p1.h - pad - Math.min(1, wv / 60) * ph; t === 5 ? p1.ctx.moveTo(x, y) : p1.ctx.lineTo(x, y); }
+    p1.ctx.stroke();
+    const ox = pad + Math.max(0, Math.min(1, (tauOpt - 5) / 75)) * pw, oy = p1.h - pad - Math.min(1, optW / 60) * ph;
+    p1.ctx.fillStyle = K.sec; p1.ctx.beginPath(); p1.ctx.arc(ox, oy, 5.5, 0, Math.PI * 2); p1.ctx.fill();
+    const mx = pad + ((tauMan - 5) / 75) * pw, my = p1.h - pad - Math.min(1, manW / 60) * ph;
+    p1.ctx.fillStyle = K.warn; p1.ctx.beginPath(); p1.ctx.arc(mx, my, 5, 0, Math.PI * 2); p1.ctx.fill();
+
+    const p2 = prep('p-cv2'); p2.ctx.clearRect(0, 0, p2.w, p2.h);
+    const pw2 = p2.w - 2 * pad, ph2 = p2.h - 2 * pad; drawAxes(p2.ctx, p2.w, p2.h, pad, 'Waste Share @ Manual', 'Percent %');
+    const cTax = (d / tauMan) * 100, rTax = (tauMan / (2 * m)) * 100;
+    [['Save Overhead', cTax, K.pri], ['Rework Lost', rTax, K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = Math.min(1, v / 45) * ph2;
+      p2.ctx.fillStyle = col; p2.ctx.fillRect(x, p2.h - pad - bh, bw, bh);
+      p2.ctx.fillStyle = K.dark; p2.ctx.font = 'bold 9px Inter,sans-serif'; p2.ctx.textAlign = 'center'; p2.ctx.fillText(nm + ' ' + v.toFixed(1) + '%', x + bw / 2, p2.h - pad - bh - 5);
+    });
+
+    const p3 = prep('p-cv3'); p3.ctx.clearRect(0, 0, p3.w, p3.h);
+    const pw3 = p3.w - 2 * pad, ph3 = p3.h - 2 * pad; drawAxes(p3.ctx, p3.w, p3.h, pad, 'Cloud Tier', 'Eff Cost Index');
+    const spotEff = 0.30 / (1 - optW / 100);
+    [['100% On-Demand', 1.0, K.acc], ['Spot @ Tau*', spotEff, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw3 / 4.2, x = pad + 26 + idx * (pw3 / 2.2), bh = Math.min(1, v / 1.1) * ph3;
+      p3.ctx.fillStyle = col; p3.ctx.fillRect(x, p3.h - pad - bh, bw, bh);
+      p3.ctx.fillStyle = K.dark; p3.ctx.font = 'bold 9px Inter,sans-serif'; p3.ctx.textAlign = 'center'; p3.ctx.fillText(nm, x + bw / 2, p3.h - pad - bh - 5);
+    });
+  }
+
+  [
+    [['s1-hit','s1-hpo','s1-dec'], updS1], [['s2-shd','s2-wrk','s2-pre'], updS2], [['s3-del','s3-mtbf','s3-asy'], updS3],
+    [['s4-nod','s4-str','s4-el'], updS4], [['s5-fmt','s5-mst','s5-lr'], updS5], [['s6-win','s6-anc','s6-wrm'], updS6],
+    [['s7-gng','s7-pck','s7-ten'], updS7], [['s8-spt','s8-dsc','s8-smk'], updS8], [['p-d','p-m','p-tau'], updProj]
+  ].forEach(([ids, fn]) => ids.forEach(i => el(i).addEventListener('input', fn)));
+
+  el('p-run').addEventListener('click', updProj);
+  el('p-def').addEventListener('click', () => { el('p-d').value = 3.0; el('p-m').value = 180; el('p-tau').value = 33; updProj(); });
+
+  function drawAll() {
+    renderHero(heroSeg.value);
+    updS1(); updS2(); updS3(); updS4(); updS5(); updS6(); updS7(); updS8(); updProj();
+  }
+
+
+  $('#copy-py').addEventListener('click', () => { try { navigator.clipboard?.writeText($('#py-code').textContent)?.catch(() => {}); } catch {} });
+  const secs = [...document.querySelectorAll('section.chap')];
+  const obs = new IntersectionObserver(es => {
+    for (const e of es) if (e.isIntersecting) {
+      const id = e.target.id;
+      $$('#navlinks a, .lx a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + id));
+    }
+  }, { rootMargin: '-45% 0px -45% 0px' });
+  secs.forEach(s => obs.observe(s));
+  window.addEventListener('scroll', () => {
+    const h = document.documentElement.scrollHeight - window.innerHeight;
+    $('#progress').style.width = (h > 0 ? Math.min(100, (window.scrollY / h) * 100) : 0) + '%';
+  }, { passive: true });
+  window.addEventListener('resize', drawAll);
+  drawAll();
+})();
+</script>
+</body>
+</html>

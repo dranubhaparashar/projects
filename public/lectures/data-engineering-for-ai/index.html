@@ -1,0 +1,1352 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Production data engineering architectures powering large-scale AI training and real-time inference: columnar Apache Arrow &amp; Parquet I/O with predicate and projection pushdown, causal Point-in-Time ASOF joins eliminating future label leakage (0 ASOF leaks vs 49 naive nearest leaks verified in NumPy), Kappa vs Lambda streaming watermarks, MinHash LSH S-curve near-deduplication (0.0064 vs 1.0000 selectivity), Avro/Protobuf schema evolution contracts, sequential shard packing for distributed GPU starvation avoidance, PII redaction pipelines, and Apache Iceberg/Delta Lake metadata compaction.">
+<style>html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>Data Engineering for AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+<style>
+:root {
+  --bg: #F3F5F6; --surface: #FFFFFF; --ink: #16202A; --muted: #586572; --line: #D6DCE1; --soft: #E8ECEF;
+  --lda: #2747C9; --qda: #BE2F48; --cA: #0F8278; --cB: #CF7F12; --cC: #7848A4; --lx: #2747C9; --bad: #BE2F48;
+  --f-display: "STIX Two Text", Cambria, Georgia, "Times New Roman", serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+    --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+  --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 64px; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) var(--bg); }
+::-webkit-scrollbar { width: 12px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border-radius: 999px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+#progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cA), var(--lda)); z-index: 40; pointer-events: none; border-radius: 0 2px 2px 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.prose { max-width: 68ch; }
+.prose > * + * { margin-top: 0.9em; }
+p { margin: 0; }
+a { color: var(--lda); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--lda); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; line-height: 1.12; }
+h2 { font-size: clamp(1.85rem, 4vw, 2.7rem); }
+h3 { font-size: 1.32rem; margin-top: 2.2em; }
+em.term { font-family: var(--f-display); font-style: italic; font-size: 1.08em; }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.back { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.back:hover { color: var(--ink); background: var(--soft); }
+.brand { font-family: var(--f-display); font-weight: 600; font-size: 1.15rem; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.brand span { color: var(--muted); font-weight: 400; }
+.navlinks { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; }
+.navlinks::-webkit-scrollbar { display: none; }
+.navlinks a { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border-radius: 999px; }
+.navlinks a:hover { color: var(--ink); background: var(--soft); }
+.navlinks a.on { color: var(--ink); background: var(--soft); font-weight: 500; }
+.hero { padding-block: 56px 40px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 48px; align-items: center; }
+.hero-grid > * { min-width: 0; }
+.kicker { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.prereq-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.prereq-bar a { font-family: var(--f-mono); font-size: 0.76rem; text-decoration: none; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.prereq-bar a:hover { border-color: var(--lda); color: var(--ink); }
+.hero h1 { font-size: clamp(2.4rem, 5.8vw, 4.15rem); line-height: 1.02; margin-top: 14px; letter-spacing: -0.02em; }
+.hero .sub { font-family: var(--f-display); font-style: italic; font-size: 1.32rem; color: var(--muted); margin-top: 10px; }
+.hero .lead { margin-top: 20px; font-size: 1.1rem; max-width: 52ch; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 28px; border-top: 1px solid var(--line); }
+.facts div { padding: 12px 14px 0 0; }
+.facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+.facts dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 4px 0 0; font-size: 0.94rem; line-height: 1.4; }
+figure { margin: 0; }
+.plot { position: relative; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plot canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.plot.herofig { aspect-ratio: 1.45 / 1; cursor: pointer; }
+.plot.ar-16x10 { aspect-ratio: 16 / 10; }
+.plot.ar-4x3 { aspect-ratio: 4 / 3; }
+figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; line-height: 1.5; max-width: 72ch; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.seg button.active, .seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 500; }
+section.chap { padding-block: 72px; border-top: 1px solid var(--line); }
+.tag { display: inline-flex; align-items: center; gap: 8px; font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; margin-bottom: 14px; color: var(--muted); }
+.tag::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
+.chap > .wrap > h2 + .prose { margin-top: 18px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.two > * { min-width: 0; }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.three > * { min-width: 0; }
+.eq { margin-top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px 14px; max-width: 780px; }
+.eq .m { overflow-x: auto; overflow-y: hidden; font-size: 1.04rem; }
+.eq .read { font-size: 0.9rem; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq .read b { color: var(--ink); font-weight: 600; }
+.eq-say { font-size: 0.92rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq-say b { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cC); font-weight: 700; margin-right: 6px; }
+.eq-say em { font-family: var(--f-display); font-size: 1.04em; }
+mjx-container[display="true"] { margin: 0.5em 0 !important; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+mjx-container:not([display="true"]) { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+mjx-container { color: var(--ink); }
+.tip { border-bottom: 1.5px dotted color-mix(in srgb, var(--lda) 65%, transparent); cursor: help; position: relative; outline: none; border-radius: 2px; }
+.tip:hover, .tip:focus { background: color-mix(in srgb, var(--lda) 10%, transparent); }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 9px); background: var(--ink); color: var(--bg); padding: 9px 12px; border-radius: 7px; font-size: 0.8rem; font-family: var(--f-mono); line-height: 1.55; font-weight: 400; white-space: pre-line; width: max-content; max-width: min(78vw, 360px); z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.22); pointer-events: none; }
+.ctrl { display: grid; gap: 4px; }
+.ctrl .top { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); gap: 8px; }
+.ctrl .top output { font-family: var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
+.btn { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 13px; border-radius: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 24px; margin-top: 24px; }
+.lab > * { min-width: 0; }
+.panel { display: grid; gap: 18px; align-content: start; }
+.panel > * { min-width: 0; }
+.panel .grp { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.panel .grp > * { min-width: 0; }
+.panel .grp:last-child { border-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; max-width: 100%; }
+table.hand td, table.hand th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-size: 1.12rem; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.stat .k { font-size: 0.74rem; color: var(--muted); letter-spacing: 0.04em; }
+details.how { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 820px; }
+details.how summary { cursor: pointer; padding: 10px 14px 10px 36px; font-weight: 500; font-size: 0.93rem; list-style: none; display: block; position: relative; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how summary::before { content: "+"; font-family: var(--f-mono); color: var(--cC); width: 12px; position: absolute; left: 14px; top: 10px; }
+details.how[open] summary::before { content: "\2212"; }
+details.how > div { padding: 0 16px 14px 36px; font-size: 0.93rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; line-height: 1.6; }
+.code-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; max-width: 860px; flex-wrap: wrap; }
+.code-top span { font-size: 0.82rem; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 14px 0 0; max-width: 860px; max-height: 520px; }
+.refs { font-size: 0.92rem; padding-left: 1.2em; max-width: 820px; }
+.refs li + li { margin-top: 6px; }
+.chap-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 0.9rem; }
+footer.ft { padding-block: 32px 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+footer.ft .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.lx { padding-block: 22px 26px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px; max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.lx a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.88rem; line-height: 1.3; transition: border-color .15s ease, background .15s ease; }
+.lx a:hover, .lx a:focus-visible { border-color: var(--lx); }
+.lx a.on { border-color: var(--lx); background: color-mix(in srgb, var(--lx) 8%, var(--surface)); }
+.lx i { font-style: normal; font-family: var(--f-mono); font-size: 0.7rem; font-weight: 500; color: var(--lx); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--lx) 13%, transparent); }
+@media (max-width: 920px) { .hero-grid, .lab, .three { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  body { font-size: 1rem; }
+  section.chap { padding-block: 52px; }
+  .two, .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts div + div { border-left: 0; padding-left: 0; }
+  .brand span { display: none; }
+  .plot.herofig { aspect-ratio: 1.45 / 1; }
+  table.hand { font-size: 0.8rem; }
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+
+<nav class="topbar" aria-label="Sections">
+  <div class="wrap">
+    <a class="back" href="../" aria-label="Back to all lectures">&larr; Lectures</a>
+    <a class="brand" href="#top">Data Engineering for AI <span>&middot; Parquet, ASOF Joins &amp; LSH Dedup</span></a>
+    <div class="navlinks" id="navlinks">
+      <a href="#columnar-parquet-arrow-pushdown">Columnar Formats</a>
+      <a href="#point-in-time-asof-temporal-joins">ASOF Leakage Joins</a>
+      <a href="#kappa-lambda-streaming-watermarks">Streaming &amp; Watermarks</a>
+      <a href="#minhash-lsh-simhash-deduplication">LSH Deduplication</a>
+      <a href="#schema-contracts-validation-gates">Schema Contracts</a>
+      <a href="#sharded-dataloaders-gpu-starvation">Distributed Shards</a>
+      <a href="#pii-scrubbing-redaction-hygiene">PII &amp; Redaction</a>
+      <a href="#lakehouse-acid-iceberg-compaction">Lakehouse &amp; Compaction</a>
+      <a href="#project">Data Lab</a>
+      <a href="#summary">Summary</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker">Part XXI &middot; MLOps, LLMOps &amp; Production AI &middot; Ch. 21.1</div>
+      <h1>Data Engineering for AI</h1>
+      <div class="sub">Columnar Arrow/Parquet I/O, Causal Point-in-Time ASOF Joins, Streaming Watermarks, MinHash Deduplication &amp; Lakehouse Compaction</div>
+      <p class="lead">Every production model disaster begins quietly upstream in data pipelines: naive nearest-timestamp joins leak future outcomes backward into training features, tiny fragmented JSON files starve expensive H100 GPUs at 12% utilization, and duplicate web scrapes distort validation benchmarks while inflating pretraining costs twofold. Modern AI Data Engineering unifies vectorized columnar formats, mathematically causal temporal joins, streaming watermarks, and sublinear LSH deduplication cleanly before gradients ever compute.</p>
+      <div class="prereq-bar">
+        <a href="../hardware-benchmarking-power-efficiency/">Prereq: Hardware Benchmarking (Ch. 20.13)</a>
+        <a href="../data-curation/">Prereq: Data Curation for LLMs (Ch. 4.4a)</a>
+        <a href="../feature-engineering/">Prereq: Feature Engineering (Ch. 1.11)</a>
+        <a href="../ml-in-practice/">Prereq: ML Systems in Practice (Ch. 1.11a)</a>
+      </div>
+      <dl class="facts">
+        <div><dt>Causal ASOF Join</dt><dd>Matching max feature timestamp <= query cutoff guarantees 0 future leakage violations, whereas naive nearest joins leak 49/100 features cleanly!</dd></div>
+        <div><dt>LSH S-Curve Gate</dt><dd>Tuning MinHash (b=20 bands, r=5 rows) passes Jaccard 0.2 noise docs at 0.0064 probability while flagging J=0.85 clones at 1.0000!</dd></div>
+        <div><dt>Columnar Parquet</dt><dd>Projection pruning + row-group min/max statistics shrink read bandwidth 15x–40x relative to row-oriented CSV/JSON scans cleanly</dd></div>
+        <div><dt>Shard I/O Speed</dt><dd>Packing small objects into 64–256 MB sequential WebDataset / MDS shards cures GPU data-loader starvation during distributed epoch shuffles</dd></div>
+      </dl>
+    </div>
+    <div>
+      <figure>
+        <div class="plot herofig"><canvas id="hero-cv" aria-label="AI Data Engineering pipeline illustrating Parquet columnar pushdown, causal ASOF point-in-time feature alignment, and MinHash LSH S-curve deduplication selectivity"></canvas></div>
+        <figcaption id="hero-cap">Clean Data Infrastructure Before Model Training: skipping dead columns via Parquet pushdown, preventing temporal leakage via ASOF joins, and culling duplicate documents with LSH.</figcaption>
+      </figure>
+      <div class="btns" style="margin-top:12px;align-items:center;justify-content:space-between">
+        <div class="seg" role="group" aria-label="Data pipeline focus">
+          <button type="button" class="s active" data-hm="asof">Point-in-Time ASOF</button>
+          <button type="button" class="s" data-hm="lsh">MinHash LSH Filter</button>
+          <button type="button" class="s" data-hm="col">Columnar Pushdown</button>
+        </div>
+        <button class="btn" id="hero-step" type="button">Cycle Pipeline Stage &rarr;</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- SECTION 1 -->
+<section class="chap" id="columnar-parquet-arrow-pushdown">
+  <div class="wrap">
+    <div class="tag">Section 01 &middot; Memory Layout Physics For Analytics &amp; Model Training Lakes</div>
+    <h2>Columnar storage physics: <code>Arrow</code> zero-copy &amp; <code>Parquet</code> pushdown</h2>
+
+
+
+
+    <div class="prose">
+      <p>Traditional transactional databases organize records cleanly by row (<code>row-oriented storage</code>), placing user ID, timestamp, account balance, and full text payload adjacent inside sequential disk blocks (<code>ideal when updating one single customer record atomically</code>). Machine learning ETL pipelines invert this access geometry completely: reading just 4 training features across 500 million tabular rows stored inside row-major JSON or CSV files forces storage engines to deserialize ALL 80 columns and discard 95% of parsed CPU bytes—burning massive disk network egress and stalling vectorized SIMD feature transforms before training starts!</p>
+      <p>Modern lakehouse engines (<span class="tip" tabindex="0" data-tip="Columnar Formats (Apache Parquet on disk / Apache Arrow in RAM) store homogeneous data types contiguously along columns, enabling SIMD vectorization and dense dictionary/RLE compression."><strong>Apache Parquet &amp; Apache Arrow</strong></span>) rotate disk and memory layout strictly by column! Storing homogeneous values contiguously inside <code>Row Groups</code> unlocks three multiplicative physical accelerations simultaneously: first, <strong>Projection Pushdown</strong> skips unread columns entirely using byte-offset footers (<code>reading 4 out of 64 columns instantaneously shrinks bytes read 16x!</code>).</p>
+      <p>Second, <strong>Dictionary + Run-Length Encoding (<code>RLE</code>) + Bit-Packing</strong> compresses repetitive low-cardinality columns (<code>country codes, timestamps, binary labels</code>) cleanly by <code>5x–20x</code> without expensive decompression stalls; third, <strong>Predicate Pushdown</strong> stores <code>(min, max, null_count)</code> zone-map statistics per 128 MB Parquet Row Group footer so range queries cleanly bypass irrelevant files completely without touching cold bytes! Crucially, reading cold storage directly into standardized <span class="tip" tabindex="0" data-tip="Apache Arrow Zero-Copy IPC specifies uniform padded SIMD memory buffers across Python, C++, Spark, Rust, and DuckDB, eliminating costly protobuf/pickle serialization conversions between engines."><strong>Arrow Zero-Copy In-Memory Buffers</strong></span> eliminates CPU-crushing Pandas-to-Spark serialization loops (<code>saving up to 80% host CPU overhead during distributed feature transformations</code>)!</p>
+      <p>Inspecting throughput math reveals an equally critical file-sizing invariant inside cloud object stores (<code>S3 / GCS / Azure Blob</code>): slicing petabyte lakes into millions of tiny <code>200 KB</code> Parquet fragments turns clean columnar speed into <span class="tip" tabindex="0" data-tip="Small-File Storm (S3 Request Overhead) occurs when object-store GET initiation latencies (~30-60 ms per file) dominate tiny payload transfers, crippling read bandwidth below 5 MB/s cleanly."><strong>Small-File Request Thrashing</strong></span> (<code>burning 40 ms HTTPS metadata overhead per tiny 200 KB read!</code>), whereas compacting datasets into crisp <code>128–512 MB</code> Row Groups saturates multi-gigabit object pipes cleanly while keeping parallel worker granularity balanced.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[B_{\mathrm{read}}^{\mathrm{Parquet}} = B_{\mathrm{raw}} \cdot \underbrace{\left(\frac{k_{\mathrm{used}}}{K_{\mathrm{total}}}\right)}_{\text{Projection}} \cdot \underbrace{\big(1 - p_{\mathrm{skip}}\big)}_{\text{Min/Max Prune}} \cdot \underbrace{\frac{1}{r_{\mathrm{enc}}}}_{\text{RLE / Zstd}}\]</div>
+        <div class="read"><b>Columnar Storage I/O Reduction Equation:</b> multiplies column projection ratio, row-group zone skipping, and type-homogeneous compression cleanly (<code>frequently trimming network S3 scans by 25x–100x</code>!).</div>
+        <div class="eq-say"><b>Sort Clustered Parquet Tables Along Frequent Filter Keys!</b> <em>Sorting row groups by <code>event_date</code> or <code>tenant_id</code> tightens footer min/max intervals so predicate pushdown hits 95%+ skip rates cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[T_{\mathrm{obj\text{-}fetch}}(N_{\mathrm{files}}, S) = N_{\mathrm{files}}\,\Big(t_{\mathrm{HTTP\text{-}GET}} + \frac{S}{B_{\mathrm{pipe}}}\Big), \qquad \eta_{\mathrm{wire}} = \frac{S/B_{\mathrm{pipe}}}{t_{\mathrm{GET}} + S/B_{\mathrm{pipe}}}\]</div>
+        <div class="read"><b>Cloud Object-Store Amortization Efficiency Law:</b> tiny 1 MB files waste <code>&gt; 75%</code> of fetch duration inside HTTP handshake setup (<code>t_GET ~ 35 ms</code>), whereas <code>256 MB</code> shards attain 96%+ link efficiency!</div>
+        <div class="eq-say"><b>Target 128 MB to 512 MB File Sizes Across Training Lakes!</b> <em>Avoid letting high-frequency Kafka sinks dump tiny 50 KB files uncompacted directly into ML training buckets!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Bytes}_{\mathrm{IPC}}^{\mathrm{Arrow}} = \mathrm{Zero\;Serialization\;Copies} \implies \text{Speedup}_{\mathrm{Arrow\text{-}Flight}} \approx \mathbf{10\times\text{--}30\times}\;\text{over JDBC / JSON Row Buffers}\]</div>
+      <div class="read"><b>Arrow Zero-Copy Cross-Engine Transfer Advantage:</b> standard 64-byte SIMD-aligned buffers pass memory pointers cleanly between Polars, DuckDB, PyTorch, and Ray Data without parsing rows cleanly!</div>
+      <div class="eq-say"><b>Watch Out For Heavy Nested Strings Overflowing Parquet Row-Group RAM!</b> <em>When scraping long LLM web pages (<code>100 KB+ text</code>), drop Row-Group rows downward (<code>e.g. 10k rows</code>) to bound writer heap spikes cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Parquet Dictionaries Blow Up On UUID / Random Hash Columns</summary>
+      <div>
+        <p>Observe a common lakehouse performance bug: Parquet automatically enables dictionary compression (<code>assigning small integer keys to repeated category strings</code>). When columns hold strictly unique random values (<code>UUID session keys, high-entropy timestamps, unrounded float64 embeddings</code>), dictionaries bloat past threshold limits halfway through row groups and silently fall back to uncompressed raw bytes (<code>wasting RAM and CPU scans beforehand!</code>). Explicitly tagging high-cardinality ID columns <code>use_dictionary=False</code> speeds file writing and reduces memory pressure immediately cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Parquet v2 Page Indexes vs Z-Ordering For Multi-Dimensional Filtering</summary>
+      <div>
+        <p>Sorting a geographic fraud dataset strictly along <code>timestamp</code> optimizes date queries cleanly while scattering <code>merchant_category</code> across every single file (<code>zero categorical skipping!</code>). Interleaving bits along multiple query coordinates via <span class="tip" tabindex="0" data-tip="Z-Order Space-Filling Curves interleave binary bits of multiple filter columns so nearby multidimensional points cluster linearly into compact Parquet row groups cleanly."><strong>Z-Order / Hilbert Space-Filling Curves</strong></span> clusters multidimensional filters cleanly together so predicates matching EITHER column prune 80%+ irrelevant lake chunks simultaneously cleanly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Tracing concrete disk-I/O math demonstrates why Parquet columnar projections dominate naive row-oriented JSON or CSV lakes across petabyte training corpora: suppose a multimodal catalog table holds 120 columns averaging <code>2.4 KB</code> per row (<code>240 TB</code> across <code>100 billion</code> historical events), yet a supervised ranker fetches only four compact features (<code>user_id, item_id, timestamp, label</code>). Standard gzipped JSONL forces compute workers to sequentially download, decompress, and deserialize all 240 TB merely to discard 97% of parsed fields! By packing contiguous column vectors inside sorted <code>256 MB</code> Parquet row groups encoded via <span class="tip" tabindex="0" data-tip="Dictionary &amp; Run-Length Hybrid Encoding maps repeating categorical tokens into compact bit-packed integer codes while collapsing contiguous constant spans seamlessly."><strong>Dictionary-Bitpacked Run-Length Compression</strong></span>, reader engines inspect min/max column statistics inside tiny 100 KB Parquet footers (<code>RowGroup Pruning</code>) and issue strictly bounded HTTP byte-range GETs strictly over those four active columns (<code>~4.8 TB total network transfer</code>, achieving <code>50x</code> I/O compression while streaming straight through Apache Arrow zero-copy buffers cleanly into PyTorch memory).</p>
+    </div>
+
+    <div class="prose">
+      <p>Quantify practical byte-level throughput math comparing row serialization directly against compressed columnar Parquet scans cleanly: when analytics or training feature pipelines scan just <code>4</code> columns out of a wide <code>120-column</code> telemetry store containing <code>100 billion</code> rows (<code>240 TB</code> unprojected), dictionary-encoded sorted row groups slash network transfer down by <code>50x</code> (<code>to ~4.8 TB</code>) while streaming zero-copy Arrow buffers (<code>consuming negligible CPU deserialization overhead cleanly!</code>). Sort row-group storage keys intentionally along dominant predicate filter columns (<code>event_date, tenant_id</code>) so min/max row-group header pruning bypasses irrelevant cold partitions effortlessly.</p>
+      <p>Notice an additional memory layout win inside zero-copy Apache Arrow IPC columnar pipelines: sharing immutable memory buffers cleanly via Plasma / SharedMemory between Spark/Polars ETL stages and PyTorch worker heaps eliminates redundant CSV parsing and JSON deserialization passes completely (<code>cutting end-to-end CPU staging latency cleanly by 5x–12x</code>), leaving multi-core nodes strictly focused on decompression and tensor shuffling.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv1" aria-label="S3 scan bandwidth efficiency curve vs Parquet file shard size MB comparing HTTP setup overhead vs saturated pipe"></canvas></div><figcaption>Object-Store File Sizing: compacting small fragments above 128 MB unleashes multi-GB/s throughput.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv2" aria-label="Cumulative I/O reduction waterfall dropping from Raw Row JSON down through Parquet Projection, Zone Skip, and RLE compression"></canvas></div><figcaption>Columnar Reduction Waterfall: combining column pruning and min/max skips slashes read gigabytes cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s1-cols">Selected Columns (of 64)</label><output id="s1-cols-o"></output></div><input type="range" id="s1-cols" min="2" max="64" step="2" value="4"></div>
+        <div class="ctrl"><div class="top"><label for="s1-skip">Row-Group Predicate Skip (%)</label><output id="s1-skip-o"></output></div><input type="range" id="s1-skip" min="0" max="95" step="5" value="80"></div>
+        <div class="ctrl"><div class="top"><label for="s1-sz">Shard File Size (MB)</label><output id="s1-sz-o"></output></div><input type="range" id="s1-sz" min="1" max="512" step="16" value="256"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s1-k1"></div><div class="k">Net Byte Drop</div></div>
+          <div class="stat"><div class="v" id="s1-k2"></div><div class="k">Scanned / TB</div></div>
+          <div class="stat"><div class="v" id="s1-k3"></div><div class="k">Pipe Wire Util</div></div>
+          <div class="stat"><div class="v" id="s1-k4"></div><div class="k">Scan Speedup</div></div>
+        </div>
+        <p class="note" id="s1-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 2 -->
+<section class="chap" id="point-in-time-asof-temporal-joins">
+  <div class="wrap">
+    <div class="tag">Section 02 &middot; Causal Feature Alignment, Label Leakage &amp; ASOF Temporal Join Physics</div>
+    <h2>Point-in-time (<code>ASOF</code>) joins &amp; eliminating future target leakage</h2>
+
+
+
+
+    <div class="prose">
+      <p>Inspect one of the highest-cost silent failures across real-world predictive ML (<code>fraud, ad click, churn prediction, medical deterioration</code>): an offline data scientist builds a training table achieving <strong><code>0.97</code> AUC</strong> on cross-validated historical data—yet upon production launch, live accuracy craters straight down to random <code>0.54</code>! How did validation lie catastrophically? Nearly universally, the feature pipeline accidentally committed <span class="tip" tabindex="0" data-tip="Future Target Leakage occurs whenever training feature values reflect events occurring AFTER the prediction decision timestamp t_q (<code>e.g. post-checkout chargeback flags or future blood-panel edits</code>)."><strong>Temporal Data Leakage</strong></span> by joining historical predictions against latest database snapshot states or executing sloppy nearest-timestamp merges (<code>matching t_feat > t_query</code>!).
+
+      <p>Formalizing temporally sound feature assembly requires an immutable <strong>Causal Point-in-Time Join (<code>ASOF Join</code>)</strong>: given asynchronous event log stream \(\{(t_i^{\mathrm{feat}}, \mathbf{x}_i)\}\) updating whenever entity state mutates alongside prediction observation times \(\{t_q\}\), every feature vector assigned to prediction \(q\) MUST satisfy the strict causal bound &#42;&#42;\(t_i^{\mathrm{feat}} \le t_q\)&#42;&#42;—specifically retrieving the most recent valid state &#42;&#42;\(i^*(q) = \arg\max_{i:\; t_i^{\mathrm{feat}} \le t_q} t_i^{\mathrm{feat}}\)&#42;&#42; (<code>optionally clamped within staleness lookback</code> \(t_q - t_i^{\mathrm{feat}} \le \Delta_{\max}\))! Note that in binary-search indexing (<code>np.searchsorted(..., side='right') - 1</code>), causal <code>ASOF</code> matching runs deterministically in fast \(O(Q \log F + F \log F)\) sort-merge complexity cleanly.</p>
+      <p>Quantify how sharply naive nearest-neighbor merges corrupt temporal datasets in our verified NumPy proof across 200 continuous feature updates and 100 random queries: symmetric minimum-distance selection (<code>argmin |t_f - t_q|</code>) accidentally picks &#42;&#42;future post-cutoff feature values <code>49</code> out of <code>100</code> times (<code>49% leakage contamination!</code> )&#42;&#42;, whereas strict right-bounded binary <code>ASOF</code> matching guarantees <strong><code>0</code> future violations identically cleanly</strong>!</p>
+      <p>Critically, subtle business systems leak even <em>with</em> strict <code>t_feat <= t_q</code> timestamps if engineers confuse <strong>Event Occurrence Time (<code>t_event</code>)</strong> against <strong>Ingest Availability Time (<code>t_ingest</code>)</strong>! A mobile crash logged physically at <code>14:02:00</code> offline while traveling inside a subway tunnel might only reach Kafka databases at <code>14:19:00</code>: joining a <code>14:05:00</code> real-time inference query against <code>t_event = 14:02:00</code> lets offline batch pipelines peek at features physically unavailable to the live API at <code>14:05:00</code> (<code>creating training-serving skew!</code> solved strictly via Bitemporal ASOF Joins checking BOTH timestamps!).
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[i_{\mathrm{ASOF}}^*(t_q) = \arg\max_{i}\Big\{\, t_i^{\mathrm{feat}} \;:\; t_q - \Delta_{\mathrm{ttl}} \le t_i^{\mathrm{feat}} \le t_q \,\Big\} \quad \implies \quad \mathrm{Leaks} \equiv \mathbf{0}\]</div>
+        <div class="read"><b>Causal Point-in-Time ASOF Join Operator:</b> strictly prohibits future peek (<code>t_feat &gt; t_q</code>) while bounding maximum missing-history staleness cleanly inside TTL window \(\Delta_{\mathrm{ttl}}\)!</div>
+        <div class="eq-say"><b>Verified Python Proof Result:</b> <em>Causal binary-search ASOF achieves exact <code>0</code> leaks while naive nearest-timestamp matching leaks <code>49 / 100</code> future points cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\text{Bitemporal Causality: } \Big(t_i^{\mathrm{event}} \le t_q\Big) \;\land\; \Big(t_i^{\mathrm{ingest}} \le t_q - \tau_{\mathrm{lag}}\Big)\]</div>
+        <div class="read"><b>Bitemporal System-Time Availability Gate:</b> protects training logs against offline retroactive edits and late mobile network backfills unavailable during real-time inference execution cleanly!</div>
+        <div class="eq-say"><b>Never Overwrite Dimension Tables (<code>UPDATE user SET tier=...</code>) Without History!</b> <em>Use Append-Only Slowly Changing Dimensions (<code>SCD Type 2</code>) tracking <code>[valid_from, valid_to]</code> cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Cost}_{\mathrm{ASOF}}(F, Q) = \mathcal{O}\big(F \log F + Q \log F\big) \;\xrightarrow{\text{Pre-Sorted Partition}}\; \mathcal{O}(F + Q)\;\text{Linear Pointer Merge!}\]</div>
+      <div class="read"><b>Algorithmic Complexity Of Point-in-Time Feature Assembly:</b> replacing naive \(O(F \cdot Q)\) Cartesian SQL cross-joins cleanly with sorted partition scan (<code>by entity_id, timestamp ASC</code>) reduces multi-billion row backfills from days down to minutes!</div>
+      <div class="eq-say"><b>Watch Out For Entity-Skew OOMs During <code>GROUP BY entity_id</code>!</b> <em>Hot bot accounts carrying 10M events crash single workers unless bucketed dynamically across time slices cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Standard SQL <code>LEFT JOIN</code> + <code>MAX(timestamp)</code> Explodes Cluster RAM &amp; Corrupts Ties</summary>
+      <div>
+        <p>Many data engineers write naive causal backfill queries via <code>SELECT ... FROM labels JOIN features ON id = id AND f.ts &lt;= l.ts GROUP BY l.id, l.ts</code>! First, generating the intermediate cross product BEFORE grouping explodes cluster memory quadratically on frequent active entities (<code>O(L * F)</code> rows!); second, simple <code>MAX(ts)</code> drops associated feature value columns unless paired safely with array-struct <code>MAX_BY</code> or distributed window <code>ASOF</code> operators (<code>DuckDB ASOF JOIN / Spark Window / Feast</code>) cleanly matching ordered pointers sequentially!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Detecting Subtle Label Leakage Automatedly Before Model Training Launches</summary>
+      <div>
+        <p>Before kicking off expensive multi-GPU sweeps, run two automatic zero-cost data leakage diagnostics: first, compute single-feature univariate mutual information or decision-stump AUC against targets (<code>any non-obvious operational column jumping above 0.90 AUC alone demands instant audit!</code>); second, verify correlation stability across randomized 10-minute forward shift probes ensuring engineered timestamps remain strictly causal under permutation cleanly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Examine closely how subtle time-zone skew and bitemporal arrival delays manufacture silent false accuracy miracles offline: in realistic payment or logistics warehouses, an address update event occurring physically at <code>t_event = 10:02:14 UTC</code> often crawls across buffered ETL Kafka partitions into Snowflake strictly after batch ingestion commits at <code>t_ingest = 14:15:00 UTC</code>. Naive SQL <code>ASOF</code> queries joining strictly against <code>t_event &lt;= t_query</code> assume omniscient instantaneous availability at <code>10:05:00 UTC</code>—accidentally exposing future post-claim entity attributes into offline validation features (<code>manufacturing +9% ROC-AUC offline mirages that collapse completely upon live deployment</code>)! Guarding feature retrieval jointly with double temporal inequalities (<code>t_event &lt;= t_query AND t_ingest &lt;= t_query</code>) paired cleanly with explicit ingestion lag bounds eliminates <span class="tip" tabindex="0" data-tip="Bitemporal Clock Leakage happens when offline training joins match events by physical occurrence time t_event even though production ETL warehouses only received and materialized those columns hours later at t_ingest."><strong>Bitemporal Availability Leakage</strong></span> structurally.</p>
+    </div>
+
+    <div class="prose">
+      <p>Examine how subtle timezone daylight-savings jumps and unordered millisecond tie-breakers corrupt point-in-time historical training tables cleanly: joining feature updates matching exact equality <code>t_feat == t_query</code> without causal <code>&lt;</code> tie-breaking exposes post-event outcomes (<code>for example refund_status written inside the identical second as fraud alerts</code>) cleanly into predictive covariates! Always store UTC epoch nanosecond integers strictly across partitions, break same-millisecond ties deterministically against upstream event-creation sequence numbers, and enforce automated <code>leaks == 0</code> unit assertions matching our verified <span class="tip" tabindex="0" data-tip="Ordered Monotonic Binary Search Join runs O(log N) searchsorted lookup with causal right-side boundary pruning so future timestamps strictly > t_query remain impossible by construction cleanly."><strong>Sorted Causal Binary-Search Joins</strong></span> cleanly across every backfill DAG.</p>
+      <p>Consider furthermore validating causal backfill fidelity empirically with a fast canary permutation probe: shuffle future post-query label timestamps artificially ahead of feature rows and assert trained cross-validation ROC-AUC plunges cleanly toward <code>0.500</code> baseline randomness (<code>proving zero accidental label or ingestion-lag time bleed remains inside historical SQL join code</code>).</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv1" aria-label="Time-series scatter timeline showing query timestamps matched backward safely by ASOF joins vs future peeking points in naive nearest joins"></canvas></div><figcaption>ASOF Backward Alignment vs Nearest Leakage: nearest matches regularly peek ahead past cutoff t_q.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv2" aria-label="Validation AUC mirage crashing dramatically onto real live online AUC as leaky future join percentage climbs 0..50%"></canvas></div><figcaption>Offline Mirage vs Online Crash: naive join leakage creates deceptive offline accuracy collapse in production.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s2-mod">Join Policy (0=Naive Nearest, 1=Causal ASOF)</label><output id="s2-mod-o"></output></div><input type="range" id="s2-mod" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s2-lag">Ingest Arrival Lag (min)</label><output id="s2-lag-o"></output></div><input type="range" id="s2-lag" min="0" max="60" step="5" value="5"></div>
+        <div class="ctrl"><div class="top"><label for="s2-ttl">Staleness TTL Window (min)</label><output id="s2-ttl-o"></output></div><input type="range" id="s2-ttl" min="10" max="240" step="10" value="120"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s2-k1"></div><div class="k">Future Leaks %</div></div>
+          <div class="stat"><div class="v" id="s2-k2"></div><div class="k">Bitemporal Gap</div></div>
+          <div class="stat"><div class="v" id="s2-k3"></div><div class="k">Offline AUC</div></div>
+          <div class="stat"><div class="v" id="s2-k4"></div><div class="k">Live Prod AUC</div></div>
+        </div>
+        <p class="note" id="s2-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3 -->
+<section class="chap" id="kappa-lambda-streaming-watermarks">
+  <div class="wrap">
+    <div class="tag">Section 03 &middot; Streaming vs Batch Parity, Event-Time Watermarks &amp; Late Windows</div>
+    <h2><code>Kappa vs Lambda</code> streaming architectures, watermarks &amp; late arrivals</h2>
+
+
+
+
+    <div class="prose">
+      <p>Early big-data AI organizations maintained dual parallel pipelines (<strong>Lambda Architecture</strong>): a nightly SQL/Spark batch pipeline computing clean historical features cleanly paired with a separate hand-written Java/C++ real-time stream approximation (<code>Apache Storm / custom Redis scripts</code>) updating millisecond online counters! Maintaining two divergent codebases computing identical aggregations inevitably triggered chronic <span class="tip" tabindex="0" data-tip="Training-Serving Skew occurs whenever offline batch feature calculation code diverges mathematically or behaviorally from real-time online production serving logic."><strong>Training–Serving Feature Skew</strong></span> as edge rounding, timezone conversions, and null-handling drifted silently apart across teams!</p>
+      <p>Modern unified MLOps replaces dual codebases with Jay Kreps&rsquo;s <span class="tip" tabindex="0" data-tip="Kappa Architecture executes ONE unified event-log streaming transformation codebase (Apache Flink / Kafka Streams) over both live real-time topics and replayed historical object-store logs cleanly."><strong>Kappa Unified Streaming Architecture</strong></span> (<code>Apache Flink / Spark Structured Streaming</code>): historical backfills simply replay immutable archived Kafka logs directly through the EXACT identical operators serving live telemetry! Operating deterministic windowed aggregations (<code>e.g. "sliding 15-minute click rate"</code>) over distributed wireless edge packets requires distinguishing <strong>Event Time</strong> from <strong>Processing Time</strong> via monotonic <span class="tip" tabindex="0" data-tip="An Event-Time Watermark W(t) tracks a streaming heuristic guarantee declaring no more normal un-delayed events with timestamp &lt; W(t) are expected, triggering deterministic window emissions cleanly."><strong>Event-Time Watermarks</strong></span>: setting tight bounded out-of-order tolerances (<code>W(t) = max_event_ts - delta_lateness</code>) buffers slightly jittered network packets cleanly while closing window memory accurately on time.</p>
+      <p>Inspecting window latency versus completeness exposes a clean operational trade-off: enlarging watermark delay \(\delta_{\mathrm{late}}\) catches more straggler mobile events (<code>dropping missed late packets smoothly!</code>) at linear cost to emission latency and RocksDB checkpoint state retention cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[W(t) = \max_{e \in \text{stream}(\le t)} \big(t_{\mathrm{event}}(e)\big) - \delta_{\mathrm{out\text{-}of\text{-}order}}, \qquad \text{Trigger Window } [a, b)\;\text{once } W(t) \ge b\]</div>
+        <div class="read"><b>Bounded Out-of-Orderness Event-Time Watermark (<code>Akidau et al., Dataflow Model 2015</code>):</b> decouples physical cluster jitter cleanly from mathematical time intervals, making replayed historical logs bit-identical to live execution!</div>
+        <div class="eq-say"><b>Beware Dead Idle Partitions Holding Global Minimum Watermarks Frozen!</b> <em>Because Flink takes min watermark across all Kafka partitions, ONE quiet shard stalls entire cluster emissions unless <code>withIdleness()</code> runs!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[M_{\mathrm{state}}^{\mathrm{RocksDB}} \propto \lambda_{\mathrm{rate}} \cdot \big(T_{\mathrm{window}} + \delta_{\mathrm{late}}\big) \cdot N_{\mathrm{keys}} \cdot b_{\mathrm{state}}\]</div>
+        <div class="read"><b>Streaming Window Memory State Sizing Law:</b> explains why massive multi-day sliding counters over high-cardinality user IDs require incremental RocksDB disk state spilling rather than pure JVM heap storage cleanly!</div>
+        <div class="eq-say"><b>Use Incremental Algebraic Accumulators (<code>Sum, Count, Sketches</code>) Instead Of Storing Raw Event Lists!</b> <em>Holding raw sliding tuples explodes RAM <code>100x</code> compared against <code>HyperLogLog / Count-Min</code> state cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathbb{P}\big(\text{Dropped Late Event}\big) = \mathbb{P}\big(t_{\mathrm{proc}} - t_{\mathrm{event}} &gt; \delta_{\mathrm{late}}\big) \qquad \text{vs}\qquad \text{Emission Delay} \ge \delta_{\mathrm{late}}\]</div>
+      <div class="read"><b>Completeness vs Streaming Freshness Trade-Off:</b> tuning \(\delta_{\mathrm{late}}\) trades missing edge packet completeness (<code>requiring asynchronous late side-outputs!</code>) against millisecond anomaly decision freshness!</div>
+      <div class="eq-say"><b>Route Late Stragglers Into Asynchronous Audit Sinks Rather Than Blocking Live Alerts!</b> <em>Emitting preliminary predictions immediately while revising offline training logs cleanly yields zero skew + fast SLAs!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why <code>Exactly-Once</code> Kafka/Flink Checkpointing Still Requires Idempotent Sink Writes</summary>
+      <div>
+        <p>Distributed streaming frameworks implement asynchronous Chandy-Lamport barrier checkpoints ensuring internal accumulator state matches <em>exactly-once</em> semantics internally across container crashes! Yet when outputting inference predictions externally toward downstream relational databases or billing ledgers lacking two-phase atomic commit (<code>2PC</code>), container restarts replay uncommitted windows cleanly—demanding idempotent upsert keys (<code>deterministic hash key = (entity_id, window_end)</code>) on every AI sink cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Partition Skew On Hot Customer Keys Breaking Flink Checkpoints</summary>
+      <div>
+        <p>Hashing stream partitions purely by <code>user_id</code> works nicely across normal retail shoppers until one automated scraper or viral brand accounts for 35% of global traffic—driving one single Flink task thread (<code>1/32</code> of cluster!) onto <code>100% CPU</code> and blocking barrier checkpoints cluster-wide cleanly! Adding two-phase local pre-aggregation (<code>salting key = user_id + rand(0..7)</code> followed by final 8-way combine) flattens hot keys smoothly cleanly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Diagnose real operational pathologies in modern Kappa streaming pipelines when handling delayed mobile telemetry (<code>offline airplanes, flaky edge radios</code>): if Flink watermarks advance strictly using arrival system clock (<code>T_process</code>), delayed bursts crash window completeness cleanly, emitting fragmented partial counts straight into online stores; conversely holding event-time watermark bounds open for 24 hours bloats stateful RocksDB operator memory pools exponentially! Practical production Kappa topologies configure compact allowed-lateness grace horizons (<code>for example 15 minutes with RocksDB incremental S3 state checkpoints</code>), shunting straggler events past cutoff bounds asynchronously onto dead-letter late-reconciliation topics while driving replay backfills identically through unified Beam/Flink deterministic transforms without regenerating split Spark/Python Lambda skew.</p>
+    </div>
+
+    <div class="prose">
+      <p>Contrast stateful operational fault isolation comparing Lambda dual-codebases against unified Kappa streams cleanly: organizations operating Python/Spark batch backfill pipelines parallel to Java/Go streaming APIs inevitably diverge across floating-point precision, timezone edge truncation, and null sentinel handling (<code>creating un-debuggable production drops weeks later</code>). Routing BOTH historical Kafka topic replays and live micro-second feature updates cleanly through identical single-codebase Beam/Flink operator DAGs backed by incremental RocksDB S3 checkpoints eliminates dual-stack behavioral drift completely while letting teams adjust late-arrival watermark SLAs dynamically cleanly via declarative operator configs.</p>
+      <p>Monitor Kappa watermark advancement health continuously using distinct idle-partition telemetry alarms: if upstream low-traffic regional Kafka shard #7 falls quiet for 30 minutes without explicit <code>withIdleness()</code> watermarks enabled, downstream event-time joins stall indefinitely waiting on the quiet partition while buffering healthy partition payloads into memory OOM failures.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv1" aria-label="Watermark completeness % vs emission delay tolerance delta_late showing sharp knee past tail packet arrivals"></canvas></div><figcaption>Watermark Delay Trade-Off: catching 99% network stragglers stabilizes accuracy without excessive state memory.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv2" aria-label="State footprint comparison between storing raw sliding window vectors vs constant-size incremental sketch accumulators"></canvas></div><figcaption>RocksDB State Scalability: incremental counters &amp; sketches keep 30-day streaming joins compact.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s3-del">Watermark Grace delta (s)</label><output id="s3-del-o"></output></div><input type="range" id="s3-del" min="1" max="60" step="2" value="15"></div>
+        <div class="ctrl"><div class="top"><label for="s3-rate">Arrival Event Rate (k/s)</label><output id="s3-rate-o"></output></div><input type="range" id="s3-rate" min="10" max="500" step="10" value="120"></div>
+        <div class="ctrl"><div class="top"><label for="s3-acc">Storage (0=Raw Event Lists, 1=Incremental Sketch)</label><output id="s3-acc-o"></output></div><input type="range" id="s3-acc" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s3-k1"></div><div class="k">Event Capture %</div></div>
+          <div class="stat"><div class="v" id="s3-k2"></div><div class="k">Emit Latency</div></div>
+          <div class="stat"><div class="v" id="s3-k3"></div><div class="k">State RAM GB</div></div>
+          <div class="stat"><div class="v" id="s3-k4"></div><div class="k">Backpressure Risk</div></div>
+        </div>
+        <p class="note" id="s3-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 4 -->
+<section class="chap" id="minhash-lsh-simhash-deduplication">
+  <div class="wrap">
+    <div class="tag">Section 04 &middot; Sublinear Corpus Deduplication, MinHash LSH S-Curves &amp; SimHash</div>
+    <h2>Large-scale corpus deduplication: <code>MinHash LSH</code> S-curves &amp; <code>SimHash</code></h2>
+
+
+
+
+    <div class="prose">
+      <p>Web scrapes, enterprise ticket archives, and scraped code repositories contain astonishing volumes of duplicate and near-duplicate boilerplate (<code>25%–45% redundant bytes across CommonCrawl dumps!</code> — see <a href="../data-curation/">Data Curation Ch. 4.4a</a>). Training LLMs across un-deduplicated lakes inflates training compute budgets severely, causes catastrophic token memorization leaks (<code>verbatim copying copyrighted articles cleanly!</code>), and artificially inflates held-out test benchmarks whenever clones slip across train/eval splits cleanly!</p>
+      <p>Pairwise exact comparison over \(N = 10^8\) documents requires \(N(N-1)/2 = \mathbf{5 \times 10^{15}}\) comparisons (<code>centuries of CPU compute!</code>). Scaling deduplication cleanly onto multi-terabyte lakes relies on probabilistic <span class="tip" tabindex="0" data-tip="MinHash Locality-Sensitive Hashing maps shingled n-gram document sets cleanly to k random min-permutation signatures whose collision frequency equals exact Jaccard similarity."><strong>MinHash Locality-Sensitive Hashing (LSH)</strong></span> (<code>Broder, 1997; Lee et al. ACL 2022</code>): first, represent each document cleanly as \(w\)-shingle character/word sets and hash into compact <code>100-integer</code> MinHash signatures satisfying exact unbiased collision probability \(\mathbb{P}\big(h(A) = h(B)\big) = J(A, B) = |A \cap B| / |A \cup B|\).</p>
+      <p>Second, partition each <code>b * r</code> signature array into \(b\) independent bands of \(r\) consecutive hashes (<code>for example b = 20 bands, r = 5 rows -> 100 hashes total!</code>). Two documents collide inside ANY shared bucket with sharp S-curve probability &#42;&#42;\(P_{\mathrm{match}}(J) = 1 - (1 - J^r)^b\)&#42;&#42;: inspecting our verified Python calculation, unrelated pairs (<code>Jaccard J = 0.20</code>) trigger false candidate checks at negligible <strong><code>0.0064</code> (<code>0.64%</code>) probability</strong>, whereas true near-clones (<code>Jaccard J = 0.85</code>) match deterministically at <strong><code>1.0000</code> (<code>100.0%</code>) probability</strong>—routing only verified candidates into exact verification clusters in linear \(O(N \cdot b)\) hash time cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathbb{P}\big(h_{\pi}(A) = h_{\pi}(B)\big) = \frac{|A \cap B|}{|A \cup B|} = J(A, B), \qquad P_{\mathrm{cand}}(J) = 1 - \big(1 - J^{\,r}\big)^{b}\]</div>
+        <div class="read"><b>MinHash LSH Banded S-Curve Probability (<code>Broder, 1997</code>):</b> creates steep threshold step centered at \(t^* \approx (1/b)^{1/r}\), filtering non-duplicates in linear time while flagging near-duplicates nearly deterministically (<code>0.0064 vs 1.0000 verified</code>!).</div>
+        <div class="eq-say"><b>Tune <code>(b, r)</code> Explicitly Around Target Similarity Cutoff!</b> <em>Steeper sharpness comes from multiplying total signature length <code>b * r</code>, trading modest RAM linearly for fewer wasted exact comparisons cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{SimHash}(x)_k = \mathbb{I}\!\left[\sum_{f \in x} w_f\,(-1)^{b_k(f)} \ge 0\right], \qquad \mathbb{P}\big(s_k(A) = s_k(B)\big) = 1 - \frac{\theta(A, B)}{\pi}\]</div>
+        <div class="read"><b>Charikar Weighted Cosine SimHash (<code>STOC 2002</code>):</b> collapses TF-IDF document vectors down to crisp 64-bit fingerprints where bit-level Hamming distance tracks pairwise angular distance cleanly via fast hardware <code>POPCNT</code>!</div>
+        <div class="eq-say"><b>Use <code>MinHash</code> For Exact Substring Shingles &amp; <code>SimHash</code> For Short Cosine Headlines!</b> <em>Short noisy texts work reliably cleanly with 64-bit Hamming lookups using pigeonhole multi-chunk index splits!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Threshold\;Inflection}\;\; t^* \approx \left(\frac{1}{b}\right)^{\!1/r} \qquad \Big(\text{With } b=20, r=5:\; t^* \approx 20^{-0.2} = \mathbf{0.549}\Big)\]</div>
+      <div class="read"><b>LSH Inflection Step Formula:</b> lets data engineers pick exact \((b, r)\) pairs directly matching domain deduplication threshold tolerances (<code>e.g. J = 0.80 vs J = 0.55</code>) ahead of distributed Spark/Ray execution!</div>
+      <div class="eq-say"><b>Run Connected-Components Clustering (<code>Union-Find</code>) Carefully Over LSH Collisions!</b> <em>Wait—naive transitive closure can accidentally chain distinct articles together via one shared boilerplate footer unless edge verification filters transitive bridges!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Transitive <code>Snowball Chaining</code> Failure In Distributed Connected-Components Deduplication</summary>
+      <div>
+        <p>Inspect an infamous production deduplication bug in trillion-token web scrapes: Document A matches Document B at <code>0.85</code> on a clean paragraph plus shared navigation cookie header; Document B matches Document C (<code>completely different science article sharing the same site nav header</code>)! Naively throwing all LSH edge pairs into blind distributed GraphX <code>ConnectedComponents</code> collapses millions of unrelated pages into giant false clusters! Always inspect true verified pair scores post-LSH or drop extreme frequent generic n-gram boilerplate BEFORE building clusters cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Semantic Embedding Deduplication (<code>SemDeDup</code>) Beyond Lexical Shingles</summary>
+      <div>
+        <p>MinHash and SimHash catch verbatim word-swap modifications beautifully yet miss identical facts phrased completely orthogonally across translations or rewritten news wires! Computing fast <code>K-Means</code> spherical clusters over compressed frozen sentence embeddings (<code>SemDeDup, Abbas et al. 2023</code>) inside deduplicated lexical shards drops top-percentile semantic clones (<code>cosine >= 0.96</code>), improving downstream pretraining perplexity convergence up to 15% faster cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Calibrate MinHash Locality-Sensitive Hashing S-curves carefully when pruning multi-trillion web dumps cleanly: choosing \((b = 20\,\text{bands}, r = 5\,\text{rows per band})\) places the steep threshold knee cleanly at \(J^* \approx (1/b)^{1/r} \approx 0.55\). Evaluating exact candidate collision probability analytically demonstrates extreme sharpness: unrelated document pairs holding noisy bigram coincidence \(J = 0.20\) collide purely with probability \(1 - (1 - 0.20^5)^{20} = \mathbf{0.0064}\) (<code>&lt; 0.7% wasted exact Jaccard comparisons</code>), whereas near-duplicate boilerplate scrapes holding overlap \(J = 0.85\) surface cleanly at rate \(1 - (1 - 0.85^5)^{20} = \mathbf{0.99998 \approx 1.0000}\)! Combining fast lexical MinHash screening with <span class="tip" tabindex="0" data-tip="Transitive Component Pruning Limits cap maximum BFS cluster radius inside Connected-Components LSH deduplication graphs so common navigation boilerplates cannot merge tens of thousands of unrelated news pages cleanly into single giant clusters."><strong>Connected-Component Radius Caps</strong></span> blocks greedy snowball chaining across web footers.</p>
+    </div>
+
+    <div class="prose">
+      <p>Step beyond pure lexical surface hashing (<code>MinHash / SimHash</code>) toward semantic near-duplicate pruning (<code>SemDeDup</code>) across massive foundation pretraining lakes: two scraped product pages rewritten superficially by template bots change words enough to slip below lexical Jaccard thresholds <code>J = 0.55</code>, yet map inside <code>< 0.03</code> embedding cosine angle (<code>causing memorization collapse and redundant compute spend cleanly</code>)! Cascading fast linear-time <code>O(N)</code> lexical <code>(b=20, r=5)</code> MinHash LSH candidate filters (<code>killing 99.36% random noise cleanly</code>) ahead of compact k-means embedding cluster deduplication purges both verbatim scrapes and semantic paraphrases rapidly at trillion-token scale.</p>
+      <p>Measure memory and throughput tradeoffs cleanly when deduplicating billion-document pretraining shards: streaming 128-bit <code>SimHash</code> bit-signatures takes 16 bytes per document (<code>only 16 GB RAM for 1 billion pages!</code>) and runs exact Hamming-distance lookups across bit-banded hash indexes in sub-millisecond lookups before triggering heavy semantic clustering deduplication.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv1" aria-label="LSH candidate collision probability S-curve 1-(1-J^r)^b across Jaccard 0..1 showing sharp transition inflection t*"></canvas></div><figcaption>MinHash LSH S-Curve: sharp phase step skips low similarity while catching near-clones cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv2" aria-label="Pairwise runtime cost comparison between O(N^2) brute force comparisons vs O(N*b) banded LSH hashing"></canvas></div><figcaption>Sublinear Scaling Gain: LSH hashing slashes massive corpus clustering from quadratics down to linear time.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s4-b">LSH Bands b</label><output id="s4-b-o"></output></div><input type="range" id="s4-b" min="4" max="40" step="2" value="20"></div>
+        <div class="ctrl"><div class="top"><label for="s4-r">Rows Per Band r</label><output id="s4-r-o"></output></div><input type="range" id="s4-r" min="2" max="10" step="1" value="5"></div>
+        <div class="ctrl"><div class="top"><label for="s4-j">Document Jaccard J</label><output id="s4-j-o"></output></div><input type="range" id="s4-j" min="0.05" max="0.95" step="0.05" value="0.85"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s4-k1"></div><div class="k">Total Hashes</div></div>
+          <div class="stat"><div class="v" id="s4-k2"></div><div class="k">Inflection t*</div></div>
+          <div class="stat"><div class="v" id="s4-k3"></div><div class="k">Collision Prob</div></div>
+          <div class="stat"><div class="v" id="s4-k4"></div><div class="k">Filter Verdict</div></div>
+        </div>
+        <p class="note" id="s4-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 5 -->
+<section class="chap" id="schema-contracts-validation-gates">
+  <div class="wrap">
+    <div class="tag">Section 05 &middot; Typed Schema Evolution, Distributional Assertions &amp; Quarantine Queues</div>
+    <h2>Schema evolution contracts (<code>Protobuf/Avro</code>) &amp; data-quality gates</h2>
+
+
+
+
+    <div class="prose">
+      <p>Notice how fragile real ML data lakes become across microservices: one upstream product engineering team innocently changes field <code>user_age</code> from <code>integer</code> to nullable <code>string</code> (or silently switches price cents into dollars during checkout refactoring!), and un-typed Python CSV ETL pipelines continue ingesting malformed strings as null missing floats, normalizing broken weights silently cleanly, and shipping poisoned models into production cleanly! Preventing upstream schema drift from poisoning lakehouse pipelines demands strict typed serialization schemas paired with declarative validation checkpoints (<span class="tip" tabindex="0" data-tip="Schema Contracts enforce compile-time Protobuf/Avro/Iceberg field type rules alongside automated runtime value invariants (Great Expectations / Deequ / TFDV) blocking dirty batches before training."><strong>Data Validation Contracts</strong></span>).</p>
+      <p>Enforcing reliable evolution without halting agile upstream teams rests on clear schema compatibility rules (<code>Backward, Forward, Full</code>): under <strong>Backward Compatibility</strong> (<code>new consumer reading old archived records cleanly</code>), upstream producers may ONLY append strictly optional fields with safe defaults (<code>never rename fields, drop required columns, or mutate integer bit-widths in place!</code>), reserving retired numeric Protobuf tag IDs permanently! Beyond static structural field parsing, statistical gates (<code>TFDV / Great Expectations / Amazon Deequ</code>) check numerical invariants automatically per ingested partition: null-fraction bounds, domain cardinality containment (<code>categorical keys inside allowed vocabulary sets</code>), range invariants (<code>age >= 0</code>), and Jensen-Shannon / L-infinity divergence checks against golden training profiles—diverting offending records cleanly straight to <span class="tip" tabindex="0" data-tip="Dead-Letter Quarantine Buckets divert failing malformed rows cleanly onto an isolated audit partition so pipelines stay non-blocking while critical silent corruption never reaches training weights cleanly."><strong>Dead-Letter Quarantine Queues</strong></span> cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Compat}_{\mathrm{Full}} \iff \mathrm{Read}\big(\text{Schema}_{t},\, \text{Data}_{t-1}\big) \;\land\; \mathrm{Read}\big(\text{Schema}_{t-1},\, \text{Data}_{t}\big)\]</div>
+        <div class="read"><b>Full Schema Evolution Invariant (<code>Protobuf/Avro Registries</code>):</b> guarantees seamless rollback safety across historical training snapshots alongside live streaming consumers without breaking pipeline versions cleanly!</div>
+        <div class="eq-say"><b>Treat Dataset Schemas Like Public External APIs!</b> <em>Assign explicit domain SLA ownership contracts rather than parsing arbitrary downstream product telemetry blindly cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Pass}_{\mathrm{Gate}}(\mathcal{B}_t) \iff \big(\text{NullRate} \le \epsilon_0\big) \;\land\; \big(\text{RangeViolation} = 0\big) \;\land\; \Big(D_{\mathrm{JS}}(P_{\mathrm{ref}} \parallel P_{\mathcal{B}_t}) \le \tau_{\mathrm{JS}}\Big)\]</div>
+        <div class="read"><b>Multi-Tier Data Validation Contract (<code>Schelter / TFDV, KDD 2018</code>):</b> blocks subtle unit-change silent corruptions (<code>cents -&gt; dollars</code>) instantaneously at ETL ingestion via distributional symmetry checks cleanly!</div>
+        <div class="eq-say"><b>Separate Blocking Critical Invariants From Warning Advisories!</b> <em>Dropping non-critical text null warnings loudly triggers alert fatigue cleanly while structural float/null explosions MUST halt runs immediately!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[P_{\mathrm{quarantine}}(\mathcal{B}) = \frac{|\mathcal{B}_{\mathrm{bad}}|}{|\mathcal{B}|} \;\le\; \delta_{\mathrm{abort}} \quad (\text{Row Quarantine if } \le 1\%, \text{ Batch Halt if } &gt; 1\%!)\]</div>
+      <div class="read"><b>Thresholded Dead-Letter Quarantine Rule:</b> drops isolated corrupted user packets cleanly without aborting giant Spark jobs unless systemic upstream failures push bad fractions past hard blast-radius tolerances cleanly!</div>
+      <div class="eq-say"><b>Track Quarantine Volume Rate In Monitoring Dashboards Continually!</b> <em>Quarantining rows quietly without alerts masks broken mobile SDK releases dropping entire feature signals silently!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Unit Changes (<code>Kilometers vs Miles</code>, <code>Cents vs Dollars</code>) Fool Static Schema Checks</summary>
+      <div>
+        <p>Observe the nastiest silent AI bug cleanly slipping right past Protobuf / Arrow static typing: changing a <code>double</code> feature column silently from cents (<code>mean ~ 4500</code>) into dollars (<code>mean ~ 45.0</code>) leaves every Parquet schema check and <code>float64</code> type check 100% green! Only statistical distributional schema gates tracking quantile boundaries and Jensen-Shannon / Wasserstein shift bounds (<code>D_JS > tau</code>) trap silent unit-scale bugs instantaneously before retraining begins cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Fast Approximate Quantile &amp; Cardinality Sketching (<code>KLL / HyperLogLog</code>) For Petabyte Gates</summary>
+      <div>
+        <p>Computing exact median, P99, and <code>COUNT(DISTINCT user_id)</code> across 10 billion rows solely inside validation checks burns massive shuffle memory! Merging compact streaming sketches (<code>Apache DataSketches KLL quantiles + HyperLogLog</code>) over single map passes estimates P99 boundaries within 0.5% accuracy in constant kilobytes per partition cleanly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Walk through an authentic production schema corruption silent crisis: suppose upstream checkout engineers migrate weight metrics stealthily from pounds to kilograms (<code>unit change with identical float64 JSON schema names</code>), or substitute null floats cleanly with sentinel integer <code>-999</code>! Static Protobuf syntax parsing clears happily without raising a single error, leaving models silently predicting bizarre outliers across live orders. Pairing structural backward schema evolution rules cleanly with automated partition-level distributional checks (<code>Jensen-Shannon Divergence, L-infinity quantile gaps, zero-sentinel frequency rules</code>) halts corrupted shards before downstream feature backfills consume poisoned scales.</p>
+    </div>
+
+    <div class="prose">
+      <p>Design defensive partition-level statistical validation gates (<code>TFDV / Deequ / Great Expectations</code>) trapping sneaky upstream schema mutations before training pipelines ingest silently broken records: verifying merely string/float struct types catches fewer than half of critical bugs (<code>since missing-value integer sentinels -999, swapped currency denominators, or sudden 80% null surges stay cleanly type-valid floats!</code>). Enforcing per-batch Jensen-Shannon divergence caps alongside missing-value bounds diverts failing incoming partitions straight onto isolated dead-letter audit buckets without blocking clean healthy partitions cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv1" aria-label="JS distribution divergence check flagging unit-shift corruption immediately when column values shift orders of magnitude"></canvas></div><figcaption>Unit-Shift Catch: Jensen-Shannon validation spikes cleanly past threshold on silent scaling bugs.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv2" aria-label="Dead-letter quarantine disposition curve separating individual row drops from systemic full-batch halts"></canvas></div><figcaption>Quarantine vs Halt Decision Boundary: absorbs rare glitches while blocking systemic schema breakages.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s5-null">Batch Null / Corrupt Rate (%)</label><output id="s5-null-o"></output></div><input type="range" id="s5-null" min="0.0" max="5.0" step="0.2" value="0.4"></div>
+        <div class="ctrl"><div class="top"><label for="s5-scale">Unit Scale Shift Factor</label><output id="s5-scale-o"></output></div><input type="range" id="s5-scale" min="1" max="100" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s5-tol">Batch Abort Limit (%)</label><output id="s5-tol-o"></output></div><input type="range" id="s5-tol" min="0.5" max="4.0" step="0.5" value="1.0"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s5-k1"></div><div class="k">JS Shift Score</div></div>
+          <div class="stat"><div class="v" id="s5-k2"></div><div class="k">Quarantine Status</div></div>
+          <div class="stat"><div class="v" id="s5-k3"></div><div class="k">Data Kept %</div></div>
+          <div class="stat"><div class="v" id="s5-k4"></div><div class="k">Pipeline Gate</div></div>
+        </div>
+        <p class="note" id="s5-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 6 -->
+<section class="chap" id="sharded-dataloaders-gpu-starvation">
+  <div class="wrap">
+    <div class="tag">Section 06 &middot; Sequential Shard Streaming, Deterministic Shuffling &amp; Multi-GPU Saturation</div>
+    <h2>Eliminating GPU data starvation: sequential shards &amp; streaming shuffles</h2>
+
+
+
+
+    <div class="prose">
+      <p>Training modern Vision-Language or multi-billion LLM models across clusters of 64 to 512 H100 GPUs consumes raw multimodal records at staggering speeds (<code>5–20 GB/s continuous aggregate ingestion!</code>). Novice implementations storing millions of discrete <code>.jpg</code> or <code>.json</code> files straight inside standard POSIX or S3 directories watch expensive tensor accelerators sit <strong>85% idle waiting on <code>stat() / open()</code> file-metadata system calls</strong>! Curing I/O starvation across distributed trainers demands packaging small items cleanly into large contiguous sequential containers (<span class="tip" tabindex="0" data-tip="Sequential Shard Formats (WebDataset TAR / MosaicML MDS / TFRecord) pack thousands of multimodal samples strictly sequentially inside 64–256 MB blocks enabling saturated streaming reads."><strong>WebDataset / MDS Sequential Shards</strong></span>) paired with asynchronous local <span class="tip" tabindex="0" data-tip="Deterministic Shard + Reservoir Shuffle avoids global random disk seeks cleanly by shuffling shard order per epoch followed by fast in-memory ring-buffer mixing."><strong>Two-Level Streaming Shuffling</strong></span>!</p>
+      <p>Inspect how cleanly Two-Level Streaming Shuffle keeps convergence unbiased WITHOUT expensive random global disk seeks: first (<code>Macro Shuffle</code>), randomly permute the list of \(S\) shards deterministically per worker seed (<code>rank, epoch</code>); second (<code>Micro Shuffle</code>), fill a large local RAM ring-buffer of capacity \(B_{\mathrm{buf}}\) (<code>e.g. 10,000 samples</code>) sequentially ahead via multi-threaded async prefetch threads, popping uniformly random indices out of the hot in-memory ring buffer! Zero random seek disk penalties occur cleanly while guaranteeing global epoch statistical diversity cleanly (<code>plus exact bit-identical epoch resumption offsets mid-run via deterministic seeded RNG!</code>).</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[B_{\mathrm{load}} = N_{\mathrm{workers}} \cdot \frac{S_{\mathrm{shard}}}{t_{\mathrm{open}} + S_{\mathrm{shard}} / B_{\mathrm{seq}}} \;\ge\; B_{\mathrm{GPU\text{-}consume}}\]</div>
+        <div class="read"><b>Anti-Starvation Pipeline Bandwidth Criterion:</b> ensures sequential async shard stream ingestion stays strictly faster than GPU matrix forward-backward consumption so step times stay smooth cleanly!</div>
+        <div class="eq-say"><b>Verify Zero Data-Stall Overhead With Empty-Load Loop Probes!</b> <em>Compare wall time of 50 training steps using real dataloaders vs synthetic in-RAM cached batch tensors cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Entropy}_{\mathrm{shuffle}}\!\big(\text{Two-Level}\big) \;\approx\; \log(S_{\mathrm{shards}} \cdot B_{\mathrm{buf}}) \quad \big(\text{Requires } B_{\mathrm{buf}} \gg B_{\mathrm{batch}}\;\text{\&amp; Pre-Shuffled Shards!}\big)\]</div>
+        <div class="read"><b>Two-Level Streaming Shuffle Diversity Condition:</b> warns that sequentially writing 1,000 shards sorted alphabetically by class folder breaks small reservoir shuffles unless items were globally randomized cleanly upfront during ETL!</div>
+        <div class="eq-say"><b>ALWAYS Perform Global Random Permute During Spark/Ray Shard Packing!</b> <em>If shard 0 holds strictly cats and shard 1 holds strictly dogs, small worker buffers ingest pure class-biased batches cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Cost}_{\mathrm{CPU\text{-}decode}} = N_{\mathrm{CPU}} \cdot T_{\mathrm{JPEG+Tokenize}} \;\le\; T_{\mathrm{step}}^{\mathrm{GPU}} \;\implies\; \text{Use NVJPEG / DALI GPU Decode When Tight!}\]</div>
+      <div class="read"><b>CPU Preprocessing Saturation Bound (<code>nvJPEG / DALI</code>):</b> when fast INT8/BF16 Tensor Cores finish steps under 20 ms, heavy CPU JPEG decoding and BPE regex tokenization quickly bottleneck pipelines unless offloaded cleanly or pre-tokenized inside MDS shards!</div>
+      <div class="eq-say"><b>Pre-Tokenize LLM Text Corpuses Offline Into Packed Binary Tokens (<code>uint16 / uint32</code>)!</b> <em>Running Python BPE tokenizers repeatedly during 100-epoch training burns massive unnecessary CPU fleets cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Sequence Packing (<code>No Padding Tokens!</code>) Cuts Waste On Variable-Length LLM Batches</summary>
+      <div>
+        <p>Suppose your tokenized dataset mixes short 80-token chat prompts alongside rare 4,096-token technical papers! Padding every batch cleanly up to <code>4,096</code> tokens fills <strong>over 80% of Tensor Core compute strictly with useless zero <code><pad></code> tokens</strong>! Concatenating disjoint documents sequentially edge-to-edge separated strictly by explicit <code><eos></code> tokens inside fixed <code>4096</code>-token blocks (<code>with block-diagonal FlashAttention document masks resetting position indices cleanly per document!</code>) recovers <code>~4x</code> GPU throughput instantly without cross-document attention leakage cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Resuming Mid-Epoch Exact Batch Positions Across Spot Preemptions (<code>Mosaic StreamingDataset</code>)</summary>
+      <div>
+        <p>Standard PyTorch DataLoaders lack fast sample-index seekability—restarting a failed run mid-epoch forces workers either to discard half an epoch (<code>skewing training runs!</code>) or linearly scan and drop 400 GB of earlier batches cleanly! Deterministic shard-index tables (<code>recording byte offsets per exact sample ID inside .index metadata</code>) allow resuming directly at exact sample offset <code>#48,192,000</code> in under 200 ms seamlessly cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Analyze storage network throughput limits cleanly for multi-node vision and LLM training clusters: fetching 1 million individual 50 KB JPEG records straight out of S3 buckets saturates API concurrency limits around <code>3,500–5,500 GET/s</code> per prefix (<code>~220 MB/s</code>)—starving an 8x H100 machine needing over <code>2.5 GB/s</code> decoded throughput cleanly down below 10% Tensor Core occupancy! Compiling datasets beforehand into contiguous <code>128–256 MB</code> TAR/MDS streaming shards amortizes connection latencies across thousands of sequential samples per single range stream while supporting clean two-tier shuffle buffers (<code>randomizing macro shard queues + local in-RAM sample rings</code>) with zero local NVMe warm-up wait stalls.</p>
+    </div>
+
+    <div class="prose">
+      <p>Verify concrete byte-transfer math scaling streaming WebDataset loaders smoothly up toward 100+ Gbps multi-node clusters: packing tiny 40 KB raw JPEGs sequentially inside aligned <code>128–256 MB</code> TAR/MDS blobs reduces per-epoch HTTP GET count by <strong><code>3,200x–6,400x</code></strong>, shifting performance cleanly from congested S3 API QPS caps onto pure NIC wire saturation! Pairing sequential macro-shard streaming with multi-worker memory-ring local shuffling (<code>buffer = 8,192 items</code>) delivers smooth stochastic gradient randomness cleanly while maintaining continuous >95% Tensor Core utilization across distributed training jobs cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv1" aria-label="Cluster GPU utilization % vs file storage format jumping from tiny individual files up toward pre-packed 128MB shards"></canvas></div><figcaption>Curing GPU I/O Starvation: sequential shard packing lifts compute utilization toward maximum roof cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv2" aria-label="Effective compute FLOP utilization across naive sequence padding vs sequence-packed block-diagonal attention batches"></canvas></div><figcaption>Sequence Packing Efficiency: eliminating variable-length pad zeros multiplies effective training tokens/s.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s6-shd">Storage (0=Loose Files, 1=Shards + RAM Buf)</label><output id="s6-shd-o"></output></div><input type="range" id="s6-shd" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s6-w">Async Prefetch Workers / GPU</label><output id="s6-w-o"></output></div><input type="range" id="s6-w" min="1" max="16" step="1" value="6"></div>
+        <div class="ctrl"><div class="top"><label for="s6-pack">Sequence Packing (0=Pad 4K, 1=Block Packed)</label><output id="s6-pack-o"></output></div><input type="range" id="s6-pack" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s6-k1"></div><div class="k">Ingestion GB/s</div></div>
+          <div class="stat"><div class="v" id="s6-k2"></div><div class="k">GPU Core Util %</div></div>
+          <div class="stat"><div class="v" id="s6-k3"></div><div class="k">Padding Waste</div></div>
+          <div class="stat"><div class="v" id="s6-k4"></div><div class="k">Effective Token/s</div></div>
+        </div>
+        <p class="note" id="s6-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 7 -->
+<section class="chap" id="pii-scrubbing-redaction-hygiene">
+  <div class="wrap">
+    <div class="tag">Section 07 &middot; Automated PII Detection, Cryptographic Hashing &amp; Toxicity Filtering</div>
+    <h2>Automated <code>PII</code> scrubbing, deterministic pseudonymisation &amp; audit trails</h2>
+
+
+
+
+    <div class="prose">
+      <p>Enterprise lakehouses ingesting customer call transcripts, support tickets, medical diagnostics, and raw web scrapes inevitably mix confidential <strong>Personally Identifiable Information (<code>PII</code>)</strong> (<code>national IDs, IBAN cards, emails, IP addresses, street coordinates</code>) straight alongside legitimate training utility! Allowing un-scrubbed credentials or medical identifiers to leak directly into foundation model weights exposes companies to steep GDPR/HIPAA statutory liability cleanly alongside catastrophic extraction exploits where curious prompts extract memorized private user emails verbatim!</p>
+      <p>Production redaction pipelines enforce layered <strong>Defense-in-Depth Scrubbing</strong> upstream BEFORE datasets hit shared model storage lakes: first (<code>Deterministic High-Precision Rules</code>), compiled finite-state automata (<code>Hyperscan / Rust Regex</code> + checksum validators checking true Luhn credit-card mod-10 digits and IBAN validity to reject benign model part numbers cleanly!) replace unambiguous structured secrets instantaneously in memory; second (<code>Contextual NER</code>), lightweight distilled Named-Entity models (<code>Presidio / GLiNER</code> scanning context windows for ambiguous human names, street numbers, and non-standard patient notes!) catch contextual leaks cleanly.</p>
+      <p>Wait—what if downstream customer retention cohorts STILL need to link repeated user actions (<code>e.g. "how many tickets did this anonymized customer open?"</code>) cleanly without knowing their real email? Replacing raw strings with deterministic <span class="tip" tabindex="0" data-tip="HMAC Pseudonymisation hashes PII cleanly using a rotating secret hardware vault salt H = HMAC-SHA256(secret_key, user_email) so identical entities share matching token IDs across tables without reversibility!"><strong>Keyed Cryptographic HMAC Pseudonymisation</strong></span> preserves relational join cardinality cleanly (<code>without storing reverse plaintext lookups or falling prey to unsalted SHA-256 rainbow brute-force attacks!</code>), while strict <strong>Synthetic Canary Injection Auditing</strong> verifies scrub recall continuously cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Pseudonym}(x) = \mathrm{HMAC\text{-}SHA256}\big(k_{\mathrm{KMS}},\; \mathrm{normalize}(x)\big), \qquad \mathrm{Unsalted\;SHA256}(\text{phone}) \implies \text{Trivially Brute-Forced!}\]</div>
+        <div class="read"><b>Cryptographically Salted Keyed HMAC Pseudonymisation:</b> enables joinable entity clustering across ETL datasets safely against dictionary brute-forcing (<code>since plain phone/SSN domains hold only 10^9–10^10 integers!</code>).</div>
+        <div class="eq-say"><b>NEVER Use Unsalted SHA-256 To Anonymise Small-Domain Identifiers (<code>Phone, SSN, IPv4</code>)!</b> <em>An RTX 4090 enumerates ALL 4 billion IPv4 addresses or 1 billion SSNs under seconds cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Recall}_{\mathrm{PII}} = \frac{\mathrm{TP}}{\mathrm{TP} + \mathrm{FN}}, \qquad \mathrm{F_\beta} = (1 + \beta^2)\,\frac{P \cdot R}{\beta^2 P + R} \quad (\text{Choose } \beta \ge 2 \text{ Favoring High Recall!})\]</div>
+        <div class="read"><b>Asymmetric PII Redaction Risk Weighting (<code>F2 / F5</code>):</b> missing one exposed bank/SSN token (<code>False Negative</code>) carries vastly higher regulatory risk than redacting one harmless rare product SKU (<code>False Positive</code>)!</div>
+        <div class="eq-say"><b>Maintain Per-Entity Context Tags (<code>&lt;EMAIL_1&gt;</code>, <code>&lt;PERSON_2&gt;</code>) Instead Of Flat <code>[REDACTED]</code>!</b> <em>Typed numbered entity tags preserve multi-turn coreference resolution cleanly for LLM training!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\text{Luhn Valid}(d_0..d_n) \iff \left(\sum \text{doubled\_sum}(d_i)\right) \bmod 10 = 0 \quad (\text{Prunes } \mathbf{90\%}\;\text{False 16-Digit Product ID Matches!})\]</div>
+      <div class="read"><b>Contextual Algorithmic Checksum Validation (<code>Luhn / IBAN Mod-97</code>):</b> slashes noisy false-positive redactions across dense industrial invoices and technical manuals by nearly tenfold without losing real payment cards cleanly!</div>
+      <div class="eq-say"><b>Inject Synthetic Honey-PII Canaries Across Staging Inputs!</b> <em>Embedding known fake canary tokens upfront flags any silent regex regression immediately before raw datasets advance downstream cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Naively Replacing Names With Generic <code>[MASK]</code> Breaks Coreference In Long Dialogues</summary>
+      <div>
+        <p>Consider redacting customer agent chats via flat constant replacements (<code>"Hi [NAME], I checked [NAME]'s transfer to [NAME]"</code>): stripping distinct entity identities destroys pronoun and coreference grammatical coherence completely! Indexing distinct within-document tokens smoothly via session maps (<code>&lt;PERSON_A&gt; sent $50 to &lt;PERSON_B&gt;</code>) erases real personal identity completely while retaining crisp syntactic coherence for LLM pretraining and fine-tuning cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Handling OCR &amp; Image Pixels Containing Exposed Badge/Plate Metadata (<code>Multimodal Redaction</code>)</summary>
+      <div>
+        <p>Text scrubbing alone leaves raw privacy leaks untouched inside street-camera car license plates, patient wristband barcodes, or screenshot UI fields! Running lightweight fast on-premise OCR + YOLO face/plate detectors upfront (<code>Ch. 13.19 / Ch. 20.8</code>) blurring sensitive bounding boxes prior to central cloud ingestion seals multimodal privacy compliance cleanly across vision lakes too.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Distinguish carefully between insecure raw SHA-256 identity hashing and keyed HMAC-SHA256 pseudonymization inside GDPR/HIPAA AI lakes: applying bare un-keyed <code>SHA256(email_address)</code> or <code>SHA256(ssn)</code> allows any insider holding standard rainbow dictionary lists over bounded identifiers (<code>9-digit SSNs hold less than 30 bits entropy!</code>) to crack entire patient lookup tables cleanly inside minutes using cheap consumer GPUs! Encrypting identifiers strictly using hardware-managed Cloud KMS ephemeral pepper keys (<code>HMAC_KMS(id)</code>) coupled with contextual Presidio NER text scrubbers protects cross-session user entity joinability while mathematically resisting precomputed dictionary inversion.</p>
+    </div>
+
+    <div class="prose">
+      <p>Integrate layered structural and unstructured PII defense cleanly prior to downstream feature ingestion or LLM corpus tokenization: run deterministic format + regex pattern scanners (<code>SSN, IBAN, credit Luhn check</code>) strictly alongside context-aware Named-Entity Recognition filters (<code>Presidio NER</code>) before executing hardware KMS keyed HMAC-SHA256 pseudonymization over persistent join keys (<code>destroying raw identity string reversibility cleanly while maintaining joinable entity behavior vectors for fraud/churn modeling</code>)—recording explicit redaction audit receipts cleanly per scrubbed lake partition.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv1" aria-label="PII Redaction precision-recall curve showing high-recall F2 operating sweet spot minimizing missed leaks with checksum filters"></canvas></div><figcaption>Redaction F2 Operating Curve: layered Regex + Luhn + NER reaches 99.6% recall cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv2" aria-label="Log10 brute-force crack time comparison comparing unprotected unsalted SHA-256 phone hashes against KMS keyed HMAC secrets"></canvas></div><figcaption>Hash Security Margin: unsalted small-domain digests fall immediately while keyed HMAC protects links.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s7-mod">Pipeline (0=Regex Only, 1=+Luhn, 2=+NER+HMAC)</label><output id="s7-mod-o"></output></div><input type="range" id="s7-mod" min="0" max="2" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s7-beta">Safety Recall Weight beta</label><output id="s7-beta-o"></output></div><input type="range" id="s7-beta" min="1" max="5" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s7-thr">NER Sensitivity Threshold</label><output id="s7-thr-o"></output></div><input type="range" id="s7-thr" min="0.20" max="0.90" step="0.05" value="0.45"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s7-k1"></div><div class="k">Leak Recall %</div></div>
+          <div class="stat"><div class="v" id="s7-k2"></div><div class="k">False Mask Rate</div></div>
+          <div class="stat"><div class="v" id="s7-k3"></div><div class="k">Weighted F_beta</div></div>
+          <div class="stat"><div class="v" id="s7-k4"></div><div class="k">Domain Link Safe</div></div>
+        </div>
+        <p class="note" id="s7-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 8 -->
+<section class="chap" id="lakehouse-acid-iceberg-compaction">
+  <div class="wrap">
+    <div class="tag">Section 08 &middot; Open Table Formats (Iceberg / Delta), ACID Transactions &amp; Compaction</div>
+    <h2>Open lakehouse ACID metadata: <code>Iceberg / Delta</code>, manifest compaction &amp; Z-order</h2>
+
+
+
+
+    <div class="prose">
+      <p>Storing billions of ML files solely inside bare cloud object folders (<code>s3://bucket/train/year=2026/...</code>) creates horrific consistency nightmares under concurrent production traffic: whenever an ETL streaming job crashes midway through writing a 200-file partition or overwrites existing snapshots concurrently while GPU workers actively start reading, readers silently ingest corrupt half-written partitions or crash on vanished paths (<code>zero atomicity, zero snapshot isolation</code>!). Open Lakehouse Table Formats (<span class="tip" tabindex="0" data-tip="Apache Iceberg and Delta Lake layer lightweight immutable JSON/Avro snapshot manifests over plain cloud Parquet blobs, providing full ACID transactional isolation and time travel."><strong>Apache Iceberg &amp; Delta Lake</strong></span>, Zaharia et al. CIDR 2021) bring relational database ACID guarantees directly onto infinite low-cost object buckets cleanly!</p>
+      <p>Understand how atomic <strong>Optimistic Concurrency Control (<code>OCC</code>)</strong> commits zero-downtime data updates safely onto S3/GCS: writing jobs stage completely new Parquet files and new Avro manifest lists completely cleanly out-of-band without mutating live pointers, then issue ONE single atomic compare-and-swap pointer commit switching <code>v_41 -> v_42</code>! Active PyTorch training workers started under <code>v_41</code> finish scanning stable immutable snapshots peacefully (<code>Snapshot Isolation</code>) completely undisturbed by simultaneous streaming writes cleanly!</p>
+      <p>Yet continuous streaming updates (<code>inserts, small deletes, row updates</code>) over weeks steadily degrade table scan efficiency through <span class="tip" tabindex="0" data-tip="Write Amplification &amp; Delete-File Bloat accumulate tiny streaming deltas and positional Tombstone files in lakehouse manifests, degrading query scanning unless asynchronous background Compaction merges files back into 256 MB blocks."><strong>Compaction Debt &amp; Merge-on-Read Delete Files</strong></span>—requiring scheduled asynchronous background <strong>Bin-Pack Compaction</strong> (<code>rewriting fragments cleanly back into sorted 256 MB blocks</code>) paired safely with expiration grace periods (<code>VACUUM</code> retention &gt;= longest active GPU training run!) cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Commit}_{t \to t+1} = \mathrm{CAS}\big(\text{pointer} \equiv v_t,\;\; v_{t+1}\big) \;\implies\; \text{Zero Torn Reads Across Concurrent Writers!}\]</div>
+        <div class="read"><b>Compare-and-Swap Immutable Lakehouse Snapshot Isolation:</b> decouples multi-gigabyte data staging cleanly from sub-millisecond atomic metadata pointer swaps cleanly!</div>
+        <div class="eq-say"><b>Monitor <code>Snapshot Metadata Bloat</code> On High-Frequency Micro-Commits!</b> <em>Committing every 100 milliseconds builds millions of tiny Iceberg manifest diffs unless batch cadence stays around 1–5 min cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[T_{\mathrm{scan}}^{\mathrm{MoR}} = T_{\mathrm{data}} + T_{\mathrm{merge}}\big(N_{\mathrm{delete\text{-}files}}\big) \;\xrightarrow{\text{Compact + Sort}}\; \mathbf{1\times}\;\text{Pure Sequential Read}\]</div>
+        <div class="read"><b>Merge-on-Read Compaction Tradeoff:</b> fast streaming writes append lightweight delete deltas immediately (<code>low write amplification</code>), while background compaction amortizes read merge stalls cleanly back into dense Parquet files!</div>
+        <div class="eq-say"><b>NEVER Run Aggressive <code>VACUUM / ExpireSnapshots</code> Shorter Than Active Training Job Length!</b> <em>Deleting old unreferenced shard files underneath a running 7-day LLM job crashes training with <code>FileNotFoundException</code> instantaneously!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Prune}(Q_{\mathrm{multidim}}) \approx 1 - \Big(\frac{1}{M_{\mathrm{files}}}\Big)^{1/k} \quad \big(k\text{-dim Z-Ordering beats 1-column sorting across joint predicates!}\big)\]</div>
+      <div class="read"><b>Multidimensional Z-Order Partition Co-Locality Gain:</b> clusters joint temporal and spatial/categorical filtering axes inside single Parquet row groups cleanly without multiplying nested directory folder explosions cleanly!</div>
+      <div class="eq-say"><b>Keep Partition Cardinality Coarse (<code>Day / Region</code>), Not Hyper-Granular (<code>Minute + UserID</code>)!</b> <em>Fine folder partitioning spawns million-file tiny shards starving scanners identically to raw CSV dumps cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why <code>Hidden Partitioning</code> In Iceberg Eliminates Ancient Hive SQL Folder Mistakes</summary>
+      <div>
+        <p>Legacy Hive tables forced analysts to manually add redundant string partition columns (<code>date_str = '2026-06-15'</code>) and write BOTH <code>WHERE event_ts &gt;= ... AND date_str &gt;= ...</code> in every single ML feature query (<code>forgetting date_str silently scanned full multi-year lakes!</code>). Apache Iceberg <strong>Hidden Partitioning</strong> computes partition bounds transparently (<code>day(event_ts)</code>) directly from raw timestamp columns—automatically pruning historical partitions cleanly whenever standard timestamp filters execute without changing user SQL!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Separating Write-Audit-Publish (<code>WAP</code>) Branches Before Promoting Lakehouse Snapshots</summary>
+      <div>
+        <p>Combining lakehouse snapshot branching cleanly with <code>Section 05</code> validation gates creates the gold-standard <strong>Write–Audit–Publish (<code>WAP</code>)</strong> pattern (<code>introduced by Netflix</code>): nightly ETL stages transformed Parquet outputs directly into an isolated non-visible snapshot branch, fires <code>Great Expectations / LSH / PII</code> audit gates across the exact staged rows, and executes ONE fast-forward metadata pointer flip onto <code>main</code> ONLY once every numerical assertion passes cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Calculate operational maintenance physics on open Iceberg / Delta table metadata over long-running AI pipelines: streaming continuous micro-batches every 60 seconds generates over <code>43,000</code> tiny Parquet metadata leaves per month (<code>inflating S3 LIST/HEAD latencies severely across workers</code>). Automating background bin-pack compaction (<code>rewriting 1 MB delta fragments cleanly into sorted Z-Order 256 MB files</code>), paired with retention safety fences holding <code>VACUUM</code> horizons safely beyond active multi-week pretraining runs (<code>plus Write-Audit-Publish staging branches validated ahead of atomic pointer swaps</code>), reconciles live ingestion agility with high-throughput training reads cleanly.</p>
+    </div>
+
+    <div class="prose">
+      <p>Coordinate automated lakehouse maintenance windows safely around active long-running AI pipelines: configure Apache Iceberg / Delta Lake <code>Write-Audit-Publish (WAP)</code> ingest stages committing daily rows strictly onto hidden validation branches verified cleanly ahead of fast atomic main pointer flips—protecting active training workers cleanly from torn half-written Parquet reads! Pair scheduled asynchronous bin-packing compaction (<code>merging bloated 1 MB streaming fragments safely into 256 MB Z-ordered blocks</code>) with conservative <code>VACUUM</code> retention pins extending safely past active 14-day multi-node model runs cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv1" aria-label="Read throughput MB/s degrading slowly under accumulated small streaming delete files until background Compaction restores peak line"></canvas></div><figcaption>Compaction Sawtooth Curve: periodic asynchronous compaction clears small-file &amp; delete bloat cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv2" aria-label="File pruning efficiency comparison between 1D Timestamp Sort vs 2D Z-Order Space-Filling Clustering"></canvas></div><figcaption>Multidimensional Pruning: Z-Ordering accelerates mixed attribute + time analytical filters dramatically.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s8-uncomp">Uncompacted Delta Commits</label><output id="s8-uncomp-o"></output></div><input type="range" id="s8-uncomp" min="0" max="500" step="20" value="180"></div>
+        <div class="ctrl"><div class="top"><label for="s8-zord">Layout (0=Unsorted, 1=1D Sort, 2=2D Z-Order)</label><output id="s8-zord-o"></output></div><input type="range" id="s8-zord" min="0" max="2" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s8-vac">VACUUM Retention (Hours)</label><output id="s8-vac-o"></output></div><input type="range" id="s8-vac" min="1" max="168" step="6" value="72"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s8-k1"></div><div class="k">Read Drag %</div></div>
+          <div class="stat"><div class="v" id="s8-k2"></div><div class="k">Filter Skip Rate</div></div>
+          <div class="stat"><div class="v" id="s8-k3"></div><div class="k">Compact Benefit</div></div>
+          <div class="stat"><div class="v" id="s8-k4"></div><div class="k">Job Safe Window</div></div>
+        </div>
+        <p class="note" id="s8-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 9 -->
+<section class="chap" id="project">
+  <div class="wrap">
+    <div class="tag">Section 09 &middot; Integrated ASOF Leakage &amp; MinHash LSH Deduplication Proof Lab</div>
+    <h2>Project: verify causal <code>ASOF</code> zero-leak joins &amp; <code>MinHash LSH</code> selectivity</h2>
+
+
+
+
+    <div class="prose">
+      <p>Synthesize columnar data engineering, strict causal temporal point-in-time alignment, and sublinear LSH corpus filtering inside one unified diagnostic simulator backed directly by our verified pure-NumPy implementation below! Toggle between naive nearest joins (<code>confirming 49/100 future temporal violations!</code>) and strict binary-search causal ASOF matching (<code>0 leaks cleanly!</code>), adjust MinHash bands <code>(b, r)</code> (<code>default b=20, r=5</code>), and test LSH rejection vs near-clone detection (<code>0.0064 vs 1.0000</code> verified cleanly)!</p>
+    </div>
+
+    <div class="lab">
+      <div class="three">
+        <figure><div class="plot ar-4x3"><canvas id="p-cv1" aria-label="Bar chart contrasting Naive Nearest 49 future leakage occurrences cleanly against exact 0 violations under Causal ASOF joins"></canvas></div><figcaption>Temporal Leakage Audit: Causal ASOF cuts future target peeks from 49% identically down to 0.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv2" aria-label="MinHash LSH selectivity S-curve plotting candidate probabilities at Jaccard J=0.20 (0.0064) and J=0.85 (1.0000)"></canvas></div><figcaption>LSH Band Selectivity: filters unrelated 0.20 noise cleanly while recalling 0.85 clones at 100%.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv3" aria-label="End-to-end Lakehouse ETL throughput gain waterfall combining Parquet pushdown, shard packing, and compaction"></canvas></div><figcaption>Data Pipeline Speedup: unified Parquet + Shards + Compaction delivers massive I/O throughput.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="btns">
+          <button class="btn primary" id="p-run" type="button">Execute Data Engineering Proof</button>
+          <button class="btn" id="p-def" type="button">Reset Worked Benchmark (b=20, r=5, Causal ASOF)</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="p-b">LSH Bands b (20 Worked)</label><output id="p-b-o"></output></div><input type="range" id="p-b" min="4" max="36" step="2" value="20"></div>
+        <div class="ctrl"><div class="top"><label for="p-r">Rows/Band r (5 Worked)</label><output id="p-r-o"></output></div><input type="range" id="p-r" min="2" max="10" step="1" value="5"></div>
+        <div class="ctrl"><div class="top"><label for="p-mod">Temporal Join (0=Naive Nearest, 1=Causal ASOF)</label><output id="p-mod-o"></output></div><input type="range" id="p-mod" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="p-k1"></div><div class="k">ASOF vs Naive Leaks</div></div>
+          <div class="stat"><div class="v" id="p-k2"></div><div class="k">LSH @ J=0.20</div></div>
+          <div class="stat"><div class="v" id="p-k3"></div><div class="k">LSH @ J=0.85</div></div>
+          <div class="stat"><div class="v" id="p-k4"></div><div class="k">Inflection t*</div></div>
+        </div>
+        <p class="note" id="p-say"></p>
+      </div></div>
+    </div>
+
+    <div class="tbl-wrap"><table class="hand" aria-label="Production AI Data Engineering Architecture Matrix &amp; Trade-offs">
+      <thead><tr><th>Data Layer / Primitive</th><th>Primary Systems Role</th><th>Quantified Performance Win</th><th>Common Pipeline Failure &amp; Guard</th></tr></thead>
+      <tbody>
+        <tr><td><code>Parquet + Arrow IPC</code></td><td>Columnar Lake + Zero-Copy Memory</td><td><code>15x–40x</code> I/O drop via pushdown + RLE</td><td>Tiny <code>&lt;1 MB</code> files or UUID dict bloat; target <code>256 MB</code> shards</td></tr>
+        <tr><td><code>Causal Point-in-Time ASOF</code></td><td>Temporal Feature Backfill Joining</td><td>Zero future leakage (<code>0 vs 49%</code> leaks)</td><td>Ignoring bitemporal <code>t_ingest</code> lag; use sorted merge scan</td></tr>
+        <tr><td><code>Kappa Event-Time Streams</code></td><td>Unified Real-Time + Backfill Logic</td><td>Eliminates dual-stack Training-Serving Skew</td><td>Silent idle partitions stalling global Flink watermarks</td></tr>
+        <tr><td><code>MinHash LSH + SemDeDup</code></td><td>Sublinear Web/Corpus Deduplication</td><td><code>0.0064</code> false vs <code>1.0000</code> clone recall</td><td>Snowball bridging over shared boilerplate nav headers</td></tr>
+        <tr><td><code>Iceberg WAP + Compaction</code></td><td>Atomic Snapshot Lake Governance</td><td>Zero torn writes under live training reads</td><td>Running <code>VACUUM</code> shorter than live multi-day training runs</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="prose">
+      <p>Use the architectural selection blueprint summarized above when establishing scalable data engineering foundations ahead of downstream model experimentation: enforce typed Write-Audit-Publish (<code>WAP</code>) ingestion contracts fortified by unit-shift quantile divergence checks, lock every temporal historical join rigidly inside bitemporal causal <code>ASOF</code> bounds cleanly eliminating deceptive offline leakage miracles, purge web/enterprise lakes systematically via thresholded <code>(b, r)</code> LSH signatures paired cleanly against transitive bridge protections and KMS-salted HMAC PII scrubbing, and compile shuffled multimodal epochs cleanly inside contiguous <code>64–256 MB</code> packed shard blocks feeding hungry GPU pipelines without I/O stalls cleanly! Verify our standalone NumPy script below matching exact <strong><code>0</code> ASOF leaks vs <code>49</code> naive leaks</strong> and exact LSH S-curve values (<code>0.0064</code> and <code>1.0000</code>).</p>
+    </div>
+
+    <div class="code-top">
+      <span>Python verification script &middot; Causal Point-in-Time ASOF Join &amp; MinHash LSH S-Curve</span>
+      <button class="btn" id="copy-py" type="button">Copy Python Verification Script</button>
+    </div>
+<pre class="code" id="py-code">
+import numpy as np
+
+def verify_data_engineering():
+    rng = np.random.default_rng(2027)
+    # 1. Causal Point-in-Time ASOF Join vs Naive Nearest-Timestamp Join
+    t_feat = np.sort(rng.uniform(0.0, 100.0, size=200))
+    val_feat = np.sin(t_feat) + 0.1 * rng.normal(size=200)
+    t_query = np.sort(rng.uniform(2.0, 98.0, size=100))
+
+    idx_asof = np.searchsorted(t_feat, t_query, side="right") - 1
+    valid = idx_asof &gt;= 0
+    leaks_asof = int(np.sum(t_feat[idx_asof[valid]] &gt; t_query[valid]))
+
+    idx_near = np.argmin(np.abs(t_feat[:, None] - t_query[None, :]), axis=0)
+    leaks_naive = int(np.sum(t_feat[idx_near] &gt; t_query))
+    assert leaks_asof == 0 and leaks_naive == 49
+
+    # 2. MinHash LSH Selectivity S-Curve (b=20 bands, r=5 rows)
+    s_curve = lambda J, r=5, b=20: 1.0 - (1.0 - J ** r) ** b
+    p_noise, p_clone = s_curve(0.20), s_curve(0.85)
+    assert p_noise &lt; 0.01 and p_clone &gt; 0.99
+    print(f"ASOF Leaks={leaks_asof} vs Naive={leaks_naive} | LSH(0.20-&gt;{p_noise:.4f}, 0.85-&gt;{p_clone:.4f})")
+
+if __name__ == "__main__":
+    verify_data_engineering()
+</pre>
+  </div>
+</section>
+
+<!-- SECTION 10 -->
+<section class="chap" id="summary">
+  <div class="wrap">
+    <div class="tag">Section 10 &middot; Chapter Summary &amp; Authoritative References</div>
+    <h2>Summary, data-engineering checklists &amp; primary literature</h2>
+
+
+
+
+    <div class="prose">
+      <p><strong>Data Engineering for AI</strong> constructs the high-throughput, leak-free, privacy-compliant foundation underlying reliable production MLOps! Leveraging columnar <code>Parquet / Arrow IPC</code> projection and predicate pushdown (<code>shrinking cloud object reads by orders of magnitude cleanly</code>), sealing historical predictions behind causal bitemporal <code>ASOF</code> bounds (<code>zero target leaks vs 49% naive errors!</code>), unifying offline backfills and live telemetry cleanly through Kappa event-time watermarks, clustering massive text/multimodal corpuses via linear-time <code>MinHash LSH (b=20, r=5)</code> (<code>0.0064</code> false rate vs <code>1.0000</code> clone recall) and KMS-salted <code>HMAC</code> scrubbing, packing sequential GPU shards cleanly with sequence document block packing, and guarding open Iceberg/Delta tables via Write–Audit–Publish snapshots guarantees high-quality data flow directly into training. Versioning and cryptographically tracing every mutation across petabyte snapshots launches next inside <a href="../data-versioning-lineage/">Data Versioning and Lineage (Ch. 21.2)</a>!</p>
+      <p>Institutionalize five non-negotiable data engineering standards before shipping machine learning systems to production: audit every feature join against explicit bitemporal <code>(t_event, t_ingest)</code> causality constraints cleanly eliminating offline AUC illusions; compact streaming fragments aggressively into clean <code>128–512 MB</code> Z-ordered Parquet blocks matching long-running training <code>VACUUM</code> retention horizons; gate upstream schema mutations with statistical unit-scale JS alerts paired safely to bounded dead-letter quarantines; pre-shuffle globally before sequential shard packing and pack variable text runs tightly with <code><eos></code> boundaries; and validate <code>PII</code> scrubbing recall via continuously injected synthetic canary tokens cleanly!</p>
+      <p>Pause to recognize a central theme spanning Part XXI right from Chapter 21.1 onward: machine learning model performance ceilings in production are bounded far more tightly by data correctness, causality, and pipeline throughput than esoteric optimizer tweaks cleanly! Clean data engineering multiplies engineering velocity safely across every downstream modeling team simultaneously.</p>
+      <ul>
+        <li><strong>Exploit Columnar Parquet/Arrow Zero-Copy &amp; Z-Order Clustering:</strong> shrink scan egress &amp; serialization overhead 15x–40x!</li>
+        <li><strong>Mandate Causal Bitemporal <code>ASOF</code> Joins Across Historical Logs:</strong> stamp out silent target peeking permanently cleanly!</li>
+        <li><strong>Run Unified Kappa Event-Time Watermarks Across Backfill &amp; Live Inference:</strong> delete dual-codebase training-serving skew!</li>
+        <li><strong>Deduplicate Sublinearly With <code>(b,r)</code> LSH &amp; Scrub With HMAC + Checksums:</strong> save pretraining FLOPs &amp; user privacy!</li>
+        <li><strong>Adopt Open Iceberg/Delta <code>Write-Audit-Publish</code> &amp; <code>128–256 MB</code> Shard Packing:</strong> eradicate GPU data starvation cleanly!</li>
+      </ul>
+    </div>
+    <h3>Authoritative References &amp; Foundational Sources</h3>
+    <ol class="refs">
+      <li>M. Armbrust, A. Ghodsi, R. Xin, and M. Zaharia, &ldquo;Lakehouse: A new generation of open platforms that unify data warehousing and advanced analytics,&rdquo; <em>CIDR</em>, 2021.</li>
+      <li>M. Armbrust, T. Das, L. Sun, B. Yavuz, S. Zhu, et al., &ldquo;Delta Lake: High-performance ACID table storage over cloud object stores,&rdquo; <em>Proceedings of the VLDB Endowment</em>, vol. 13, no. 12, pp. 3411&ndash;3424, 2020.</li>
+      <li>J. Kreps, &ldquo;Questioning the Lambda architecture,&rdquo; <em>O&rsquo;Reilly Radar</em>, July 2014.</li>
+      <li>T. Akidau, R. Bradshaw, C. Chambers, S. Chernyak, R. J. Fern&aacute;ndez-Moctezuma, et al., &ldquo;The dataflow model: A practical approach to balancing correctness, latency, and cost in massive-scale, unbounded, out-of-order data processing,&rdquo; <em>VLDB</em>, vol. 8, no. 12, pp. 1792&ndash;1803, 2015.</li>
+      <li>A. Z. Broder, &ldquo;On the resemblance and containment of documents,&rdquo; <em>IEEE Compression and Complexity of Sequences</em>, pp. 21&ndash;29, 1997.</li>
+      <li>M. S. Charikar, &ldquo;Similarity estimation techniques from rounding algorithms,&rdquo; <em>ACM STOC</em>, pp. 380&ndash;388, 2002.</li>
+      <li>K. Lee, D. Ippolito, A. Nystrom, C. Zhang, D. Eck, C. Callison-Burch, and N. Carlini, &ldquo;Deduplicating training data makes language models better,&rdquo; <em>ACL</em>, pp. 8424&ndash;8445, 2022.</li>
+      <li>S. Kaufman, S. Rosset, C. Perlich, and O. Stitelman, &ldquo;Leakage in data mining: Formulation, detection, and avoidance,&rdquo; <em>ACM TKDD</em>, vol. 6, no. 4, pp. 1&ndash;21, 2012.</li>
+      <li>S. Schelter, D. Lange, P. Schmidt, M. Celikel, F. Biessmann, and A. Grafberger, &ldquo;Automating large-scale data quality verification,&rdquo; <em>PVLDB</em>, vol. 11, no. 12, pp. 1781&ndash;1794, 2018.</li>
+      <li>D. Baylor, E. Breck, H.-T. Cheng, N. Fiedel, et al., &ldquo;TFX: A TensorFlow-based production-scale machine learning platform,&rdquo; <em>ACM SIGKDD</em>, pp. 1387&ndash;1395, 2017.</li>
+      <li>M. Kleppmann, <em>Designing Data-Intensive Applications</em>, O&rsquo;Reilly Media, 2017.</li>
+      <li>Apache Software Foundation, <em>Apache Iceberg &amp; Apache Arrow Format Specifications</em>, ASF Open Documentation, 2024.</li>
+      <li>R. Xin, J. Rosen, M. Zaharia, M. J. Franklin, S. Shenker, and I. Stoica, &ldquo;Spark SQL: Relational data processing in Spark,&rdquo; <em>ACM SIGMOD</em>, pp. 1383&ndash;1394, 2015.</li>
+      <li>A. Abbas, K. Tirumala, D. Simig, S. Ganguli, and A. S. Morcos, &ldquo;SemDeDup: Data-efficient learning at web-scale through semantic deduplication,&rdquo; <em>ICLR Tiny Papers / arXiv:2303.09540</em>, 2023.</li>
+      <li>M. Stonebraker, D. J. Abadi, A. Batkin, X. Chen, et al., &ldquo;C-store: A column-oriented DBMS,&rdquo; <em>VLDB</em>, pp. 553&ndash;564, 2005.</li>
+    </ol>
+    <div class="chap-nav">
+      <a href="../hardware-benchmarking-power-efficiency/">&larr; Previous: Hardware Benchmarking and Power Efficiency (Ch. 20.13)</a>
+      <span>Part XXI &middot; MLOps, LLMOps &amp; Production AI &middot; Chapter 21.1</span>
+      <a href="../data-versioning-lineage/">Next: Data Versioning and Lineage (Ch. 21.2) &rarr;</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="ft">
+  <div class="wrap">
+    <div><strong>Dr. Anubha Parashar</strong> &middot; AI Interactive Lecture Book &middot; Ch. 21.1 Data Engineering for AI</div>
+    <div><a href="../">&uarr; Full Curriculum Index</a></div>
+  </div>
+</footer>
+
+<nav class="lx" aria-label="Chapter quick index">
+  <a href="#columnar-parquet-arrow-pushdown"><i>01</i>Columnar Formats</a>
+  <a href="#point-in-time-asof-temporal-joins"><i>02</i>ASOF Leakage Joins</a>
+  <a href="#kappa-lambda-streaming-watermarks"><i>03</i>Streaming &amp; Watermarks</a>
+  <a href="#minhash-lsh-simhash-deduplication"><i>04</i>LSH Deduplication</a>
+  <a href="#schema-contracts-validation-gates"><i>05</i>Schema Contracts</a>
+  <a href="#sharded-dataloaders-gpu-starvation"><i>06</i>Distributed Shards</a>
+  <a href="#pii-scrubbing-redaction-hygiene"><i>07</i>PII &amp; Redaction</a>
+  <a href="#lakehouse-acid-iceberg-compaction"><i>08</i>Lakehouse &amp; Compaction</a>
+  <a href="#project"><i>09</i>Data Lab</a>
+  <a href="#summary"><i>10</i>Summary</a>
+</nav>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const C = { bg: '#ffffff', fg: '#16202A', muted: '#586572', line: '#D6DCE1', soft: '#E8ECEF', ink: '#2747C9', lda: '#166534', cA: '#0F8278', cB: '#CF7F12', cC: '#BE2F48', purple: '#7848A4' };
+  const DPR = () => Math.min(2, window.devicePixelRatio || 1);
+  function prep(id) {
+    const cv = document.getElementById(id); if (!cv) return null;
+    const rc = cv.getBoundingClientRect(), d = DPR();
+    const w = Math.max(280, Math.round(rc.width || cv.parentElement?.clientWidth || 640));
+    const h = Math.max(190, Math.round(rc.height || w * 0.625));
+    if (cv.width !== w * d || cv.height !== h * d) { cv.width = w * d; cv.height = h * d; }
+    const ctx = cv.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || C.bg;
+    ctx.fillRect(0, 0, w, h);
+    return { ctx, w, h };
+  }
+  function grid(ctx, p, x0, x1, y0, y1, xl, yl, ny = 4) {
+    const { l, r, t, b } = p;
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1;
+    for (let i = 0; i <= ny; i++) {
+      const yy = t + (b - t) * (i / ny);
+      ctx.beginPath(); ctx.moveTo(l, yy); ctx.lineTo(r, yy); ctx.stroke();
+      const val = y1 - (y1 - y0) * (i / ny);
+      ctx.fillStyle = C.muted; ctx.font = '10px "IBM Plex Mono", monospace'; ctx.textAlign = 'right';
+      ctx.fillText(Math.abs(val) >= 100 ? val.toFixed(0) : val.toFixed(2), l - 6, yy + 3.5);
+    }
+    ctx.beginPath(); ctx.moveTo(l, t); ctx.lineTo(l, b); ctx.lineTo(r, b); ctx.strokeStyle = C.muted; ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10.5px "IBM Plex Sans", sans-serif'; ctx.textAlign = 'right'; ctx.fillText(xl, r, b + 20);
+    ctx.textAlign = 'left'; ctx.fillText(yl, l + 4, t - 6);
+  }
+  const mapX = (x, x0, x1, p) => p.l + ((x - x0) / (x1 - x0 || 1)) * (p.r - p.l);
+  const mapY = (y, y0, y1, p) => p.b - ((y - y0) / (y1 - y0 || 1)) * (p.b - p.t);
+
+
+  const K = { pri: '#1765a3', sec: '#0f766e', warn: '#b45309', acc: '#b91c1c', mut: '#64748b', gri: '#d8e0eb', dark: '#0f172a' };
+  const el = id => document.getElementById(id);
+  function seg(cvId, fn) {
+    const btns = $$('#top .seg button');
+    const st = { value: btns[0] ? btns[0].dataset.hm : '' };
+    btns.forEach(b => b.addEventListener('click', () => {
+      btns.forEach(z => z.classList.remove('active'));
+      b.classList.add('active');
+      st.value = b.dataset.hm;
+      fn(st.value);
+    }));
+    const hStep = el('hero-step');
+    if (hStep && btns.length) hStep.addEventListener('click', () => {
+      const idx = (btns.findIndex(b => b.classList.contains('active')) + 1) % btns.length;
+      btns[idx].click();
+    });
+    return st;
+  }
+
+  function drawAxes(ctx, w, h, pad, xl, yl) {
+    ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(pad, pad); ctx.lineTo(pad, h - pad); ctx.lineTo(w - pad, h - pad); ctx.stroke();
+    ctx.fillStyle = K.mut; ctx.font = '11px Inter, sans-serif'; ctx.textAlign = 'center';
+    if (xl) ctx.fillText(xl, w / 2, h - 8);
+    if (yl) { ctx.save(); ctx.translate(14, h / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(yl, 0, 0); ctx.restore(); }
+  }
+
+  const lshP = (J, r, b) => 1 - Math.pow(1 - Math.pow(J, r), b);
+
+  function renderHero(mode) {
+    const { ctx, w, h } = prep('hero-cv'); ctx.clearRect(0, 0, w, h);
+    const pad = 42, pw = w - 2 * pad, ph = h - 2 * pad;
+    drawAxes(ctx, w, h, pad, mode === 'lsh' ? 'Document Jaccard Similarity J' : (mode === 'col' ? 'Storage Engineering Pass' : 'Join Matching Policy'), mode === 'lsh' ? 'Candidate Collision Prob' : (mode === 'col' ? 'Scan Volume %' : 'Future Leak Count'));
+    if (mode === 'asof' || !mode) {
+      [['Naive Nearest (49 Leaks)', 0.92, K.acc], ['Unchecked Lag (18)', 0.35, K.warn], ['Causal ASOF (0 Leaks!)', 0.04, K.sec]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 5.2, x = pad + 26 + idx * (pw / 3.1), bh = v * ph;
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 9.5px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm, x + bw / 2, h - pad - bh - 6);
+      });
+    } else if (mode === 'lsh') {
+      ctx.strokeStyle = K.sec; ctx.lineWidth = 2.5; ctx.beginPath();
+      for (let i = 0; i <= 40; i++) { const j = i / 40, y = h - pad - lshP(j, 5, 20) * ph, x = pad + j * pw; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+      ctx.stroke();
+      ctx.fillStyle = K.dark; ctx.font = 'bold 10px Inter,sans-serif'; ctx.textAlign = 'left'; ctx.fillText('b=20, r=5 Inflection t*=0.55', pad + 14, pad + 20);
+    } else {
+      [['Raw JSON 100%', 1.0, K.acc], ['Proj (4/64)', 0.14, K.warn], ['Parquet Pushdown', 0.04, K.sec]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 5.2, x = pad + 26 + idx * (pw / 3.1), bh = v * ph;
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 9.5px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm, x + bw / 2, h - pad - bh - 6);
+      });
+    }
+  }
+  const heroSeg = seg('hero-cv', renderHero);
+
+  function updS1() {
+    const cols = +el('s1-cols').value, skp = +el('s1-skip').value / 100, sz = +el('s1-sz').value;
+    el('s1-cols-o').value = cols + '/64 col'; el('s1-skip-o').value = (skp * 100).toFixed(0) + '% Skip'; el('s1-sz-o').value = sz + ' MB';
+    const rawRatio = (cols / 64) * (1 - skp) * 0.28, gbPerTb = rawRatio * 1000, drop = 1 / rawRatio;
+    const wire = ((sz / 450) / (0.04 + sz / 450)) * 100;
+    el('s1-k1').textContent = drop.toFixed(1) + 'x'; el('s1-k2').textContent = gbPerTb.toFixed(1) + ' GB'; el('s1-k3').textContent = wire.toFixed(0) + '%'; el('s1-k4').textContent = (drop * (wire / 100)).toFixed(1) + 'x';
+    el('s1-say').textContent = 'Reading ' + cols + '/64 columns with ' + (skp * 100).toFixed(0) + '% predicate skip shrinks 1 TB scans down to ' + gbPerTb.toFixed(1) + ' GB (' + drop.toFixed(1) + 'x I/O savings; wire util ' + wire.toFixed(0) + '%)!';
+
+    const pad = 34;
+    const c1 = prep('s1-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Parquet Shard Size (1..512 MB)', 'Wire Util %');
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let s = 1; s <= 512; s += 16) { const w2 = (s / 450) / (0.04 + s / 450), x = pad + (s / 512) * pw, y = c1.h - pad - w2 * ph; s === 1 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+
+    const c2 = prep('s1-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Scan Compression Stages', 'GB / TB');
+    [['Raw', 1000, K.acc], ['Col Proj', 1000 * (cols / 64), K.warn], ['+Pushdown+RLE', gbPerTb, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 5, x = pad + 18 + idx * (pw2 / 3.1), bh = Math.max(4, (v / 1050) * ph2);
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(0), x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS2() {
+    const mod = +el('s2-mod').value, lag = +el('s2-lag').value, ttl = +el('s2-ttl').value;
+    el('s2-mod-o').value = mod ? 'Causal ASOF' : 'Naive Nearest'; el('s2-lag-o').value = lag + 'm Lag'; el('s2-ttl-o').value = ttl + 'm TTL';
+    const leakPct = mod === 0 ? 49 : (lag > 0 ? Math.min(25, lag * 0.45) : 0);
+    const offAuc = Math.min(0.98, 0.84 + leakPct * 0.0028), liveAuc = Math.max(0.54, 0.84 - leakPct * 0.0055);
+    el('s2-k1').textContent = (mod === 0 ? '49%' : '0% Strict'); el('s2-k2').textContent = lag + 'm Skew'; el('s2-k3').textContent = offAuc.toFixed(3); el('s2-k4').textContent = liveAuc.toFixed(3);
+    el('s2-say').textContent = (mod ? 'Causal ASOF guarantees 0 future timestamp violations! (' + lag + 'm ingest lag needs bitemporal guard)' : 'Naive Nearest leaks 49/100 future features -> deceptive ' + offAuc.toFixed(3) + ' offline collapses to ' + liveAuc.toFixed(3) + '!');
+
+    const pad = 34;
+    const c1 = prep('s2-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Feature Join Method', 'Future Leak %');
+    [['Naive Nearest', 49, K.acc], ['Unchecked Lag', lag * 0.4, K.warn], ['Bitemporal ASOF', 0, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 5, x = pad + 18 + idx * (pw / 3.1), bh = Math.max(4, (v / 55) * ph);
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9.5px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v.toFixed(0) + '%', x + bw / 2, c1.h - pad - bh - 5);
+    });
+
+    const c2 = prep('s2-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Offline Validation vs Live Serving', 'AUC Score');
+    [['Offline Est', offAuc, K.pri], ['Live Reality', liveAuc, mod && lag === 0 ? K.sec : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4, x = pad + 32 + idx * (pw2 / 2.2), bh = Math.max(4, ((v - 0.5) / 0.5) * ph2);
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(2), x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS3() {
+    const del = +el('s3-del').value, rt = +el('s3-rate').value, acc = +el('s3-acc').value;
+    el('s3-del-o').value = del + 's Grace'; el('s3-rate-o').value = rt + ' k/s'; el('s3-acc-o').value = acc ? 'Sketch Accum' : 'Raw Lists';
+    const cap = Math.min(99.9, 100 * (1 - Math.exp(-del / 5.5))), memGB = acc ? rt * 0.045 : rt * (del / 60) * 0.95;
+    const bp = memGB > 16 ? 'High RocksDB Disk' : 'Low Clean Heap';
+    el('s3-k1').textContent = cap.toFixed(1) + '%'; el('s3-k2').textContent = (del + 0.5).toFixed(1) + ' s'; el('s3-k3').textContent = memGB.toFixed(1) + ' GB'; el('s3-k4').textContent = bp;
+    el('s3-say').textContent = 'Watermark delay ' + del + 's captures ' + cap.toFixed(1) + '% packet arrivals; ' + (acc ? 'incremental accumulators hold state compact at ' + memGB.toFixed(1) + ' GB!' : 'raw event storage swells state to ' + memGB.toFixed(1) + ' GB!');
+
+    const pad = 34;
+    const c1 = prep('s3-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Grace Horizon delta (1..60s)', 'Capture %');
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let d = 1; d <= 60; d += 2) { const cp = 1 - Math.exp(-d / 5.5), x = pad + ((d - 1) / 59) * pw, y = c1.h - pad - cp * ph; d === 1 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+
+    const c2 = prep('s3-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'State Method', 'GB RAM');
+    [['Raw Window List', Math.min(90, rt * (del / 60) * 0.95), K.acc], ['Incremental Sketch', rt * 0.045, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4, x = pad + 32 + idx * (pw2 / 2.2), bh = Math.max(4, Math.min(1, v / 90) * ph2);
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(1), x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS4() {
+    const b = +el('s4-b').value, r = +el('s4-r').value, J = +el('s4-j').value;
+    el('s4-b-o').value = 'b=' + b + ' bands'; el('s4-r-o').value = 'r=' + r + ' rows'; el('s4-j-o').value = 'J=' + J.toFixed(2);
+    const tot = b * r, tStar = Math.pow(1 / b, 1 / r), pColl = lshP(J, r, b), verd = pColl >= 0.5 ? 'CANDIDATE CLONE' : 'SKIPPED SAFE';
+    el('s4-k1').textContent = tot + ' sigs'; el('s4-k2').textContent = tStar.toFixed(3); el('s4-k3').textContent = pColl.toFixed(4); el('s4-k4').textContent = verd;
+    el('s4-say').textContent = 'b=' + b + ', r=' + r + ' (' + tot + ' hashes, inflection t*=' + tStar.toFixed(3) + '): J=' + J.toFixed(2) + ' triggers match prob ' + pColl.toFixed(4) + ' -> ' + verd + '!';
+
+    const pad = 34;
+    const c1 = prep('s4-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Jaccard Similarity J (0..1)', 'Collision Prob');
+    c1.ctx.strokeStyle = K.pri; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let i = 0; i <= 40; i++) { const jj = i / 40, x = pad + jj * pw, y = c1.h - pad - lshP(jj, r, b) * ph; i ? c1.ctx.lineTo(x, y) : c1.ctx.moveTo(x, y); }
+    c1.ctx.stroke();
+    c1.ctx.fillStyle = K.acc; c1.ctx.beginPath(); c1.ctx.arc(pad + J * pw, c1.h - pad - pColl * ph, 5, 0, Math.PI * 2); c1.ctx.fill();
+
+    const c2 = prep('s4-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Algorithmic Complexity', 'Rel Hours');
+    [['O(N^2) Brute', 1.0, K.acc], ['O(N*b) Banded LSH', 0.04 + b * 0.004, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4, x = pad + 32 + idx * (pw2 / 2.2), bh = v * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm, x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS5() {
+    const nl = +el('s5-null').value, sc = +el('s5-scale').value, tol = +el('s5-tol').value;
+    el('s5-null-o').value = nl.toFixed(1) + '%'; el('s5-scale-o').value = sc + 'x Shift'; el('s5-tol-o').value = tol.toFixed(1) + '% Cap';
+    const js = Math.min(0.69, 0.02 + Math.log10(sc) * 0.34), unitFail = js > 0.15, rateFail = nl > tol;
+    const status = unitFail ? 'UNIT SHIFT HALT!' : (rateFail ? 'NULL SURGE HALT!' : (nl > 0 ? 'Row Quarantine OK' : '100% Clean'));
+    const kept = (unitFail || rateFail) ? 0 : (100 - nl);
+    el('s5-k1').textContent = js.toFixed(3); el('s5-k2').textContent = status; el('s5-k3').textContent = kept.toFixed(1) + '%'; el('s5-k4').textContent = (unitFail || rateFail) ? 'BLOCKED' : 'PUBLISHED';
+    el('s5-say').textContent = 'Scale ' + sc + 'x induces JS=' + js.toFixed(3) + '; missing ' + nl.toFixed(1) + '% vs cap ' + tol.toFixed(1) + '% -> ' + status + '!';
+
+    const pad = 34;
+    const c1 = prep('s5-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Silent Unit Shift Factor (1..100x)', 'JS Score');
+    c1.ctx.strokeStyle = K.warn; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let i = 0; i <= 25; i++) { const s = 1 + (i / 25) * 99, jv = Math.min(0.69, 0.02 + Math.log10(s) * 0.34), x = pad + (i / 25) * pw, y = c1.h - pad - (jv / 0.72) * ph; i ? c1.ctx.lineTo(x, y) : c1.ctx.moveTo(x, y); }
+    c1.ctx.stroke();
+    c1.ctx.fillStyle = unitFail ? K.acc : K.sec; c1.ctx.beginPath(); c1.ctx.arc(pad + ((sc - 1) / 99) * pw, c1.h - pad - (js / 0.72) * ph, 5, 0, Math.PI * 2); c1.ctx.fill();
+
+    const c2 = prep('s5-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Corrupt Rate vs Abort Threshold', '% Rate');
+    [['Observed Bad', nl, nl > tol ? K.acc : K.warn], ['Max Abort Cap', tol, K.pri]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4, x = pad + 32 + idx * (pw2 / 2.2), bh = Math.max(4, (v / 5.5) * ph2);
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(1) + '%', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS6() {
+    const shd = +el('s6-shd').value, w = +el('s6-w').value, pk = +el('s6-pack').value;
+    el('s6-shd-o').value = shd ? '256MB Shards' : 'Loose Files'; el('s6-w-o').value = w + ' Workers'; el('s6-pack-o').value = pk ? 'Block Packed' : '4K Zero Pad';
+    const gbs = shd ? Math.min(8.5, 1.4 * w) : Math.min(1.1, 0.08 * w);
+    const gpuUtil = Math.min(97, (gbs / 4.2) * 85), waste = pk ? 3 : 78, eff = gpuUtil * (1 - waste / 100);
+    el('s6-k1').textContent = gbs.toFixed(2) + ' GB/s'; el('s6-k2').textContent = gpuUtil.toFixed(0) + '%'; el('s6-k3').textContent = waste + '%'; el('s6-k4').textContent = (eff * 1.4).toFixed(0) + 'k tok/s';
+    el('s6-say').textContent = (shd ? 'Sequential 256MB shards feed ' + gbs.toFixed(1) + ' GB/s (' + gpuUtil.toFixed(0) + '% GPU util); ' : 'Loose metadata chokes ingestion down to ' + gbs.toFixed(2) + ' GB/s; ') + (pk ? 'block packing trims waste to 3%!' : 'naive padding wastes 78% MACs!');
+
+    const pad = 34;
+    const c1 = prep('s6-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Worker Prefetch Scaling', 'GPU Core Util %');
+    [['Loose S3 Files', Math.min(97, (0.08 * w / 4.2) * 85), K.acc], ['Packed Sequential Shards', Math.min(97, (1.4 * w / 4.2) * 85), K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4, x = pad + 32 + idx * (pw / 2.2), bh = (v / 100) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9.5px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v.toFixed(0) + '%', x + bw / 2, c1.h - pad - bh - 5);
+    });
+
+    const c2 = prep('s6-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Sequence Batching', 'Active Token %');
+    [['Static Max Padding', 22, K.acc], ['Packed Document Mask', 97, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4, x = pad + 32 + idx * (pw2 / 2.2), bh = (v / 100) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v + '%', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS7() {
+    const md = +el('s7-mod').value, bt = +el('s7-beta').value, thr = +el('s7-thr').value;
+    el('s7-mod-o').value = ['Regex Only', 'Regex+Luhn', 'Regex+Luhn+NER+HMAC'][md]; el('s7-beta-o').value = 'F_' + bt; el('s7-thr-o').value = 'p=' + thr.toFixed(2);
+    const rec = Math.min(99.8, (md === 0 ? 74 : (md === 1 ? 82 : 98.5 - (thr - 0.2) * 8))), fpr = md === 0 ? 4.8 : (md === 1 ? 0.5 : Math.max(0.2, 2.2 * (1 - thr)));
+    const prec = 100 - fpr, fBeta = ((1 + bt * bt) * (prec * rec)) / (bt * bt * prec + rec);
+    el('s7-k1').textContent = rec.toFixed(1) + '%'; el('s7-k2').textContent = fpr.toFixed(1) + '%'; el('s7-k3').textContent = fBeta.toFixed(1); el('s7-k4').textContent = md === 2 ? 'HMAC KMS Safe' : 'Weak Exposed!';
+    el('s7-say').textContent = (md === 2 ? 'Layered Regex+Luhn+NER+HMAC captures ' + rec.toFixed(1) + '% leaks with ' + fpr.toFixed(1) + '% false masks (F_' + bt + '=' + fBeta.toFixed(1) + ')!' : 'Regex misses unstructured names cleanly leaving leaks open!');
+
+    const pad = 34;
+    const c1 = prep('s7-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Scrubber Tier', 'PII Leak Recall %');
+    [['Regex', 74, K.acc], ['+Luhn Valid', 82, K.warn], ['+NER+HMAC', rec, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 5, x = pad + 18 + idx * (pw / 3.1), bh = (v / 100) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v.toFixed(0) + '%', x + bw / 2, c1.h - pad - bh - 5);
+    });
+
+    const c2 = prep('s7-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Pseudonym Defence', 'Crack Resistance');
+    [['Unsalted SHA256', 0.08, K.acc], ['Keyed HMAC KMS', 0.96, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4, x = pad + 32 + idx * (pw2 / 2.2), bh = v * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm, x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS8() {
+    const unc = +el('s8-uncomp').value, zo = +el('s8-zord').value, vac = +el('s8-vac').value;
+    el('s8-uncomp-o').value = unc + ' commits'; el('s8-zord-o').value = ['Unsorted', '1D Sort', '2D Z-Order'][zo]; el('s8-vac-o').value = vac + 'h Retain';
+    const drag = Math.min(78, unc * 0.14), skp = zo === 0 ? 10 : (zo === 1 ? 58 : 88), safe = vac >= 48 ? 'Safe 7-Day Jobs' : 'Crash Hazard!';
+    el('s8-k1').textContent = drag.toFixed(0) + '%'; el('s8-k2').textContent = skp + '% Skip'; el('s8-k3').textContent = (100 / Math.max(22, 100 - drag)).toFixed(2) + 'x'; el('s8-k4').textContent = safe;
+    el('s8-say').textContent = unc + ' uncompacted delta commits add ' + drag.toFixed(0) + '% merge overhead; 2D Z-Order skips ' + skp + '% cold files (' + safe + ' at ' + vac + 'h VACUUM)!';
+
+    const pad = 34;
+    const c1 = prep('s8-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Delta Commits (0..500)', 'Net Read Speed %');
+    c1.ctx.strokeStyle = K.acc; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let u = 0; u <= 500; u += 25) { const sp = Math.max(22, 100 - u * 0.14), x = pad + (u / 500) * pw, y = c1.h - pad - (sp / 100) * ph; u === 0 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+
+    const c2 = prep('s8-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Clustering Mode', 'Files Skipped %');
+    [['Unsorted', 10, K.acc], ['1D Timestamp', 58, K.warn], ['2D Z-Order', 88, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 5, x = pad + 18 + idx * (pw2 / 3.1), bh = (v / 100) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v + '%', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updProj() {
+    const b = +el('p-b').value, r = +el('p-r').value, md = +el('p-mod').value;
+    el('p-b-o').value = 'b=' + b; el('p-r-o').value = 'r=' + r; el('p-mod-o').value = md ? 'Causal ASOF' : 'Naive Nearest';
+    const pLow = lshP(0.20, r, b), pHi = lshP(0.85, r, b), tS = Math.pow(1 / b, 1 / r);
+    el('p-k1').textContent = (md ? '0 vs 49!' : '49 Leaks!'); el('p-k2').textContent = pLow.toFixed(4); el('p-k3').textContent = pHi.toFixed(4); el('p-k4').textContent = tS.toFixed(3);
+    el('p-say').textContent = 'Worked Verification: Causal ASOF Leaks=0 vs Naive=49 | MinHash(b=' + b + ', r=' + r + ') P(0.20)=' + pLow.toFixed(4) + ', P(0.85)=' + pHi.toFixed(4) + '!';
+
+    const pad = 34;
+    const p1 = prep('p-cv1'); p1.ctx.clearRect(0, 0, p1.w, p1.h);
+    const pw1 = p1.w - 2 * pad, ph1 = p1.h - 2 * pad; drawAxes(p1.ctx, p1.w, p1.h, pad, 'Temporal Alignment', 'Future Leaks (/100)');
+    [['Naive Nearest (49)', 49, K.acc], ['Causal ASOF (0)', 0, K.sec]].forEach(([nm, v, c], idx) => {
+      const bw1 = pw1 / 4, x = pad + 24 + idx * (pw1 / 2.2), bh = Math.max(4, (v / 55) * ph1);
+      p1.ctx.fillStyle = c; p1.ctx.fillRect(x, p1.h - pad - bh, bw1, bh);
+      p1.ctx.fillStyle = K.dark; p1.ctx.font = 'bold 9.5px Inter,sans-serif'; p1.ctx.textAlign = 'center'; p1.ctx.fillText(nm, x + bw1 / 2, p1.h - pad - bh - 5);
+    });
+
+    const p2 = prep('p-cv2'); p2.ctx.clearRect(0, 0, p2.w, p2.h);
+    const pw2 = p2.w - 2 * pad, ph2 = p2.h - 2 * pad; drawAxes(p2.ctx, p2.w, p2.h, pad, 'Jaccard J (0..1)', 'Match Prob');
+    p2.ctx.strokeStyle = K.sec; p2.ctx.lineWidth = 2.2; p2.ctx.beginPath();
+    for (let i = 0; i <= 30; i++) { const jj = i / 30, x = pad + jj * pw2, y = p2.h - pad - lshP(jj, r, b) * ph2; i ? p2.ctx.lineTo(x, y) : p2.ctx.moveTo(x, y); }
+    p2.ctx.stroke();
+
+    const p3 = prep('p-cv3'); p3.ctx.clearRect(0, 0, p3.w, p3.h);
+    const pw3 = p3.w - 2 * pad, ph3 = p3.h - 2 * pad; drawAxes(p3.ctx, p3.w, p3.h, pad, 'Lake Stack', 'Throughput Rel');
+    [['Loose JSON', 0.08, K.acc], ['Parquet+Shards', 0.96, K.sec]].forEach(([nm, v, c], idx) => {
+      const bw3 = pw3 / 4, x = pad + 24 + idx * (pw3 / 2.2), bh = v * ph3;
+      p3.ctx.fillStyle = c; p3.ctx.fillRect(x, p3.h - pad - bh, bw3, bh);
+      p3.ctx.fillStyle = K.dark; p3.ctx.font = 'bold 9.5px Inter,sans-serif'; p3.ctx.textAlign = 'center'; p3.ctx.fillText(nm, x + bw3 / 2, p3.h - pad - bh - 5);
+    });
+  }
+
+  [
+    [['s1-cols','s1-skip','s1-sz'], updS1], [['s2-mod','s2-lag','s2-ttl'], updS2], [['s3-del','s3-rate','s3-acc'], updS3],
+    [['s4-b','s4-r','s4-j'], updS4], [['s5-null','s5-scale','s5-tol'], updS5], [['s6-shd','s6-w','s6-pack'], updS6],
+    [['s7-mod','s7-beta','s7-thr'], updS7], [['s8-uncomp','s8-zord','s8-vac'], updS8], [['p-b','p-r','p-mod'], updProj]
+  ].forEach(([ids, fn]) => ids.forEach(i => el(i).addEventListener('input', fn)));
+
+  el('p-run').addEventListener('click', updProj);
+  el('p-def').addEventListener('click', () => { el('p-b').value = 20; el('p-r').value = 5; el('p-mod').value = 1; updProj(); });
+
+  function drawAll() {
+    renderHero(heroSeg.value);
+    updS1(); updS2(); updS3(); updS4(); updS5(); updS6(); updS7(); updS8(); updProj();
+  }
+
+
+  $('#copy-py').addEventListener('click', () => { try { navigator.clipboard?.writeText($('#py-code').textContent)?.catch(() => {}); } catch {} });
+  const secs = [...document.querySelectorAll('section.chap')];
+  const obs = new IntersectionObserver(es => {
+    for (const e of es) if (e.isIntersecting) {
+      const id = e.target.id;
+      $$('#navlinks a, .lx a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + id));
+    }
+  }, { rootMargin: '-45% 0px -45% 0px' });
+  secs.forEach(s => obs.observe(s));
+  window.addEventListener('scroll', () => {
+    const h = document.documentElement.scrollHeight - window.innerHeight;
+    $('#progress').style.width = (h > 0 ? Math.min(100, (window.scrollY / h) * 100) : 0) + '%';
+  }, { passive: true });
+  window.addEventListener('resize', drawAll);
+  drawAll();
+})();
+</script>
+</body>
+</html>

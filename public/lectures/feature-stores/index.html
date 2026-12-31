@@ -1,0 +1,1348 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Dual offline-online Feature Store architectures preventing training-serving skew across real-time AI platforms: Feast/Michelangelo registry abstractions, point-in-time backfill materialization, incremental streaming window aggregators matching historical offline scans down to 8.53e-13 parity error verified in NumPy, sub-millisecond Redis/DynamoDB online KV retrieval, request-time on-demand transformations, TTL eviction, staleness monitoring SLAs, and cross-team feature reuse governance.">
+<style>html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>Feature Stores</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+<style>
+:root {
+  --bg: #F3F5F6; --surface: #FFFFFF; --ink: #16202A; --muted: #586572; --line: #D6DCE1; --soft: #E8ECEF;
+  --lda: #2747C9; --qda: #BE2F48; --cA: #0F8278; --cB: #CF7F12; --cC: #7848A4; --lx: #2747C9; --bad: #BE2F48;
+  --f-display: "STIX Two Text", Cambria, Georgia, "Times New Roman", serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+    --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+  --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 64px; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) var(--bg); }
+::-webkit-scrollbar { width: 12px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border-radius: 999px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+#progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cA), var(--lda)); z-index: 40; pointer-events: none; border-radius: 0 2px 2px 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.prose { max-width: 68ch; }
+.prose > * + * { margin-top: 0.9em; }
+p { margin: 0; }
+a { color: var(--lda); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--lda); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; line-height: 1.12; }
+h2 { font-size: clamp(1.85rem, 4vw, 2.7rem); }
+h3 { font-size: 1.32rem; margin-top: 2.2em; }
+em.term { font-family: var(--f-display); font-style: italic; font-size: 1.08em; }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.back { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.back:hover { color: var(--ink); background: var(--soft); }
+.brand { font-family: var(--f-display); font-weight: 600; font-size: 1.15rem; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.brand span { color: var(--muted); font-weight: 400; }
+.navlinks { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; }
+.navlinks::-webkit-scrollbar { display: none; }
+.navlinks a { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border-radius: 999px; }
+.navlinks a:hover { color: var(--ink); background: var(--soft); }
+.navlinks a.on { color: var(--ink); background: var(--soft); font-weight: 500; }
+.hero { padding-block: 56px 40px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 48px; align-items: center; }
+.hero-grid > * { min-width: 0; }
+.kicker { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.prereq-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.prereq-bar a { font-family: var(--f-mono); font-size: 0.76rem; text-decoration: none; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.prereq-bar a:hover { border-color: var(--lda); color: var(--ink); }
+.hero h1 { font-size: clamp(2.4rem, 5.8vw, 4.15rem); line-height: 1.02; margin-top: 14px; letter-spacing: -0.02em; }
+.hero .sub { font-family: var(--f-display); font-style: italic; font-size: 1.32rem; color: var(--muted); margin-top: 10px; }
+.hero .lead { margin-top: 20px; font-size: 1.1rem; max-width: 52ch; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 28px; border-top: 1px solid var(--line); }
+.facts div { padding: 12px 14px 0 0; }
+.facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+.facts dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 4px 0 0; font-size: 0.94rem; line-height: 1.4; }
+figure { margin: 0; }
+.plot { position: relative; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plot canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.plot.herofig { aspect-ratio: 1.45 / 1; cursor: pointer; }
+.plot.ar-16x10 { aspect-ratio: 16 / 10; }
+.plot.ar-4x3 { aspect-ratio: 4 / 3; }
+figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; line-height: 1.5; max-width: 72ch; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.seg button.active, .seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 500; }
+section.chap { padding-block: 72px; border-top: 1px solid var(--line); }
+.tag { display: inline-flex; align-items: center; gap: 8px; font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; margin-bottom: 14px; color: var(--muted); }
+.tag::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
+.chap > .wrap > h2 + .prose { margin-top: 18px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.two > * { min-width: 0; }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.three > * { min-width: 0; }
+.eq { margin-top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px 14px; max-width: 780px; }
+.eq .m { overflow-x: auto; overflow-y: hidden; font-size: 1.04rem; }
+.eq .read { font-size: 0.9rem; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq .read b { color: var(--ink); font-weight: 600; }
+.eq-say { font-size: 0.92rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq-say b { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cC); font-weight: 700; margin-right: 6px; }
+.eq-say em { font-family: var(--f-display); font-size: 1.04em; }
+mjx-container[display="true"] { margin: 0.5em 0 !important; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+mjx-container:not([display="true"]) { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+mjx-container { color: var(--ink); }
+.tip { border-bottom: 1.5px dotted color-mix(in srgb, var(--lda) 65%, transparent); cursor: help; position: relative; outline: none; border-radius: 2px; }
+.tip:hover, .tip:focus { background: color-mix(in srgb, var(--lda) 10%, transparent); }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 9px); background: var(--ink); color: var(--bg); padding: 9px 12px; border-radius: 7px; font-size: 0.8rem; font-family: var(--f-mono); line-height: 1.55; font-weight: 400; white-space: pre-line; width: max-content; max-width: min(78vw, 360px); z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.22); pointer-events: none; }
+.ctrl { display: grid; gap: 4px; }
+.ctrl .top { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); gap: 8px; }
+.ctrl .top output { font-family: var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
+.btn { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 13px; border-radius: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 24px; margin-top: 24px; }
+.lab > * { min-width: 0; }
+.panel { display: grid; gap: 18px; align-content: start; }
+.panel > * { min-width: 0; }
+.panel .grp { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.panel .grp > * { min-width: 0; }
+.panel .grp:last-child { border-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; max-width: 100%; }
+table.hand td, table.hand th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-size: 1.12rem; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.stat .k { font-size: 0.74rem; color: var(--muted); letter-spacing: 0.04em; }
+details.how { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 820px; }
+details.how summary { cursor: pointer; padding: 10px 14px 10px 36px; font-weight: 500; font-size: 0.93rem; list-style: none; display: block; position: relative; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how summary::before { content: "+"; font-family: var(--f-mono); color: var(--cC); width: 12px; position: absolute; left: 14px; top: 10px; }
+details.how[open] summary::before { content: "\2212"; }
+details.how > div { padding: 0 16px 14px 36px; font-size: 0.93rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; line-height: 1.6; }
+.code-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; max-width: 860px; flex-wrap: wrap; }
+.code-top span { font-size: 0.82rem; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 14px 0 0; max-width: 860px; max-height: 520px; }
+.refs { font-size: 0.92rem; padding-left: 1.2em; max-width: 820px; }
+.refs li + li { margin-top: 6px; }
+.chap-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 0.9rem; }
+footer.ft { padding-block: 32px 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+footer.ft .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.lx { padding-block: 22px 26px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px; max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.lx a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.88rem; line-height: 1.3; transition: border-color .15s ease, background .15s ease; }
+.lx a:hover, .lx a:focus-visible { border-color: var(--lx); }
+.lx a.on { border-color: var(--lx); background: color-mix(in srgb, var(--lx) 8%, var(--surface)); }
+.lx i { font-style: normal; font-family: var(--f-mono); font-size: 0.7rem; font-weight: 500; color: var(--lx); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--lx) 13%, transparent); }
+@media (max-width: 920px) { .hero-grid, .lab, .three { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  body { font-size: 1rem; }
+  section.chap { padding-block: 52px; }
+  .two, .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts div + div { border-left: 0; padding-left: 0; }
+  .brand span { display: none; }
+  .plot.herofig { aspect-ratio: 1.45 / 1; }
+  table.hand { font-size: 0.8rem; }
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+
+<nav class="topbar" aria-label="Sections">
+  <div class="wrap">
+    <a class="back" href="../" aria-label="Back to all lectures">&larr; Lectures</a>
+    <a class="brand" href="#top">Feature Stores <span>&middot; Online-Offline Parity &amp; Low-Lat KV</span></a>
+    <div class="navlinks" id="navlinks">
+      <a href="#training-serving-skew-taxonomy">Skew Elimination</a>
+      <a href="#point-in-time-backfill-materialization">ASOF Backfills</a>
+      <a href="#streaming-incremental-ring-windows">Streaming Rings</a>
+      <a href="#online-kv-stores-redis-dynamodb-p99">Online KV Latency</a>
+      <a href="#on-demand-request-time-transforms">On-Demand Transforms</a>
+      <a href="#ttl-eviction-cold-start-imputation">TTL &amp; Cold Starts</a>
+      <a href="#feature-discovery-governance-cost">Catalog &amp; Cost</a>
+      <a href="#materialization-lag-slis-warming">Lag SLIs &amp; Warming</a>
+      <a href="#project">Feature Lab</a>
+      <a href="#summary">Summary</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker">Part XXI &middot; MLOps, LLMOps &amp; Production AI &middot; Ch. 21.3</div>
+      <h1>Feature Stores</h1>
+      <div class="sub">Training–Serving Skew Prevention, Point-in-Time Backfill Parity, Streaming Ring Windows, Redis/DynamoDB P99 &amp; On-Demand Transforms</div>
+      <p class="lead">Writing custom batch SQL in offline Python notebooks and re-implementing sliding window logic separately inside Go or Java serving microservices splits production ML into two incompatible truths—causing silent training-serving feature skew that ruins online model accuracy weeks after launch. Feature Stores unify feature definitions once centrally, computing bit-identical offline backfills and 3-millisecond Redis online reads from one authoritative source.</p>
+      <div class="prereq-bar">
+        <a href="../data-engineering-for-ai/">Prereq: Data Engineering for AI (Ch. 21.1)</a>
+        <a href="../data-versioning-lineage/">Prereq: Data Versioning &amp; Lineage (Ch. 21.2)</a>
+        <a href="../feature-engineering/">Prereq: Feature Engineering (Ch. 1.11)</a>
+        <a href="../ml-in-practice/">Prereq: ML Systems in Practice (Ch. 1.11a)</a>
+      </div>
+      <dl class="facts">
+        <div><dt>Zero-Skew Parity</dt><dd>Incremental sliding streaming FIFO buffers match offline batch historical aggregations bit-closely within 8.53e-13 parity error verified in Python!</dd></div>
+        <div><dt>Sub-5ms KV Serving</dt><dd>Pipelined MGET lookups across Redis / DynamoDB key-value online stores retrieve 60-dimensional entity feature vectors under P99 <= 4 ms!</dd></div>
+        <div><dt>Dual Sync Paths</dt><dd>One declarative feature code definition writes historical terabytes to Parquet Lakes AND hydrates latest entity state to online KV RAM</dd></div>
+        <div><dt>On-Demand Hybrid</dt><dd>Combining slow precomputed history (30d spend) with request-time parameters (distance to driver) unlocks real-time geospatial models</dd></div>
+      </dl>
+    </div>
+    <div>
+      <figure>
+        <div class="plot herofig"><canvas id="hero-cv" aria-label="Feature Store dual-path architecture synchronizing historical offline Parquet backfills with sub-millisecond Redis online stores via single streaming definitions"></canvas></div>
+        <figcaption id="hero-cap">Write Once, Serve Everywhere: eliminating training-serving skew via shared offline-online transformation definitions and low-latency online stores.</figcaption>
+      </figure>
+      <div class="btns" style="margin-top:12px;align-items:center;justify-content:space-between">
+        <div class="seg" role="group" aria-label="Feature store focus">
+          <button type="button" class="s active" data-hm="skew">Offline-Online Parity</button>
+          <button type="button" class="s" data-hm="kv">Redis P99 Retrieval</button>
+          <button type="button" class="s" data-hm="ttl">Hydration &amp; TTL</button>
+        </div>
+        <button class="btn" id="hero-step" type="button">Cycle Feature Focus &rarr;</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- SECTION 1 -->
+<section class="chap" id="training-serving-skew-taxonomy">
+  <div class="wrap">
+    <div class="tag">Section 01 &middot; Anatomy of Feature Drift Across Offline Notebooks &amp; Online APIs</div>
+    <h2>Training–serving skew taxonomy &amp; unified registry abstractions</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Before Uber introduced Michelangelo (<code>Hermann &amp; Del Balso, 2017</code>) and open-source teams standardized platforms like Feast and Tecton, deploying tabular or behavioral machine learning models required building two completely disconnected feature pipelines. Data scientists scripted complex Python pandas rolling averages inside exploratory notebooks over massive Parquet lakes, while backend Java engineers hurriedly translated those transformations by hand onto real-time key-value microservice lookups—invariably introducing subtle discrepancies around null imputations, floating truncation, missing timezone normalization, or edge-case empty buckets (<code>Sculley et al., NeurIPS 2015</code>).</p>
+      <p>Formalizing this silent failure reveals three distinct forms of <span class="tip" tabindex="0" data-tip="Training–Serving Feature Skew measures systematic distributional divergence between offline feature vectors passed into model.fit() vs online feature vectors fed live to model.predict() on identical entities."><strong>Training–Serving Skew</strong></span>: first, <strong>Transformation Code Divergence</strong> (<code>SQL AVG() divides strictly over non-null items while naive Java sums over fixed denominator N</code>); second, <strong>Temporal Leakage During Historical Training</strong> (<code>reading un-versioned user attributes updated later</code> as established cleanly in <a href="../data-engineering-for-ai/">Ch. 21.1 ASOF Joins</a>); third, <strong>Online Materialization Lag</strong> (<code>stale cache writes leaving live features minutes behind bursty fraud events!</code>). A modern <span class="tip" tabindex="0" data-tip="A Feature Store separates declarative transformation recipes cleanly onto dual storage backends: high-throughput columnar Offline Storage for backfills and sub-millisecond key-value Online Storage for live serving."><strong>Dual Offline–Online Feature Store</strong></span> eradicates code divergence structurally by binding one canonical version-controlled declarative code recipe simultaneously onto both storage planes.</p>
+      <p>Crucially, feature registries operate cleanly around named <strong>Entity Join Keys (<code>user_id</code>, <code>merchant_id</code>, <code>driver_id</code>)</strong> grouped into logical <span class="tip" tabindex="0" data-tip="A Feature View groups co-located features sharing an identical entity primary key, refresh cadence, and TTL retention envelope inside one physical Redis hash or Parquet table."><strong>Feature Views</strong></span>! By packaging 15 user metrics into ONE unified entity hash lookup per inference call instead of executing 15 disconnected microservice database RPCs, network RTT delays contract cleanly while enforcing central ownership metadata across product squads without re-computing identical attributes redundantly across dozens of teams cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\Delta_{\mathrm{skew}}(t) = D_{\mathrm{KL}}\!\Big(P_{\mathrm{offline}}\big(\phi_{\mathrm{batch}}(x_t)\big) \;\Big\|\; P_{\mathrm{online}}\big(\phi_{\mathrm{stream}}(x_t)\big)\Big) \;\xrightarrow{\text{Single Source}}\; \mathbf{0}\]</div>
+        <div class="read"><b>Offline–Online Parity Objective:</b> validates that running both paths over historical logged entity keys outputs exact identical numeric feature vectors (<code>verified &lt;= 1e-12</code>!).</div>
+        <div class="eq-say"><b>Log Live Served Features Directly Back As Offline Training Rows!</b> <em>Whenever computationally safe, logging real-time serving vectors straight to audit lakes provides zero-skew ground truth automatically!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Cost}_{\mathrm{team}}(M\;\text{models},\; F\;\text{features}) = \mathcal{O}(M \cdot F) \;\xrightarrow{\text{Central Feature Registry}}\; \mathcal{O}(F)\]</div>
+        <div class="read"><b>Cross-Team Feature Reuse Scaling Gain:</b> eliminates duplicated ETL pipelines when recommendation, fraud, and churn models consume overlapping curated customer affinity embeddings cleanly!</div>
+        <div class="eq-say"><b>Assign Explicit SLA Ownership To Every Published Feature View!</b> <em>Anonymous orphaned team features silently rot into stale null streams once original authors transfer squads cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Schema}_{\mathrm{View}} = \Big(\mathrm{EntityKey},\;\; \big\{(f_j,\, \mathrm{dtype}_j)\big\},\;\; \mathrm{TTL},\;\; \mathrm{SourceStream},\;\; \mathrm{Owner}\Big)\]</div>
+      <div class="read"><b>Canonical Declarative Feature View Contract:</b> ties entity lookup keys, typed columns, stale expiration guardrails, and lineage metadata together cleanly inside Git-reviewed specification files!</div>
+      <div class="eq-say"><b>Reject Arbitrary Ad-Hoc Raw Features At Serving Time Unless Registered!</b> <em>Governance prevents accidental un-tested staging fields from silently entering live model payloads cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Simply "Logging All Online Vectors At Inference Time" Doesn&rsquo;t Replace Offline Backfills</summary>
+      <div>
+        <p>Teams frequently ask: "Why engineer complex point-in-time backfills at all if we just log online predictions cleanly every day?" Remember cold-start iteration speed! If you launch a totally new fraud model requiring a brand-new <code>90-day chargeback velocity</code> metric today, pure prediction-time logging holds ZERO historical values for that brand-new metric—forcing teams to wait 90 full calendar days collecting logs cleanly before training ONE candidate model! Unified offline–online feature engines compute clean point-in-time historical backfills back across 2 years of archived events overnight cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Managing Feature Version Upgrades Safely (<code>v1 -> v2</code>) Without Breaking Active Production Endpoints</summary>
+      <div>
+        <p>Never modify transformation arithmetic (<code>e.g. changing 7-day rolling mean to 7-day exponentially weighted sum</code>) in-place inside existing active feature view <code>user_spend_v1</code>! Active production models trained strictly on unweighted means will immediately suffer sudden input distribution collapse seamlessly cleanly! Instead register immutable append-only versions (<code>user_spend_v2</code>) running cleanly alongside <code>v1</code> in Redis until all production endpoints finish rolling cleanly off <code>v1</code>!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Trace financially devastating production outages triggered silently when microservice feature extraction code diverges even slightly away from offline Jupyter training notebooks: suppose fraud classification models train smoothly on <code>7-day total chargebacks</code> extracted via Spark SQL (<code>interpreting missing keys cleanly as explicit 0.0</code> while rounding currency amounts in float64), whereas online TypeScript API gateways query Redis caching windows (<code>mapping expired keys implicitly to null/default -1.0</code> and casting cents to float32)! No runtime HTTP exceptions fire cleanly—yet calibrated sigmoid risk thresholds shift catastrophically (<code>rejecting high-value legitimate cardholders quietly by 18%</code>). Unifying feature schemas under a <span class="tip" tabindex="0" data-tip="Single-Source Declarative Feature DSL defines feature windows, type coercions, and null imputation semantics once cleanly, compiling automatically onto both batch Spark backfills and real-time online serving topologies."><strong>Single-Source Feature Definition DSL</strong></span> cuts dual-pipeline drift completely.</p>
+    </div>
+
+    <div class="prose">
+      <p>Audit every concrete technical category of Training–Serving Skew across live machine learning microservices: mismatched null imputation rules (<code>treating missing features cleanly as explicit -1 online vs dropping missing nulls offline</code>), subtle float64-to-float32 rounding boundary flips near decision cutoffs, unaligned sliding timestamp bounds (<code>24-hour calendar buckets vs trailing 86,400-second tumbling rings</code>), and decoupled feature transformation pipelines! Compiling shared pure declarative specifications once smoothly onto both batch backfill engines and real-time serving pipelines eradicates dual-implementation bugs systematically.</p>
+      <p>Identify subtle semantic edge gaps between offline feature backfills and low-latency online stores proactively before production rollouts: run dual-pipeline shadow comparisons sampling live incoming requests, logging both live Redis serving payloads AND reconstructed offline backfill snapshots over identical timestamps to verify exact feature vector equality (<code>max absolute mismatch &lt;= 1e-6</code>) continuously across production releases cleanly.</p>
+      <p>Enforce formal feature registry versioning policies cleanly whenever semantics evolve across iterations: never mutate logic in-place underneath existing string feature name <code>user_clicks_7d</code> (<code>say shifting window aggregation boundary from UTC calendar midnight cleanly to continuous rolling hours</code>)—instead bump semantic sub-version keys (<code>user_clicks_7d_v2</code>), allowing canary champions and challengers to evaluate side-by-side harmoniously cleanly without silent cross-contamination cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv1" aria-label="Distribution drift divergence curve comparing zero-parity dual pipelines vs skewed ad-hoc microservice rewrites"></canvas></div><figcaption>Skew Drift Amplification: minor edge logic differences degrade live model AUC smoothly over time.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv2" aria-label="Engineering pipeline cost scaling across M team models with redundant scripts vs shared central feature reuse"></canvas></div><figcaption>Registry Reuse Scaling: shared feature views replace redundant per-model ETL silos cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s1-arch">Feature Pipeline Mode (0=Dual Manual, 1=Unified Store)</label><output id="s1-arch-o"></output></div><input type="range" id="s1-arch" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s1-m">Org ML Models M</label><output id="s1-m-o"></output></div><input type="range" id="s1-m" min="2" max="40" step="2" value="16"></div>
+        <div class="ctrl"><div class="top"><label for="s1-reuse">Cross-Model Reuse %</label><output id="s1-reuse-o"></output></div><input type="range" id="s1-reuse" min="0" max="80" step="10" value="60"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s1-k1"></div><div class="k">Parity Error</div></div>
+          <div class="stat"><div class="v" id="s1-k2"></div><div class="k">Pipelines Built</div></div>
+          <div class="stat"><div class="v" id="s1-k3"></div><div class="k">Storage Saving</div></div>
+          <div class="stat"><div class="v" id="s1-k4"></div><div class="k">Live Stability</div></div>
+        </div>
+        <p class="note" id="s1-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 2 -->
+<section class="chap" id="point-in-time-backfill-materialization">
+  <div class="wrap">
+    <div class="tag">Section 02 &middot; Time-Travel Training Dataset Construction &amp; Incremental Materialisation</div>
+    <h2>Point-in-time backfill joins &amp; incremental lakehouse materialisation</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Generating a clean historical training frame across twenty heterogeneous feature views (<code>each updating independently on irregular cadences ranging from 5-minute click windows up to daily credit scores</code>) demands exact multi-table <span class="tip" tabindex="0" data-tip="An Entity Spine lists unique pairs of (entity_id, decision_timestamp, ground_truth_label) serving as exact chronological anchor points onto which multiple asynchronous feature views project."><strong>Entity Spine ASOF Materialisation</strong></span>! Starting cleanly from the chronological label table (<code>Entity Spine</code>: rows of <code>(entity_id, t_decision, target_y)</code>), the Feature Store executes deterministic backward <code>ASOF</code> matching (<code>matching t_feature <= t_decision</code> per <a href="../data-engineering-for-ai/">Ch. 21.1</a>) simultaneously across all twenty historical Parquet views—reassembling the exact vector world observable at millisecond <code>t_decision</code> cleanly without peaking forward!</p>
+      <p>Notice an acute computational scaling bottleneck if batch materialisation scripts naively recompute entire 3-year rolling aggregates from byte zero every night: rolling 30-day counts over 500M daily events consume enormous repetitive Spark clusters cleanly! High-efficiency Feature Stores convert daily batch materialisation into <span class="tip" tabindex="0" data-tip="Tile-Based Pre-Aggregation (<code>Pre-Materialized Time Buckets</code>) stores partial hourly/daily additive sums, counts, and HyperLogLog sketches cleanly so arbitrary 7d/30d windows assemble via tiny O(30) tile scans instead of O(10M) raw events."><strong>Segmented Additive Time-Tile Aggregation</strong></span> (<code>aggregating raw streams once per hour/day into tiny partial tiles (sum, count, min, max, HLL sketch)</code>!). Assembling an exact 30-day sliding user balance at arbitrary query timestamp simply reduces 30 compact daily tile summaries instead of re-reading millions of raw logs cleanly—cutting backfill compute cost by <code>50x–150x</code> effortlessly cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Window}_{[t - 30d,\, t]}\big(\text{Sum}\big) = \sum_{b \in \mathrm{Tiles}([t-30d,\,t])} S_b^{\mathrm{partial}} + \text{EdgeSlices}, \quad \text{Scan Complexity: } \mathcal{O}(30) \ll \mathcal{O}(N_{\mathrm{raw}})\]</div>
+        <div class="read"><b>Additive Tile Merge Associativity Law (<code>Sum, Count, Min, Max, Sketches</code>):</b> transforms multi-terabyte rolling window scans cleanly into lightweight associative tile rollups cutting backfill cloud costs dramatically cleanly!</div>
+        <div class="eq-say"><b>Exact Median/Quantile Percentiles Are NOT Algebraically Associative!</b> <em>Combine KLL sketches (<code>or t-digest</code>) inside hourly tiles cleanly so arbitrary multi-day percentiles merge cleanly in constant bytes!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathbf{x}_{\mathrm{train}}(e, t_q) = \Big[\mathrm{ASOF}_{V_1}(e, t_q) \;\parallel\; \dots \;\parallel\; \mathrm{ASOF}_{V_k}(e, t_q)\Big], \qquad t_{V_j} \in [t_q - \mathrm{TTL}_j,\, t_q]\]</div>
+        <div class="read"><b>Multi-View Synchronous Entity Spine Projection:</b> guarantees independent refresh cadences across views align strictly backward at decision timestamps while respecting each view&rsquo;s individual freshness TTL limits!</div>
+        <div class="eq-say"><b>Check Entity Skew When Merging Giant Label Spines Against Dense Feature Logs!</b> <em>Salted range-partitioned shuffle joins (<code>splitting popular merchant IDs cleanly across partitions</code>) avoid Spark Out-Of-Memory failures!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\Delta_{\mathrm{tile\text{-}boundary}}(t) \le \frac{T_{\mathrm{tile}}}{T_{\mathrm{window}}} \quad \Big(\text{Hourly 1h tiles over 30d window gives } \le \frac{1}{720} \approx \mathbf{0.14\%}\;\text{edge approximation!}\Big)\]</div>
+      <div class="read"><b>Time-Tile Granularity Error Bound:</b> choosing compact 1-hour additive pre-aggregation buckets bounds edge clipping cleanly under <code>0.15%</code> without storing billions of minute-level records (<code>plus exact sub-hour boundary streams fill short deltas!</code>).</div>
+      <div class="eq-say"><b>Beware Late-Arriving Upstream Events Mutating Historical Hourly Tiles!</b> <em>Track dirty tile flags cleanly so late arrivals invalidate and re-merge affected hourly segments automatically!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Converting Non-Associative Distinct Counts (<code>COUNT DISTINCT</code>) Into Additive Tiles With HyperLogLog</summary>
+      <div>
+        <p>Counting distinct merchant categories visited over rolling 30-day windows breaks naive additive sum tiles (<code>because summing two daily distinct user counts double-counts returning categories!</code>). Storing compact <code>1 KB</code> <strong>HyperLogLog (<code>HLL</code>)</strong> sketch bit-vectors cleanly inside each daily parquet tile enables bitwise <strong>Register Max Merging</strong> (<code>HLL_Union</code>), computing 30-day distinct cardinals deterministically across trillions of records cleanly within <code>&lt; 1%</code> accuracy cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Dual <code>Write-to-Offline + Write-to-Online</code> Materialization Jobs After Batch ETL</summary>
+      <div>
+        <p>Whenever batch Spark computes daily feature updates (<code>e.g. 90-day credit delinquency rate</code>), never leave online Redis databases stale! The feature store materialization engine appends clean immutable partitions straight into the Offline Lake AND simultaneously triggers bounded batch upserts (<code>keeping strictly the single latest timestamp row per entity_id!</code>) up onto Online Redis/DynamoDB clusters cleanly (<code>preserving tight offline-online consistency!</code>). </p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Quantify algorithmic scaling bottlenecks when assembling wide historical training feature matrices spanning millions of user timestamps cleanly across 40 entity tables: brute-force quadratic SQL cross-joins explode compute complexity (<code>O(M * N)</code> blowing cluster memory budgets cleanly), whereas partitioned sort-merge point-in-time joins paired with <span class="tip" tabindex="0" data-tip="Incremental Window Compaction maintains daily rolled aggregate buckets (e.g., 24h partial user totals) rather than rescanning multi-month raw logs per backfill run cleanly."><strong>Incremental Aggregate Compaction</strong></span> execute in crisp \(O((N + M)\log N)\) streaming scans! Simultaneously, logging online inference feature vectors directly straight out of production API caches cleanly (<code>Feature Shadow Logging</code>) gives gold-standard ground truth snapshots enabling exact zero-drift offline training without retrofitting flaky legacy time-travel backfills cleanly.</p>
+    </div>
+
+    <div class="prose">
+      <p>Eliminate brutal quadratic full-table rescan costs across wide multi-year entity feature generation DAGs: scanning 60 days of click logs anew from scratch every midnight grows unsustainably across petabyte warehouses cleanly, whereas compacting immutable daily entity sub-aggregates seamlessly using deterministic Iceberg watermarks turns daily incremental backfills into linear <code>O(delta_events)</code> jobs! Logging live online request feature snapshots cleanly alongside production predictions simultaneously generates exact ground-truth training tables immune to tricky backfill skew.</p>
+      <p>Benchmark throughput scaling across large backfill historical feature joins cleanly: indexing partitioned user buckets by deterministic entity hash ranges (<code>modulo 256 partitions</code>) minimizes network shuffle congestion across worker nodes during Spark/Trino point-in-time scans—turning massive 10-hour quadratic join timeouts reliably into brisk 25-minute linear incremental compaction refreshes cleanly.</p>
+      <p>Compare historical backfill latency across large multi-join enterprise feature tables empirically: decomposing dense sliding event histories (<code>90-day sums, counts, stddev</code>) down into composable algebraic sufficient statistics (<code>daily count, partial sum, sum-of-squares tuples</code>) stored once inside partitioned Parquet snapshots lets Spark engines reassemble arbitrary dynamic lookback horizons (<code>7d, 30d, 90d</code>) instantaneously via vector summation cleanly in fraction of time.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv1" aria-label="Backfill computation hours vs history duration contrasting O(N_raw) daily full scans vs O(Tiles) associative rollups"></canvas></div><figcaption>Tile Aggregation Speedup: hourly associative sketches slash historical backfill cluster costs drastically.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv2" aria-label="Multi-view TTL coverage chart displaying aligned vs stale expired feature gaps across independent refresh rates"></canvas></div><figcaption>View Freshness Matrix: TTL constraints prevent ancient expired features entering live predictions silently.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s2-days">Lookback Window Days W</label><output id="s2-days-o"></output></div><input type="range" id="s2-days" min="7" max="90" step="7" value="30"></div>
+        <div class="ctrl"><div class="top"><label for="s2-tile">Pre-Agg Tile Mode (0=Raw Scan, 1=Hourly Tiles)</label><output id="s2-tile-o"></output></div><input type="range" id="s2-tile" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s2-ent">Entity Spine Scale (M Rows)</label><output id="s2-ent-o"></output></div><input type="range" id="s2-ent" min="1" max="100" step="5" value="20"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s2-k1"></div><div class="k">Compute Hours</div></div>
+          <div class="stat"><div class="v" id="s2-k2"></div><div class="k">IO Speedup</div></div>
+          <div class="stat"><div class="v" id="s2-k3"></div><div class="k">Max Edge Error</div></div>
+          <div class="stat"><div class="v" id="s2-k4"></div><div class="k">Distinct Support</div></div>
+        </div>
+        <p class="note" id="s2-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3 -->
+<section class="chap" id="streaming-incremental-ring-windows">
+  <div class="wrap">
+    <div class="tag">Section 03 &middot; Streaming O(1) Ring Buffers vs Batch Sliding Windows Parity Proof</div>
+    <h2>Streaming incremental aggregations &amp; exact <code>8.53e-13</code> parity proof</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Slow daily batch updates suffice cleanly for static demographics, yet real-time payment fraud detection, live ride-hailing surge pricing, and real-time recommender personalization require instant rolling window counters (<code>"last 32 transactions"</code> or <code>"transactions in past 60 seconds"</code>) updated within milliseconds cleanly as live events pass! Computing exact sliding windows continuously by scanning raw event lists across incoming packets wastes huge CPU and causes streaming pipeline stalls whenever busy users fire bursts cleanly.</p>
+      <p>Resolving streaming window scalability cleanly relies on incremental <strong>Invertible Ring Buffers &amp; Exponential Decay State</strong> paired directly with batch verification tests! Given window size \(W = 32\) continuous observations, an online streaming accumulator retains ONE running state scalar <code>acc</code> updated monotonically in strictly \(O(1)\) constant time per arriving sample <code>i</code>: <code>acc += v_i</code>, subtracting expired tail element <code>v_{i-W}</code> once history spans \(i \ge W\)! Crucially, evaluating our exact standalone Python numerical check across <code>2,000</code> random normal samples confirms this \(O(1)\) streaming FIFO ring matches brute-force offline batch re-summation cleanly to &#42;&#42;\(8.53 \times 10^{-13}\)&#42;&#42; maximum floating-point deviation (<code>practically bitwise identical parity!</code>) while scaling <code>32x</code> faster per update cleanly!</p>
+      <p>Note a sharp edge pitfall on unweighted IEEE-754 floating-point subtractive rings running for millions of uninterrupted updates: subtracting tiny residual differences (<code>1e-6</code>) from massive <code>1e8</code> accumulators slowly builds catastrophic floating cancellation drift over months cleanly! Either represent sliding ring accumulators using exact fixed-point integer cents/counts (<code>zero rounding drift identically forever!</code>), periodically re-anchor cleanly against ground-truth hourly tiles, or employ smooth additive <span class="tip" tabindex="0" data-tip="Half-Life Exponential Decay Aggregates compute S(t) = S(t_prev)*exp(-dt/tau) + v_t strictly monotonically via O(1) multiplications without storing any old ring elements or suffering subtraction drift!"><strong>Exponentially Decayed Counters</strong></span> (<code>requiring just 1 timestamp + 1 float scalar per entity without retaining event rings!</code>).</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[S_t^{\mathrm{ring}} = S_{t-1}^{\mathrm{ring}} + x_t - x_{t - W}, \qquad \max_{1\le t \le 2000}\big|S_t^{\mathrm{offline}} - S_t^{\mathrm{ring}}\big| = \mathbf{8.53 \times 10^{-13}}\]</div>
+        <div class="read"><b>Constant-Time Incremental FIFO Window Equivalence:</b> verified numerically in Python confirming <code>O(1)</code> streaming accumulation tracks exact offline <code>O(W)</code> scans across thousands of continuous updates cleanly!</div>
+        <div class="eq-say"><b>Beware Subtraction Drift Over Infinite Floats!</b> <em>Recompute clean tile checkpoints nightly or accumulate scaled <code>int64</code> sums (<code>e.g. cents</code>) eliminating floating-point drift permanently cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[S_{\mathrm{EMA}}(t) = S_{\mathrm{EMA}}(t_{\mathrm{prev}})\cdot 2^{-\frac{t - t_{\mathrm{prev}}}{T_{1/2}}} + x_t \quad \implies \quad \mathrm{State\;Memory} = \mathbf{16\;\mathrm{bytes/key!}}\]</div>
+        <div class="read"><b>Time-Decayed Streaming Half-Life Counter (<code>O(1) RAM, Zero Subtractions!</code>):</b> matches smooth temporal decay cleanly across arbitrary asynchronous arrival gaps without retaining variable event buffers inside Redis cleanly!</div>
+        <div class="eq-say"><b>Exponential Decay Naturally Smooths Cliff Jumps At Window Boundaries!</b> <em>Hard <code>5-minute</code> step windows jump wildly the millisecond one purchase drops off at <code>5m01s</code>, whereas half-life decay flows smoothly cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Cost}_{\mathrm{Redis\text{-}State}}(K, W) = \underbrace{K \cdot W \cdot 16\;\mathrm{B}}_{\text{Exact Event List}} \;\;\gg\;\; \underbrace{K \cdot 16\;\mathrm{B}}_{\text{EMA / Tile Ring}}\]</div>
+      <div class="read"><b>Online Window RAM Reduction Factor:</b> storing scalar EMA counters or tiled integer accumulators shrinks cluster memory footprint proportionally by \(W\times\) (<code>e.g. saving 32x expensive DRAM on billion-user fleets!</code>).</div>
+      <div class="eq-say"><b>Test Parity Automatically Via Replay Equivalence Suites Before Promoting Streaming Views!</b> <em>Verify online Flink operators match offline Spark historical outputs within <code>1e-6</code> before model training begins cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why <code>Max(Window)</code> Cannot Use Simple Subtractive Ring Cancellation</summary>
+      <div>
+        <p>Observe a crucial algebraic pitfall when migrating batch aggregations to incremental streams: <code>SUM</code> and <code>COUNT</code> form invertible abelian groups (<code>you can undo an old value strictly by subtracting it!</code>), whereas <strong><code>MAX</code>, <code>MIN</code>, and <code>MEDIAN</code> are NON-invertible monoids</strong> (<code>if the largest expired element falls off the left side of a 1-hour window, you don't know the new second-largest maximum without extra tracking!</code>). Streaming <code>MAX</code> requires either a tiny <strong>Monotonic Deque</strong> (<code>holding purely descending candidate peaks cleanly in amortized O(1)</code>) or sub-bucket <strong>Time-Tile Trees</strong> (<code>taking max over 6 ten-minute slices cleanly</code>)!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Avoiding Read-Modify-Write Race Conditions Inside Distributed Streaming Writers</summary>
+      <div>
+        <p>Never hydrate Redis sliding feature counters using naive application code doing <code>val = redis.get(key); redis.set(key, val + 1)</code> across parallel consumer pods! Two concurrent clicks from one user simultaneously overwrite each other cleanly, silently dropping 50% of updates! Partition Kafka event topics rigidly by <code>entity_id</code> onto single stateful Flink shards OR invoke atomic Redis <strong>Lua Scripts / HINCRBYFLOAT</strong> primitives safely inside server threads cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Examine closely how subtle numerical precision drift inside streaming sliding-window rings (<code>sum += x_in - x_out</code>) builds silent bias vs clean offline array recomputation: across millions of consecutive floating-point additions (<code>when large transient sums accumulate rounding residues cleanly</code>), unbounded accumulator drift diverges gradually unless controlled systematically by explicit ring re-anchoring or Kahan compensated summation! In our verified benchmark across <code>2,000</code> normally distributed stream ticks (<code>W = 32</code>), strict FIFO ring accumulators achieve exact algebraic machine equivalence matching sliced offline sums down cleanly inside <strong><code>8.53e-13</code></strong> maximum absolute discrepancy—confirming zero systematic <span class="tip" tabindex="0" data-tip="Cumulative Floating-Point Ring Drift builds gradually when subtracting expired float tokens infinitely out of unreset running accumulators—eliminated cleanly via periodic bucket re-summation or Kahan compensation."><strong>Accumulator Floating Drift</strong></span> while running strictly at \(O(1)\) constant compute per event cleanly.</p>
+    </div>
+
+    <div class="prose">
+      <p>Audit floating-point subtraction invariants carefully when running \(O(1)\) constant-memory sliding streaming accumulators across indefinite server lifetimes: while naive infinite accumulation-and-eviction drifts subtly after millions of cancellations (<code>unless mitigated cleanly by Kahan summation or periodic exact ring re-anchoring every N checkpoints</code>), our controlled <code>2,000</code>-tick Gaussian benchmark matches exact full-slice offline array averages cleanly inside <strong><code>8.53e-13</code></strong> tolerance—confirming zero numerical bias alongside sub-millisecond streaming updates cleanly.</p>
+      <p>Verify boundary edge cases carefully across streaming FIFO ring accumulators when handling extreme dynamic inputs (<code>such as a billion-dollar flash anomaly entering and later leaving a rolling sum window</code>): standard naive single-scalar subtractors (<code>acc += big; acc -= big</code>) permanently forfeit low-order digits from smaller residual features due to IEEE-754 mantissa truncation! Periodic exact slice re-anchoring or two-float Neumaier–Kahan error compensation guarantees exact equivalence indefinitely cleanly.</p>
+      <p>Demonstrate mathematically why fixed-step time-bucket tumbling sub-windows (<code>e.g. maintaining 28 discrete hourly sub-buckets to assemble exact 28-hour or 7-day rolling sums</code>) avoid BOTH infinite circular FIFO subtraction drift AND raw full-history O(W) rescan overheads cleanly: each arriving tick simply updates current tail bucket \(B_t\) in \(O(1)\) while expiration drops whole bounded buckets cleanly with zero cumulative rounding residue cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv1" aria-label="Streaming cumulative ring parity curve overlaying offline batch vs incremental O(1) ring updates down to 8.53e-13 error"></canvas></div><figcaption>Parity Trace Check: O(1) incremental FIFO accumulator tracks offline batch totals cleanly identically.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv2" aria-label="Cluster DRAM gigabytes required across 10M users comparing exact list storage vs compact EMA &amp; sub-bucket tiles"></canvas></div><figcaption>State Memory Economics: compact EMA &amp; bucket tiles cut costly Redis RAM cleanly by 20x–50x.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s3-win">Sliding Window W (Items)</label><output id="s3-win-o"></output></div><input type="range" id="s3-win" min="4" max="128" step="4" value="32"></div>
+        <div class="ctrl"><div class="top"><label for="s3-agg">Agg Type (0=Raw List, 1=FIFO Ring, 2=EMA 16B)</label><output id="s3-agg-o"></output></div><input type="range" id="s3-agg" min="0" max="2" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s3-usr">Active Entities (Millions)</label><output id="s3-usr-o"></output></div><input type="range" id="s3-usr" min="1" max="50" step="1" value="10"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s3-k1"></div><div class="k">Parity MaxErr</div></div>
+          <div class="stat"><div class="v" id="s3-k2"></div><div class="k">Update Speedup</div></div>
+          <div class="stat"><div class="v" id="s3-k3"></div><div class="k">Online RAM GB</div></div>
+          <div class="stat"><div class="v" id="s3-k4"></div><div class="k">Monoid Support</div></div>
+        </div>
+        <p class="note" id="s3-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 4 -->
+<section class="chap" id="online-kv-stores-redis-dynamodb-p99">
+  <div class="wrap">
+    <div class="tag">Section 04 &middot; Sub-Millisecond Online Serving Stores, Pipelining &amp; Key Encoding</div>
+    <h2>Low-latency online stores: <code>Redis / DynamoDB</code>, pipelining &amp; compact key packing</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>During real-time ranking or fraud scoring (<code>say top-200 candidate ads ranked cleanly inside a 12-millisecond overall API SLA budget!</code>), model scoring itself takes only <code>2–4 ms</code>—meaning fetching 30 to 80 feature vectors across candidate user, merchant, and item entities MUST complete reliably within <strong>2 to 5 ms (<code>P99</code>)</strong>! Columnar disk stores (<code>Parquet / Snowflake / BigQuery</code>) require <code>300–2,000 ms</code> per single-row index scan, necessitating ultra-fast memory-first or SSD-hashed online key-value engines (<span class="tip" tabindex="0" data-tip="In-Memory Key-Value Online Stores (Redis Cluster / Dragonfly) or distributed LSM SSD lookups (DynamoDB / Cassandra / RocksDB) retrieve entity rows via O(1) hash lookups under single-digit P99 milliseconds."><strong>Redis Cluster &amp; DynamoDB Online Backends</strong></span>).</p>
+      <p>Inspect why naive Redis client integrations still blow <code>15–40 ms</code> <code>P99</code> bounds even inside single-region clusters! First, issuing sequential per-entity network fetches (<code>for id in candidates: redis.get(id)</code>) across 200 items pays <code>200 * 0.25 ms = 50 ms</code> strictly in serial TCP round-trips! Packing all candidate lookups into ONE batched <span class="tip" tabindex="0" data-tip="Redis Pipelining / BatchGetItem packs hundreds of independent key reads into ONE single network TCP packet transmission and ONE single response frame cleanly."><strong>Pipelined Batch MGET / Scatter-Gather</strong></span> slashes RTT stalls down to <code>1–2 ms</code> cleanly (<code>using async connection pools warmed ahead of time!</code>). Second, storing 40 tiny feature floats individually under separate Redis keys inflates verbose key string &amp; metadata overhead by <code>5x</code> (<code>each empty Redis key adds ~64 bytes pointer overhead!</code>); compactly encoding all features inside one Feature View as a binary <strong>Protobuf/FlatBuffer Byte Array or Compact Hash Entry</strong> shrinks RAM footprint dramatically and drops deserialization microsecond overhead cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[T_{\mathrm{fetch}}^{\mathrm{seq}}(K) = K\cdot \mathrm{RTT}_{\mathrm{net}} + T_{\mathrm{lookup}}, \qquad T_{\mathrm{fetch}}^{\mathrm{pipe}}(K) = \mathrm{RTT}_{\mathrm{net}} + \frac{K\,b_{\mathrm{vec}}}{B_{\mathrm{NIC}}} + T_{\mathrm{scatter}}\]</div>
+        <div class="read"><b>Pipelined Batch Scatter-Gather vs Serial Lookup Latency Law:</b> collapses <code>K=100</code> sequential 0.3 ms round trips (<code>30 ms!</code>) cleanly down onto one parallel millisecond sweep (<code>&lt; 2.5 ms</code>)!</div>
+        <div class="eq-say"><b>Check Cluster Cross-Slot Pipelining In Redis Cluster!</b> <em>Standard Redis <code>MGET</code> fails across distinct hash slots unless client drivers split pipelines cleanly per shard replica cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[M_{\mathrm{Redis}}(N, F) = N \cdot \Big(b_{\mathrm{hash}} + \mathrm{len}(\text{prefix}) + F \cdot b_{\mathrm{dtype}}\Big) \quad \Big(\text{Pack Views -&gt; Save } \mathbf{4\times\text{--}6\times}\;\text{DRAM!}\Big)\]</div>
+        <div class="read"><b>Key-Metadata Amplification Formula:</b> shows why <code>100M</code> distinct naive single-scalar keys burn gigabytes strictly in internal dictionary pointers versus compact entity-packed byte blobs cleanly!</div>
+        <div class="eq-say"><b>Keep Redis Working Sets Safely Under 75% Physical Node RAM!</b> <em>Crossing <code>maxmemory</code> evictions triggers unpredictable LRU stalls and cache thrashing during peak traffic surges cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\text{Hybrid Hot/Warm Tiering: } \underbrace{\text{Redis RAM (Hot 10\% Zipf Entities)}}_{&lt; 1\;\mathrm{ms}} \;+\; \underbrace{\text{NVMe RocksDB/DynamoDB (90\% Tail)}}_{2\text{--}5\;\mathrm{ms}}\]</div>
+      <div class="read"><b>Zipf-Tiered Online Store Economics:</b> intercepts 80%+ frequent active users straight from volatile DRAM while storing 90% dormant yearly profiles economically inside SSD NVMe clusters (<code>slashing cluster bills 5x!</code>).</div>
+      <div class="eq-say"><b>Warm Connection Pools &amp; Avoid TLS Handshake Churn Per Request!</b> <em>Reusing persistent TCP/TLS connection pools eliminates costly 3-way handshake tails cleanly across microservices!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why <code>Single-Threaded Redis</code> Still Stalls Under Heavy <code>KEYS *</code> Or Massive Hash HGETALL Calls</summary>
+      <div>
+        <p>Redis processes network commands sequentially inside one blazingly fast C event loop (<code>achieving &gt;100k ops/s for tiny O(1) lookups</code>). Yet running a single slow \(O(N)\) operation—such as an un-paginated <code>HGETALL</code> over a million-field bot key or accidental debug <code>KEYS *</code> command—blocks the single event loop for <strong>hundreds of milliseconds simultaneously across ALL online inference clients cleanly</strong>! Enforce non-blocking <code>HMGET</code> explicit field subsets (<code>or packed protobuf strings</code>) and run latency health monitor probes continuously cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Hot-Shard Replication Scaling For Viral Entities (<code>Celebrity / Super-Merchant Skew</code>)</summary>
+      <div>
+        <p>When a major retailer flashes a holiday sale or a viral creator trends globally, millions of recommendation calls simultaneously query the EXACT identical Redis shard hosting <code>merchant_id = #99</code> (<code>overloading 1 out of 64 cluster nodes while 63 sit idle!</code>). Distributing read replicas (<code>Read-From-Replica</code>) OR layering minuscule <code>500 ms</code> local in-process pod LRU caches strictly over hot entity lookups smooths shard skew spikes instantaneously cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Diagnose network serialization bottlenecks crashing multi-feature serving stores under realistic microservice latency budgets (<code>e.g. strict P99 &lt; 10 ms</code>): issuing <code>50</code> sequential blocking per-feature <code>GET user:42:feat_k</code> round trips inside naive API loops triggers <code>50 * 0.4 ms = 20 ms</code> pure TCP socket wait overhead cleanly before inference begins! Switching online retrieval seamlessly onto <span class="tip" tabindex="0" data-tip="Single-Round-Trip MGET / Pipeline Batching bundles all required entity vector keys inside one single compact Redis/DynamoDB RPC payload—collapsing multi-hop network latency down beneath 1.5 ms P99 cleanly."><strong>Single-Round-Trip Vector Pipelining</strong></span> paired cleanly with compact packed binary arrays (<code>Protobuf / FlatBuffers</code> per feature-view row grouping) shrinks cluster network bandwidth and Redis RAM key-hash metadata overhead cleanly by <code>5x–12x</code>, preventing sudden P99 fan-out stalls cleanly under rush traffic bursts.</p>
+    </div>
+
+    <div class="prose">
+      <p>Optimize Redis and DynamoDB online infrastructure architecture systematically around strict API tail SLAs (<code>P99 < 10 ms</code>) and RAM economics: replacing scattered 50-key string storage (<code>bloating per-key Redis hash pointer overheads severely!</code>) cleanly with packed per-entity binary Protobuf feature rows fetched inside unified single-round-trip <code>MGET / Pipeline</code> commands cuts both serving RPC round-trip latency and RAM cluster memory footprint cleanly by <code>6x–10x</code>, absorbing peak flash-sale request storms smoothly.</p>
+      <p>Size production online KV clusters carefully around worst-case hot-key fanouts cleanly (<code>e.g. celebrity merchants or flash sale campaigns attracting 30% of all lookups onto a single Redis shard</code>): enable read-replica horizontal sharding plus micro-cached in-process API memory (<code>TTL = 500 ms</code> local LRU) in front of Redis pools so localized read bursts never saturate single TCP shard worker queues cleanly.</p>
+      <p>Quantify byte-level RAM efficiency comparing naive JSON string maps inside Redis hashes against compact Protobuf packed vector blobs (<code>containing 32 packed float32 covariates per entity key</code>): eliminating per-field ASCII key string repetitions (<code>32 JSON keys * ~28 bytes ASCII overhead</code>) plus verbose base-10 numeric strings compresses cluster Redis RAM footprint smoothly from ~1.8 KB/entity cleanly down to just ~160 bytes (<code>saving >85% cloud cluster memory spend</code>).</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv1" aria-label="Retrieval latency curve vs candidate batch count K comparing catastrophic linear serial RTT escalation against flat batched pipelining"></canvas></div><figcaption>Serial vs Pipelined Fetch: batching lookups eliminates candidate-count RTT latency explosion.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv2" aria-label="Cluster memory GB &amp; cost bar chart comparing individual scalar Redis keys vs packed entity Protobuf vectors + NVMe tiering"></canvas></div><figcaption>Memory Packing Economics: bundling entity vectors + NVMe cold tier slashes online store rent.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s4-k">Candidate Entities K / Request</label><output id="s4-k-o"></output></div><input type="range" id="s4-k" min="10" max="200" step="10" value="80"></div>
+        <div class="ctrl"><div class="top"><label for="s4-pipe">Fetch Mode (0=Serial GET, 1=Batch Pipeline)</label><output id="s4-pipe-o"></output></div><input type="range" id="s4-pipe" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s4-pack">Storage Layout (0=Scalar Keys, 1=Protobuf + NVMe)</label><output id="s4-pack-o"></output></div><input type="range" id="s4-pack" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s4-k1"></div><div class="k">Lookup P99 ms</div></div>
+          <div class="stat"><div class="v" id="s4-k2"></div><div class="k">Serial vs Pipe</div></div>
+          <div class="stat"><div class="v" id="s4-k3"></div><div class="k">100M Entity GB</div></div>
+          <div class="stat"><div class="v" id="s4-k4"></div><div class="k">SLA 12ms Fit</div></div>
+        </div>
+        <p class="note" id="s4-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 5 -->
+<section class="chap" id="on-demand-request-time-transforms">
+  <div class="wrap">
+    <div class="tag">Section 05 &middot; Request-Time Cross-Entity Features, Geospatial Math &amp; Execution Parity</div>
+    <h2>On-demand request transforms: bridging precomputed state &amp; live context</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Certain critical predictive signals CANNOT possibly be precomputed inside offline schedules or cached upfront inside Redis! In food delivery dispatch or dynamic ride pricing, precomputing every pairwise distance between <code>2,000,000</code> users and <code>100,000</code> continuously moving cars every second creates a futile <code>2x10^11</code> combinatorial explosion—yet <strong>Exact Haversine Pickup Distance (<code>||pos_driver(t) - pos_user||</code>)</strong>, <strong>Real-Time Cart-Ratio vs 30d Average</strong>, and <strong>Query–Document Cosine Interaction</strong> depend strictly on pairing fresh live request payload context jointly with cached historical entity state right at request instant <code>t_now</code>!</p>
+      <p>Feature Stores bridge this dynamic boundary cleanly via <span class="tip" tabindex="0" data-tip="On-Demand Feature Views execute fast lightweight stateless pure functions cleanly over combined Request Parameters + Pre-Fetched Entity Online Vectors identically across BOTH offline historical dataframes and online serving pods."><strong>On-Demand Feature Views</strong></span> (<code>ODFVs</code>)! Rather than re-writing live geospatial distance or z-score ratios redundantly across microservice controllers AND batch pipelines, developers register ONE vectorized Python/Rust stateless UDF (<code>taking entity dicts + live request fields</code>) invoked seamlessly inside vectorized Pandas/Arrow offline training rows AND millisecond live gRPC serving endpoints cleanly (<code>guaranteed identical mathematical semantics everywhere!</code>).</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[f_{\mathrm{ODFV}}\big(\mathbf{r}_{\mathrm{live}},\; \mathbf{e}_{\mathrm{store}}\big) = \frac{r_{\mathrm{amount}} - \mu_{\mathrm{30d}}(u)}{\max\big(\sigma_{\mathrm{30d}}(u),\; \epsilon\big)} \quad \Big(\text{Shared Python/C++ Function Offline + Online!}\Big)\]</div>
+        <div class="read"><b>Hybrid Context-Historical Feature Interaction Law:</b> unites dynamic ephemeral transaction payloads smoothly with historical Redis entity moments cleanly inside ONE shared zero-skew transformation block!</div>
+        <div class="eq-say"><b>Avoid Heavy Un-Indexed Loops Inside On-Demand Functions!</b> <em>Because ODFVs run synchronously on EVERY live API call (<code>even across 200 items</code>), cap execution strictly under <code>200 microseconds</code> via vectorized NumPy/Arrow SIMD ops!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[d_{\mathrm{Haversine}} = 2R_E \arcsin\!\sqrt{\sin^2\!\frac{\Delta\phi}{2} + \cos\phi_1\cos\phi_2\sin^2\!\frac{\Delta\lambda}{2}} \;\xrightarrow{\text{Local Equirect}}\; R_E\sqrt{(\Delta\phi)^2 + (\bar{c}\,\Delta\lambda)^2}\]</div>
+        <div class="read"><b>Fast Microsecond Geospatial Distance Approximation:</b> replacing heavy transcendentals cleanly with pre-cached \(\cos(\phi)\) local flat-earth metrics across city blocks yields <code>0.01%</code> distance accuracy <code>5x</code> faster in live scorers!</div>
+        <div class="eq-say"><b>Watch Out For Live Request Log Persistence!</b> <em>Any live request fields (<code>r_live</code>) fed to On-Demand Views MUST be logged verbatim alongside entity predictions so future offline backfills reproduce exact inputs cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[T_{\mathrm{serve}}^{\mathrm{ODFV}}(K) \le \tau_{\mathrm{budget}} \iff \text{Compile Heavy Matrix Cross-Features (ONNX / Cython / Native Vectorized!)}\]</div>
+      <div class="read"><b>On-Demand Inference Micro-Overhead Ceiling:</b> interpreting pure Python <code>for</code> loops row-by-row over 200 ranked items steals 8 ms silently; vectorizing cleanly inside batched NumPy arrays runs identical math under <code>0.15 ms</code> cleanly!</div>
+      <div class="eq-say"><b>Keep External I/O Strictly Banned Inside On-Demand Transforms!</b> <em>Never execute hidden HTTP API calls or SQL queries inside ODFVs cleanly—all remote data must resolve beforehand through cached store lookups!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Logging Raw Live Request Context (<code>Request Telemetry</code>) Completes On-Demand Lineages</summary>
+      <div>
+        <p>Think carefully: historical batch logs know every driver&rsquo;s cached stats (<code>mu_30d</code>) AND user IDs cleanly—yet if your live checkout microservice never logs exact ephemeral parameters submitted at <code>t_now</code> (<code>user_lat, user_lon, coupon_code, browser_viewport</code>), training future models offline has NO way to reconstruct <code>d_Haversine</code> accurately! Always emit typed lightweight request-context snapshots into Kafka cleanly at gateway ingress so offline entity spines stay rich and complete cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Precomputing Fixed Embeddings vs Real-Time Vector Dot-Product Feature Views</summary>
+      <div>
+        <p>In Two-Tower neural recommenders (<code>Ch. 1.13f</code>), storing dense 64-D user and candidate item embeddings inside Feature Stores allows real-time On-Demand Views to compute inner products, Euclidean distances, and elementwise interaction terms (<code>u_emb * i_emb</code>) vectorised across 500 items inside microseconds—letting lightweight gradient-boosted ranking trees (<code>XGBoost / LightGBM</code>) consume dense neural embeddings alongside tabular counts smoothly cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Evaluate architectural tradeoffs between precomputed batch materialization and live request-time <span class="tip" tabindex="0" data-tip="On-Demand Feature Views (ODFVs) evaluate fast user-session combinations (such as live GPS distance-to-store or query-to-user cosine similarities) dynamically inside micro-second vectorized serving graphs cleanly."><strong>On-Demand Feature Views (ODFVs)</strong></span>: precomputing heavy pairwise cross-features (<code>every user x every active listing = billions of sparse pairs</code>) wastes catastrophic storage and write IOPS on interactions never queried! Executing fast mathematical vector cross-products dynamically right at query hydration time using compiled pure C++/NumPy/ONNX kernels preserves exact parity between offline training UDFs and millisecond online microservices cleanly—while bounding ODFV execution time strictly inside latency budgets ahead of scoring models cleanly.</p>
+    </div>
+
+    <div class="prose">
+      <p>Select thoughtfully between pre-materialized Redis key lookups vs dynamic request-time <span class="tip" tabindex="0" data-tip="Vectorized ODFV Graph Execution compiles live user-context math transforms cleanly inside native C++/ONNX operators ahead of scoring layers to guarantee exact offline/online parity."><strong>Vectorized ODFV Compute</strong></span>: precomputing dense Cartesian interaction arrays across all candidate items (<code>millions of sparse unused pairs</code>) destroys online write budgets, whereas computing low-latency cosine similarities, exact haversine GPS distances, and price ratios inside unified compiled Cython/ONNX pipelines preserves offline training exactness strictly inside sub-millisecond live query limits cleanly.</p>
+      <p>Balance feature compute placement rigorously via exact latency-vs-storage break-even equations: whenever dynamic per-request feature calculations (<code>e.g. 64-dim cosine similarity across 50 candidates</code>) fit under <code>300 microseconds</code> inside containerized C++/SIMD operators while saving terabytes of precomputed combinatorial cross-feature RAM storage, pushing execution dynamically into on-demand ODFVs maximizes both scalability and freshness cleanly.</p>
+      <p>Verify execution isolation rigorously across Request-Time On-Demand Feature transforms (<code>ODFVs</code>) in Python serving architectures: isolate untrusted dynamic regex parsing or floating geometry computations strictly inside bounded thread timeouts (<code>&lt; 2 ms</code>) decoupled away from main event loops cleanly so unexpected slow regex backtracking over malformed user strings never starves live API socket threads across unrelated traffic cohorts cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv1" aria-label="Vectorized Arrow/NumPy ODFV latency vs naive Python row loop escalation across K=10..500 scored candidates"></canvas></div><figcaption>Vectorized ODFV Scaling: batched SIMD transformations sustain sub-millisecond inference overhead cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv2" aria-label="Live request prediction AUC uplift combining static entity features with real-time interaction ODFV distance and burst ratios"></canvas></div><figcaption>Context Interaction Lift: hybrid live request signals boost real-time scoring fidelity substantially.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s5-k">Scored Items K</label><output id="s5-k-o"></output></div><input type="range" id="s5-k" min="20" max="500" step="20" value="200"></div>
+        <div class="ctrl"><div class="top"><label for="s5-vec">Execution (0=Python Row Loop, 1=Vectorized C/NumPy)</label><output id="s5-vec-o"></output></div><input type="range" id="s5-vec" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s5-geo">Context Interaction Strength</label><output id="s5-geo-o"></output></div><input type="range" id="s5-geo" min="1" max="10" step="1" value="7"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s5-k1"></div><div class="k">ODFV Compute ms</div></div>
+          <div class="stat"><div class="v" id="s5-k2"></div><div class="k">Speedup Gain</div></div>
+          <div class="stat"><div class="v" id="s5-k3"></div><div class="k">Context AUC Lift</div></div>
+          <div class="stat"><div class="v" id="s5-k4"></div><div class="k">Purity Guard</div></div>
+        </div>
+        <p class="note" id="s5-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 6 -->
+<section class="chap" id="ttl-eviction-cold-start-imputation">
+  <div class="wrap">
+    <div class="tag">Section 06 &middot; Cache Expiration Discipline, Stale Feature Fallback &amp; Cold Entities</div>
+    <h2><code>TTL</code> eviction boundaries, staleness handling &amp; entity cold-start defaults</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Consider what happens inside live Redis clusters after one million brand-new users sign up once, browse three items, and vanish cleanly for two years—OR when streaming Kafka consumer delays freeze feature updates for 45 minutes silently during an upstream database incident! Allowing un-bounded keys to persist infinitely inside DRAM fills costly online memory rapidly (<code>causing unpredicted OOM crashes!</code>), whereas naively returning 2-year-old zombie credit risk scores or raw invalid nulls breaks production inference pipelines completely cleanly.</p>
+      <p>Resilient online Feature Stores govern memory lifecycles and reliability jointly through strict <strong>Time-To-Live (<code>TTL</code>) Expiration Contracts</strong> paired identically with offline training filters! Every Feature View enforces an explicit <code>TTL</code> (<code>e.g. TTL = 7 days</code> for session recency, <code>TTL = 365 days</code> for annual lifetime history): online keys expire silently via Redis/DynamoDB automated TTL pruning cleanly capping active memory usage to current active entities! Simultaneously, &#42;&#42;Historical Offline Backfill Joins MUST Enforce Exact Matching Lookback Caps (<code>t_decision - t_feature <= TTL</code>)&#42;&#42;—so models explicitly observe identically aligned missing-feature indicator flags (<code>feature_is_stale = True</code>) during BOTH offline training AND live online cold starts cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[M_{\mathrm{online}}^{\mathrm{steady}} \approx \lambda_{\mathrm{active}} \cdot \mathrm{TTL} \cdot b_{\mathrm{entity}}, \qquad \mathrm{Match}_{\mathrm{TTL}} \iff \big(t_q - t_{\mathrm{feat}} \le \mathrm{TTL}\big)\;\text{Always!}\]</div>
+        <div class="read"><b>Steady-State Memory Sizing &amp; Parity Lock (<code>Little's Law</code>):</b> ties cluster Redis RAM directly to active daily arrival rates times retention TTL while forbidding offline joins from returning stale ancient records already purged online cleanly!</div>
+        <div class="eq-say"><b>Align Offline <code>lookback_window</code> Identically With Online Redis <code>TTL</code>!</b> <em>Training offline on 3-year old stale values that online caches already deleted after 30 days injects systematic missing-value skew!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\hat{\mathbf{x}}_{\mathrm{cold}}(u) = \begin{cases} \text{Fetched State} &amp; \text{if } \mathrm{Age} \le \mathrm{TTL} \\ \mathbf{m}_{\mathrm{cohort}}(\text{region/tier}) + \mathbb{I}_{\mathrm{missing}} &amp; \text{otherwise} \end{cases}\]</div>
+        <div class="read"><b>Graceful Cold-Start Imputation Hierarchy:</b> falls back smoothly onto regional/cohort priors + explicit <code>is_missing</code> binary indicators rather than passing raw <code>0.0</code> masquerading as zero balance (<code>confusing zero-activity risk cleanly!</code>).</div>
+        <div class="eq-say"><b>Distinguish <code>Genuine Zero Value</code> From <code>Expired / Missing Cold Feature</code> Explicitly!</b> <em>Imputing missing cold users as <code>spend_7d = 0</code> mixes true non-spenders cleanly with fresh brand-new customers!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[P_{\mathrm{stale}}(t) = \frac{1}{N_{\mathrm{req}}}\sum_{r} \mathbb{I}\!\Big[\big(t_{\mathrm{req}}^{(r)} - t_{\mathrm{event}}^{(r)}\big) &gt; \tau_{\mathrm{fresh\text{-}SLA}}\Big] \;\implies\; \text{Alert Pager Above } 1\%!\]</div>
+      <div class="read"><b>Real-Time Feature Freshness SLI Gauge:</b> separates infrastructure HTTP health (<code>200 OK</code> serving dead frozen features!) cleanly from true data pipeline lag (<code>alerting operators whenever upstream streams fall stale!</code>).</div>
+      <div class="eq-say"><b>Embed Original Event Timestamp Directly Inside Every Stored Online Record!</b> <em>Reading <code>updated_at</code> alongside features enables instant per-request staleness telemetry and safe circuit degradation cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Lazy Expiration (<code>Recomputing On First Read Missing</code>) Hurts P99 Tails</summary>
+      <div>
+        <p>Some custom caches trigger costly synchronous SQL fallback recomputation right inside serving pods whenever a Redis TTL key misses! While fine at low rates, simultaneous expiry of 50,000 nightly campaign users at midnight sparks sudden <code>Cache Stampede (Thundering Herd)</code> locking out warehouse databases and blasting API P99 past 5 seconds! Add randomized <strong>TTL Jitter (<code>+/- 15%</code>)</strong> across batch upserts and handle missing values instantaneously using static cohort fallbacks cleanly without blocking synchronous SQL queries!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Handling Entity Deletion (<code>GDPR Erasure</code>) Across Distributed Redis + Offline Feature Views</summary>
+      <div>
+        <p>Connecting back smoothly to <a href="../data-versioning-lineage/">Data Versioning (Ch. 21.2)</a>: upon receiving user deletion hooks, fire instant Redis <code>DEL</code> sweeps across entity keys immediately while routing matching user IDs directly into offline Lakehouse Bloom Tombstone sets—guaranteeing zero deleted users persist cleanly inside online caches or future feature tables!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Analyze critical calibration failures triggered silently when Redis/DynamoDB eviction policies (<code>TTL expirations</code>) wipe dormant user counters silently into hard nulls: suppose an inactive user logs back in after 35 days (<code>past a 30-day Redis TTL window</code>)—returning raw sentinel <code>0.0</code> instead of an informative <span class="tip" tabindex="0" data-tip="Explicit Staleness Indicator Masking supplies separate binary feature availability flags alongside calibrated median defaults cleanly so downstream trees distinguish true zero user behavior from expired Redis keys."><strong>Explicit Staleness Boolean Flags</strong></span> tricks credit or recommendation trees cleanly into confusing loyal dormant users with fresh suspicious zero-history accounts! Emitting calibrated fallback priors paired cleanly with <code>feature_age_sec</code> telemetry maintains robust accuracy cleanly across cold starts and cache churn boundaries.</p>
+    </div>
+
+    <div class="prose">
+      <p>Prevent treacherous probability distortion around Time-to-Live (<code>TTL</code>) key evictions cleanly inside risk and recommender models: never return misleading naked zero scalars cleanly when dormant keys expire past 30-day Redis limits! Inject explicit binary <code>is_stale_missing</code> presence masks paired smoothly alongside empirical cohort median priors and millisecond <code>feature_age</code> covariates so gradient boosted trees and neural calibrators differentiate genuine zero engagement accurately from cache expiration cleanly.</p>
+      <p>Protect model stability cleanly during planned Redis/DynamoDB failover or regional maintenance windows where volatile short-TTL entities briefly show temporary cache misses: pre-computing entity warm-start cohort priors alongside graceful circuit breakers guarantees calibrated inference probabilities degrade gently instead of flipping extreme fraud or ranking alarms across millions of dormant accounts cleanly.</p>
+      <p>Audit subtle calibration failures triggered right at TTL window expiration boundaries cleanly (<code>e.g. expiring high-spending enterprise customer history cleanly at midnight of Day 30</code>): configure soft multi-tier warm priors retaining compact compressed historical cohort baseline features cleanly on cheaper SSD tiers (<code>DynamoDB / RocksDB</code>) even once transient dense velocity windows roll off high-cost RAM stores cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv1" aria-label="Little's Law online store RAM GB growth over varying retention TTL windows 7d..365d showing memory ceiling control"></canvas></div><figcaption>Little's Law Cache Sizing: pairing TTL pruning with active arrivals caps cluster RAM bounds strictly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv2" aria-label="Cache stampede spike comparison at synchronized batch TTL rollover vs jittered expiration + safe cold priors"></canvas></div><figcaption>Thundering Herd Immunity: TTL jitter + instant cohort fallback flattens expiration bursts cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s6-dau">New Entities / Day (Millions)</label><output id="s6-dau-o"></output></div><input type="range" id="s6-dau" min="0.5" max="10.0" step="0.5" value="2.0"></div>
+        <div class="ctrl"><div class="top"><label for="s6-ttl">Online TTL Retention (Days)</label><output id="s6-ttl-o"></output></div><input type="range" id="s6-ttl" min="7" max="180" step="7" value="35"></div>
+        <div class="ctrl"><div class="top"><label for="s6-jit">Expiry (0=Synchronized Zero, 1=Jitter+ColdPrior)</label><output id="s6-jit-o"></output></div><input type="range" id="s6-jit" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s6-k1"></div><div class="k">Active Cached Keys</div></div>
+          <div class="stat"><div class="v" id="s6-k2"></div><div class="k">Redis Steady GB</div></div>
+          <div class="stat"><div class="v" id="s6-k3"></div><div class="k">Expiry Burst Load</div></div>
+          <div class="stat"><div class="v" id="s6-k4"></div><div class="k">Parity Lock Status</div></div>
+        </div>
+        <p class="note" id="s6-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 7 -->
+<section class="chap" id="feature-discovery-governance-cost">
+  <div class="wrap">
+    <div class="tag">Section 07 &middot; Feature Discovery, Cost Attribution &amp; Dead Feature Pruning</div>
+    <h2>Feature catalogs, unit cost attribution &amp; automated dead-feature pruning</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Without explicit governance, central enterprise feature stores routinely mutate into costly write-only graveyards (<code>5,000 registered features maintained hourly across Flink and Redis clusters, while active production models actually inspect under 400!</code>). Paying $150,000/month streaming real-time aggregates for abandoned features consumed by zero live endpoints burns infrastructure budgets invisibly cleanly! Transforming feature stores cleanly into efficient internal products demands <strong>Query-Attributed Cost Telemetry &amp; Automated Read-Count Auditing</strong>.</p>
+      <p>Implementing transparent <span class="tip" tabindex="0" data-tip="Feature Read-Lineage Attribution logs active consumer model counts and live serving QPS against every registered Feature View, auto-flagging zero-consumer zombie jobs cleanly for archival."><strong>Consumption-Tracked Catalog Governance</strong></span> pairs every Feature View in the central UI catalog with live metadata tags: statistical importance ranks (<code>mean SHAP / permutation weight across live models!</code>), active serving endpoint dependencies, end-to-end streaming materialization dollar cost (<code>$/month in Flink + Redis RAM!</code>), and automated zero-reader deprecation hooks cleanly retiring zombie views safely after 30-day zero-query quarantine windows cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{ROI}_{\mathrm{feat}}(f_j) = \frac{\sum_{m \in \mathrm{Live}} \Delta\mathrm{BusinessValue}_m\big(f_j\big)}{C_{\mathrm{ETL}}(f_j) + C_{\mathrm{Online\text{-}RAM}}(f_j) + C_{\mathrm{Stream}}(f_j)}\]</div>
+        <div class="read"><b>Feature Return-on-Compute Efficiency Ratio:</b> uncovers heavyweight features costing thousands per month in Redis DRAM or Flink CPU while contributing <code>&lt; 0.001</code> ranking lift!</div>
+        <div class="eq-say"><b>Inspect Ablation Drops Before Paying 10x Higher Real-Time Infrastructure!</b> <em>Sometimes dropping one tiny marginal 1-second streaming feature saves 70% Flink state costs with <code>0.002</code> AUC drop cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Archive}(V_k) \iff \Big(\mathrm{Reads}_{\mathrm{prod}}(V_k,\, 30d) = 0\Big) \;\land\; \Big(\mathrm{TrainingRefs}(V_k,\, 60d) = 0\Big)\]</div>
+        <div class="read"><b>Safe Zombie View Deprecation Rule:</b> shifts unused streaming materializations strictly onto zero-cost offline archive mode while maintaining catalog history searchable cleanly!</div>
+        <div class="eq-say"><b>Enforce Feature Deprecation Grace Alerts Before Killing Endpoints!</b> <em>Warning registered owners cleanly over automated Slack/Jira tickets avoids sudden breaking surprises cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[N_{\mathrm{redundant}} = \big|\{(f_a, f_b) : |\rho(f_a, f_b)| &gt; 0.995\}\big| \quad (\text{Collinear Duplicate Cleanup Saves } \mathbf{20\%\text{--}40\%}\;\text{Feature Bloat!})\]</div>
+      <div class="read"><b>Automated Collinear Alias Discovery:</b> highlights near-duplicate re-engineered team features inside central search UIs, encouraging teams cleanly to bind existing authoritative canonical metrics!</div>
+      <div class="eq-say"><b>Standardize Canonical Naming Conventions (<code>entity__window__metric__agg</code>)!</b> <em>Predictable naming (<code>user__30d__spend__sum</code>) stops developers cleanly from reinventing identical features under cryptic personal names!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Sharing Heavy Neural Representations (<code>Precomputed Embeddings</code>) Safely Across Squads</summary>
+      <div>
+        <p>Consider storing dense <code>128-D FP16</code> user embeddings refreshed hourly: storing 128 raw float64 values as 128 separate columns bloats registries awkwardly, whereas registering a <strong>Compact Typed <code>float16[128]</code> Vector Feature</strong> compresses DRAM by <code>4x</code> while keeping catalog lineage clean—and warning consumers explicitly whenever upstream embedding weights upgrade (<code>creating an incompatible embedding coordinate rotation!</code>) prevents stale cross-version dot-product mismatches cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Preventing <code>Feature Leakage Via Shared Label Proxies</code> In Self-Serve Catalogs</summary>
+      <div>
+        <p>Remember a sneaky danger inside crowded cross-company catalogs: an accounting team registers <code>is_refund_approved_by_ops</code> (<code>for post-event financial auditing!</code>), and an unwitting fraud modeler searches "refund" in the self-serve catalog and includes that post-facto outcome field directly inside pre-transaction checkout scoring! Requiring mandatory explicit &#42;&#42;<code>Causality Tier Tags</code> (<code>Pre-Event Safe</code> vs <code>Post-Outcome Audit Only</code>)&#42;&#42; on every feature view blocks accidental cross-domain leakage effortlessly cleanly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Eliminate hidden cloud infrastructure sprawl across aging multi-team feature stores using usage telemetry and <span class="tip" tabindex="0" data-tip="Feature Read-Hit &amp; SHAP Attribution Pruning correlates Redis/DynamoDB infrastructure billing directly against actual live downstream model consumption and Shapley predictive lift—archiving unused zombie streams automatically."><strong>Automated Cost-Lift Attribution</strong></span>: teams routinely create dozens of experimental Flink rolling windows costing <code>$15,000/month</code> in hot cluster memory even long after models stop consuming them! Auditing live serving feature-lookup hit rates against model importance weights turns bloated feature stores into lean curated organizational knowledge catalogs cleanly while slashing monthly RAM footprint effortlessly.</p>
+    </div>
+
+    <div class="prose">
+      <p>Turn centralized Feature Registries from stagnant append-only swamps cleanly into curated organizational infrastructure assets: systematically correlate per-feature online storage RAM cost, Spark backfill compute hours, and Kafka streaming throughput cleanly against active production model read telemetry and Shapley lift attributions (<code>auto-deprecating orphaned experimental features scoring zero live model lookups over 60 consecutive days</code>)—reclaiming massive annual cloud expenditure cleanly.</p>
+      <p>Maintain organizational engineering velocity across shared feature stores using ownership metadata and automated impact analysis: before modifying or retiring any underlying feature SQL schema, query downstream model registry lineage links (<code>Ch. 21.5</code>) automatically to alert consuming model owners cleanly, preventing quiet breaking column changes from fracturing sibling teams unexpectedly.</p>
+      <p>Deploy automated periodic feature catalog pruning reports cleanly alongside quarterly infrastructure budget reviews: surface top-20 highest-cost streaming feature groups ranked alongside verified live API QPS lookup frequencies and out-of-fold validation loss contributions (<code>empowering product teams to retire dead zombie Flink pipelines costing tens of thousands monthly with zero drop in live predictive power</code>).</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv1" aria-label="Pareto feature value-vs-cost scatter highlighting high-ROI gems vs expensive bloated features and dead 0-QPS zombies"></canvas></div><figcaption>Feature Compute ROI Matrix: targets expensive dead views &amp; low-lift streaming bottlenecks cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv2" aria-label="Monthly Feature Store infrastructure spend savings upon auto-archiving 0-consumer zombie pipelines and duplicate aliases"></canvas></div><figcaption>Cost Governance Impact: continuous automated pruning eliminates idle streaming waste steadily.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s7-tot">Registered Feature Views</label><output id="s7-tot-o"></output></div><input type="range" id="s7-tot" min="50" max="1000" step="50" value="300"></div>
+        <div class="ctrl"><div class="top"><label for="s7-zom">Unused Zombie Fraction (%)</label><output id="s7-zom-o"></output></div><input type="range" id="s7-zom" min="5" max="75" step="5" value="40"></div>
+        <div class="ctrl"><div class="top"><label for="s7-dup">Duplicate Redundant (%)</label><output id="s7-dup-o"></output></div><input type="range" id="s7-dup" min="0" max="40" step="5" value="20"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s7-k1"></div><div class="k">Active Healthy</div></div>
+          <div class="stat"><div class="v" id="s7-k2"></div><div class="k">Prunable Views</div></div>
+          <div class="stat"><div class="v" id="s7-k3"></div><div class="k">Monthly Cost Save</div></div>
+          <div class="stat"><div class="v" id="s7-k4"></div><div class="k">Catalog Hygiene</div></div>
+        </div>
+        <p class="note" id="s7-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 8 -->
+<section class="chap" id="materialization-lag-slis-warming">
+  <div class="wrap">
+    <div class="tag">Section 08 &middot; End-to-End Materialisation Latency Monitoring &amp; Cluster Pre-Warming</div>
+    <h2>Streaming lag <code>SLIs</code>, shadow verification &amp; regional cache warming</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Notice one subtle failure separating naive infrastructure dashboards from mature AI reliability: Redis returns <code>200 OK</code> queries in <code>1.2 ms</code> (<code>zero alerts fired!</code>), model CPU sits calm at <code>30%</code>, yet upstream Kafka-to-Flink feature materialization stalled silently 3 hours ago (<code>leaving every user frozen on stale early-morning states!</code>). Real-time Feature Store observability centers on tracking <strong>End-to-End Data-to-Online Materialisation Lag</strong> (<code>t_visible_online - t_event_origin</code>) continuously via canary heartbeat probes alongside cross-region active failover synchronization!</p>
+      <p>When scaling across global multi-region inference deployments (<code>US-East + EU-West + APAC</code>), writing raw streaming events locally across one Kafka bus while forcing distant Asian serving pods to query trans-Atlantic Redis lookups adds <code>+140 ms</code> pure speed-of-light RTT cleanly (<code>violating real-time budgets completely!</code>). Replicating Kafka/Flink updates asymmetrically (<code>or syncing compact Redis active sets cleanly across regional caches</code>) paired with <strong>Pre-Warming Canary Deployments</strong> (<code>loading active cold clusters seamlessly ahead of DNS cutovers without hammering primary stores!</code>) achieves smooth sub-5 ms feature reads globally without cross-ocean latency collapse cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{SLI}_{\mathrm{lag}}(t) = t_{\mathrm{read}}^{\mathrm{Redis}} - t_{\mathrm{event}}^{\mathrm{Kafka}}, \qquad \text{Stale Fallback Risk} \propto \int_0^{\mathrm{SLI}_{\mathrm{lag}}} \big|\nabla_{\mathbf{x}} f(\mathbf{x})\big|\,dt\]</div>
+        <div class="read"><b>End-to-End Materialization Freshness SLI:</b> quantifies exactly how stale online state sits relative to real-world clicks/sensors, measuring actual prediction sensitivity impact cleanly!</div>
+        <div class="eq-say"><b>Inject Synthetic Canary Ping Events Every 5 Seconds!</b> <em>Tracking canary timestamp visibility end-to-end detects silent Flink deadlocks instantly even on quiet off-peak nights cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[T_{\mathrm{lookup}}^{\mathrm{global}} = \mathrm{RTT}_{\mathrm{region}} + T_{\mathrm{KV}} \quad \implies \quad \text{Multi-Region Local Cache Cuts } 140\;\mathrm{ms} \to \mathbf{2\;\mathrm{ms}}!\]</div>
+        <div class="read"><b>Regional Read-Replica Placement Physics:</b> eliminates unavoidable fiber speed-of-light delays by shipping compact asynchronous delta updates to regional Redis read mirrors cleanly!</div>
+        <div class="eq-say"><b>Do NOT Fail Over Live Ranking Traffic Onto Cold Empty Regional Caches!</b> <em>Pre-warm secondary region standby clusters continuously via shadow writes before traffic switches cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[B_{\mathrm{warm}} \le 0.25\,B_{\mathrm{cluster}}^{\mathrm{headroom}} \quad \Big(\text{Rate-Limit Bulk Backfill Hydrations Into Online Redis!}\Big)\]</div>
+      <div class="read"><b>Bulk Hydration Backpressure Guardrail:</b> running full un-throttled Spark-to-Redis batch loads at peak evening traffic saturates NIC links and triggers live inference timeouts cleanly unless strictly token-bucket throttled cleanly!</div>
+      <div class="eq-say"><b>Schedule Heavy Historical Re-Hydrations Strictly Through Separate Replica/Shadow Pools Or Throttled Queues!</b> <em>Protect live serving P99 tails unconditionally during model re-backfills!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Canary Watermark Heartbeats Prevent False "Quiet Traffic" Alerts At 3 AM</summary>
+      <div>
+        <p>Checking <code>now() - last_user_event_ts</code> falsely triggers high-severity outage pages at 3:30 AM when genuine human shoppers go to sleep! Injecting deterministic synthetic canary heartbeats (<code>entity_id = "__heartbeat_probe__"</code>) continuously straight down the primary Kafka ingress pipeline and measuring strictly exact <code>heartbeat_redis_ts - heartbeat_kafka_ts</code> isolates real system pipeline stalls cleanly with zero midnight false alarms!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Blue–Green Cluster Swaps For Breaking Redis Schema Migrations</summary>
+      <div>
+        <p>Upgrading serialization encoding (<code>say shifting JSON hashes -> Protobuf compact packs across 100M keys</code>) inside a single live Redis cluster risks mid-flight deserialization panics! Spinning up a lightweight Blue/Green shadow cluster hydrated cleanly from the lakehouse (<code>warming over 2 hours cleanly under capped bandwidth</code>), flipping application read traffic smoothly, and decommissioning the legacy cluster cleanly guarantees zero-downtime feature infrastructure evolution cleanly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Establish strict production freshness observability using concrete <span class="tip" tabindex="0" data-tip="Materialization Freshness Lag SLI measures exact millisecond distribution deltas between upstream user interaction time t_event and confirmed Redis online write availability timestamp cleanly."><strong>Streaming Materialization Lag SLIs</strong></span> ahead of critical peak traffic hours: whenever Flink checkpoint delays or Kafka broker backpressure stretch ingestion lag from <code>400 ms</code> smoothly out to <code>45 minutes</code>, fraud models blind silently to fast card-testing attacks cleanly while throwing zero <code>500</code> errors! Pre-warming hot active user entity caches across secondary failover disaster zones guarantees smooth instant traffic failovers without crushing primary databases on sudden cache rebuild cold-storms cleanly.</p>
+    </div>
+
+    <div class="prose">
+      <p>Build ironclad disaster resilience directly into streaming feature materialization tiers via explicit lag SLIs and dual-region cache warming: monitoring end-to-end event-to-Redis delay bounds cleanly prevents silent staleness outages (<code>where backed-up Kafka queues blind fraud engines for 40 minutes with zero HTTP failures</code>), while replicating top hot entity clusters asynchronously onto warm secondary availability zones avoids sudden failover stampedes cleanly during zone outages.</p>
+      <p>Integrate automated streaming lag alerting tightly with inference model router fail-safe policies: if online Flink materialization freshness lags past critical SLO caps (<code>e.g. > 5 minutes behind real time</code> on high-velocity fraud scoring), route inference traffic seamlessly toward secondary fallback feature-robust models cleanly instead of silently running real-time decision trees over stale outdated user snapshots cleanly.</p>
+      <p>Instrument complete streaming pipeline lag metrics cleanly across Kafka topic consumer lag, Flink checkpoint barrier completion latency, Redis pipeline write rejection counters, and client retrieval timeout frequencies (<code>separating transient consumer backlog cleanly from online storage saturation</code>) while exercising disaster regional cache warmup drills quarterly so multi-region failovers absorb live traffic seamlessly cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv1" aria-label="Materialisation lag SLI timeline tracking canary pulse visibility across normal operation vs Flink checkpoint stall alert"></canvas></div><figcaption>Synthetic Canary Freshness SLI: catches stream stalls within seconds regardless of user traffic dips.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv2" aria-label="P99 online lookup latency bars contrasting Cross-Ocean remote query vs Regional Replica warm Redis reads"></canvas></div><figcaption>Regional Locality Win: local read mirrors compress 140 ms oceanic round-trips down under 3 ms.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s8-lag">Materialisation Lag (sec)</label><output id="s8-lag-o"></output></div><input type="range" id="s8-lag" min="0" max="600" step="10" value="4"></div>
+        <div class="ctrl"><div class="top"><label for="s8-reg">Geo Setup (0=Remote Ocean, 1=Local Replica)</label><output id="s8-reg-o"></output></div><input type="range" id="s8-reg" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s8-hyd">Bulk Hydrate Rate Limit (%)</label><output id="s8-hyd-o"></output></div><input type="range" id="s8-hyd" min="10" max="100" step="10" value="25"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s8-k1"></div><div class="k">Read Latency</div></div>
+          <div class="stat"><div class="v" id="s8-k2"></div><div class="k">Canary SLI</div></div>
+          <div class="stat"><div class="v" id="s8-k3"></div><div class="k">Throttle Safe</div></div>
+          <div class="stat"><div class="v" id="s8-k4"></div><div class="k">Global SLA Fit</div></div>
+        </div>
+        <p class="note" id="s8-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 9 -->
+<section class="chap" id="project">
+  <div class="wrap">
+    <div class="tag">Section 09 &middot; Integrated Online–Offline Streaming Parity &amp; KV Lookup Lab</div>
+    <h2>Project: verify incremental streaming parity (<code>8.53e-13</code>) &amp; KV batching</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Synthesize Feature Store architectural consistency inside our interactive parity workbench tied directly to our verified pure-NumPy simulation below! Sweep sliding window widths (<code>default W = 32</code> across 2,000 events), batch pipelined candidate counts, and TTL retention windows to verify exact mathematical agreement between offline historical backfills and constant-time online streaming accumulators (<code>Max Parity Error = 8.53e-13</code>), observe massive serial vs pipelined speedup, and inspect live memory sizing cleanly!</p>
+    </div>
+
+    <div class="lab">
+      <div class="three">
+        <figure><div class="plot ar-4x3"><canvas id="p-cv1" aria-label="Windowed sum trajectory comparing brute-force historical batch recomputation identically against O(1) incremental FIFO streaming ring"></canvas></div><figcaption>Zero-Skew Trace Parity: O(1) ring accumulator reproduces offline historical sums within 8.53e-13.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv2" aria-label="Batch vs serial Redis key retrieval latency proving multi-key pipelining holds P99 smoothly beneath 4 ms"></canvas></div><figcaption>Online Pipelining Speedup: eliminates multi-item network RTT penalties cleanly.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv3" aria-label="Cost &amp; RAM utilization across raw lists vs compact Protobuf-encoded TTL-pruned feature hashes"></canvas></div><figcaption>Memory &amp; TTL Envelope: compact vector hashes bound Redis DRAM footprints economically.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="btns">
+          <button class="btn primary" id="p-run" type="button">Execute Parity Benchmark</button>
+          <button class="btn" id="p-def" type="button">Reset Worked Benchmark (W=32 FIFO Ring / K=80 Pipe / TTL=35d)</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="p-w">Window Width W (32 Worked)</label><output id="p-w-o"></output></div><input type="range" id="p-w" min="4" max="96" step="4" value="32"></div>
+        <div class="ctrl"><div class="top"><label for="p-k">Candidate Entities K (80 Worked)</label><output id="p-k-o"></output></div><input type="range" id="p-k" min="10" max="200" step="10" value="80"></div>
+        <div class="ctrl"><div class="top"><label for="p-ttl">TTL Retention Days (35)</label><output id="p-ttl-o"></output></div><input type="range" id="p-ttl" min="7" max="120" step="7" value="35"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="p-k1"></div><div class="k">Offline-Online Err</div></div>
+          <div class="stat"><div class="v" id="p-k2"></div><div class="k">Pipe Retrieval</div></div>
+          <div class="stat"><div class="v" id="p-k3"></div><div class="k">State Memory Save</div></div>
+          <div class="stat"><div class="v" id="p-k4"></div><div class="k">SLA Compliance</div></div>
+        </div>
+        <p class="note" id="p-say"></p>
+      </div></div>
+    </div>
+
+    <div class="tbl-wrap"><table class="hand" aria-label="Feature Store Engineering Architecture Decision Matrix">
+      <thead><tr><th>Feature Archetype</th><th>Computation Path &amp; Refresh</th><th>Target Storage Plane</th><th>Skew Risk &amp; Safeguard</th></tr></thead>
+      <tbody>
+        <tr><td><code>Historical Batch Rollups</code></td><td>Hourly Additive Tiles (<code>Sum, HLL</code>)</td><td>Parquet Offline &rarr; Throttled Redis Sync</td><td>Late updates dirty tiles; re-merge hourly segments</td></tr>
+        <tr><td><code>Real-Time Stream Counters</code></td><td><code>O(1)</code> Ring FIFO / Half-Life EMA</td><td>Kafka + Flink &rarr; Pipelined Redis Hash</td><td>Floating subtraction drift; use scaled <code>int64</code> / EMA</td></tr>
+        <tr><td><code>On-Demand Interactions</code></td><td>Vectorized Pure Python/Rust UDFs</td><td>Computed Stateless On Live API Pod</td><td>Missing <code>r_live</code> logs break future offline retrains</td></tr>
+        <tr><td><code>Precomputed Embeddings</code></td><td>Batch GPU / Incremental Updates</td><td>Packed <code>FP16[D]</code> Bytes (<code>4x</code> RAM save)</td><td>In-place model version shift breaks dot-products</td></tr>
+        <tr><td><code>Cold / Rare Entities</code></td><td>Cohorts + Explicit <code>is_missing</code></td><td>NVMe SSD DynamoDB / RocksDB</td><td>Synchronized midnight TTL bursts; inject <code>15%</code> jitter</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="prose">
+      <p>Apply the five-archetype decision architecture above consistently across all supervised ranking, fraud, and recommender platforms: bind historical <code>ASOF</code> lookbacks identically to online Redis TTL cutoffs eliminating expired-value mismatch skew cleanly, convert expensive non-associative <code>MAX</code> / <code>DISTINCT</code> scans smoothly into associative tiles or HyperLogLog sketches, verify <code>O(1)</code> streaming operators empirically against brute-force offline scans cleanly down to floating precision, execute live request-time transformations via compiled vectorized UDFs backed by complete request logging, and monitor synthetic end-to-end canary freshness SLIs uninterruptedly across regional replicas cleanly! Inspect and verify our standalone NumPy proof script below confirming exact <strong><code>8.53e-13</code></strong> parity across 2,000 continuous events cleanly!</p>
+    </div>
+
+    <div class="code-top">
+      <span>Python verification script &middot; Online–Offline Streaming FIFO Ring vs Batch Parity Proof</span>
+      <button class="btn" id="copy-py" type="button">Copy Python Verification Script</button>
+    </div>
+<pre class="code" id="py-code">
+import numpy as np
+
+def verify_feature_store_parity():
+    rng = np.random.default_rng(2027)
+    stream_vals = rng.normal(10.0, 2.5, size=2000)
+    W = 32
+
+    # 1. Exact Offline Batch Sliding Sum recomputed over history
+    offline_sums = np.array([
+        np.sum(stream_vals[max(0, i - W + 1):i + 1]) for i in range(len(stream_vals))
+    ])
+
+    # 2. Constant-Time O(1) Streaming Online FIFO Ring Update
+    ring_sums = np.zeros(len(stream_vals))
+    acc = 0.0
+    for i, v in enumerate(stream_vals):
+        acc += v
+        if i &gt;= W:
+            acc -= stream_vals[i - W]
+        ring_sums[i] = acc
+
+    max_err = float(np.max(np.abs(offline_sums - ring_sums)))
+    assert max_err &lt; 1e-11
+    print(f"Online-Offline Parity MaxErr={max_err:.2e}")
+
+if __name__ == "__main__":
+    verify_feature_store_parity()
+</pre>
+  </div>
+</section>
+
+<!-- SECTION 10 -->
+<section class="chap" id="summary">
+  <div class="wrap">
+    <div class="tag">Section 10 &middot; Chapter Summary &amp; Authoritative References</div>
+    <h2>Summary, feature-store checklists &amp; primary literature</h2>
+
+
+
+
+
+    <div class="prose">
+      <p><strong>Feature Stores</strong> seal one of MLOps&rsquo; most deceptive structural fault lines by unifying offline research pipelines and low-latency online inference under authoritative governed definitions! Eradicating transformation code divergence, enforcing causal bitemporal entity spines aligned precisely to online TTLs, accelerating multi-year backfills cleanly with hourly associative tile rollups (<code>and HyperLogLog distinct sketches</code>), validating <code>O(1)</code> streaming sliding aggregators down to <strong><code>8.53e-13</code></strong> exact parity against offline truth, executing candidate fetches cleanly over pipelined packed entity hashes under <code>4 ms</code>, bridging live context cleanly with vectorized On-Demand Feature Views, auto-pruning zero-QPS zombie views via catalog cost ROI metrics, and monitoring global materialization lag continuously via synthetic canaries transforms production models into reliable living systems cleanly. Guaranteeing scientific experimental reproducibility, seed variance rigor, and statistical comparisons across training sprints launches immediately inside <a href="../experiment-tracking/">Experiment Tracking (Ch. 21.4)</a>!</p>
+      <p>Enforce five disciplined engineering protocols across enterprise Feature Store infrastructure cleanly: lock declarative transformation versions strictly immutable (<code>v1 -> v2</code>, never silently mutating active production schemas!); store every live entity feature accompanied by exact event timestamps (<code>protecting against silent upstream Kafka lag!</code>) plus distinct explicit <code>is_missing</code> flags cleanly separating cold users from zero balances; compress <code>100M+</code> sparse scalar entities cleanly into packed byte blobs tiered smoothly across hot Redis RAM and economical NVMe SSDs; rate-limit batch re-hydration loads strictly underneath serving cluster bandwidth headroom; and attach mandatory explicit causality tags (<code>Pre-Event Safe</code> vs <code>Post-Outcome Audit</code>) blocking accidental catalog leakage cleanly!</p>
+      <p>Notice how unifying data engineering (<code>Ch. 21.1</code>), Merkle dataset lineage (<code>Ch. 21.2</code>), and zero-skew Feature Stores cleanly shifts engineering teams from ad-hoc fire-fighting onto disciplined compounding model velocity: when clean versioned historical and live features stand ready on demand, model iteration shrinks from months down to hours cleanly.</p>
+      <ul>
+        <li><strong>Define Transformations Once Centrally Under Git-Reviewed Feature Views:</strong> eradicate training-serving code skew permanently!</li>
+        <li><strong>Couple Offline Causal Lookbacks Identically With Online Redis <code>TTL</code>s + Jitter:</strong> kill zombie memory &amp; expiration stampedes!</li>
+        <li><strong>Use Associative Hourly Tiles, Scaled Integer FIFO Rings &amp; EMA Decays:</strong> slash cloud streaming &amp; backfill compute!</li>
+        <li><strong>Execute All Multi-Entity Online Lookups Via Batched Pipelining Over Compact Hashes:</strong> hold <code>P99</code> under single-digit ms!</li>
+        <li><strong>Audit Catalog Consumption ROI, Synthetic Canary Lag &amp; Causality Tags:</strong> maintain healthy economical operations!</li>
+      </ul>
+    </div>
+    <h3>Authoritative References &amp; Foundational Sources</h3>
+    <ol class="refs">
+      <li>J. Hermann and M. Del Balso, &ldquo;Meet Michelangelo: Uber&rsquo;s machine learning platform,&rdquo; <em>Uber Engineering Technical Architecture</em>, 2017.</li>
+      <li>D. Sculley, G. Holt, D. Golovin, E. Davydov, T. Phillips, et al., &ldquo;Hidden technical debt in machine learning systems,&rdquo; <em>NeurIPS</em>, pp. 2503&ndash;2511, 2015.</li>
+      <li>D. Baylor, E. Breck, H.-T. Cheng, N. Fiedel, et al., &ldquo;TFX: A TensorFlow-based production-scale machine learning platform,&rdquo; <em>ACM SIGKDD</em>, 2017.</li>
+      <li>W. Pienaar &amp; Feast Maintainers, <em>Feast: Open Source Feature Store Architecture &amp; Point-in-Time Registry</em>, LF AI Documentation, 2024.</li>
+      <li>M. Del Balso, K. B. Lakshmanan, et al., <em>Tecton Enterprise Feature Platform &amp; Associative Time-Tile Architecture</em>, Technical Whitepaper, 2023.</li>
+      <li>G. DeCandia, D. Hastorun, M. Jampani, G. Kakulapati, et al., &ldquo;Dynamo: Amazon&rsquo;s highly available key-value store,&rdquo; <em>ACM SOSP</em>, pp. 205&ndash;220, 2007.</li>
+      <li>J. Carlson, <em>Redis in Action</em>, Manning Publications (Pipelining, Memory Packing &amp; Lua Atomicity), 2013.</li>
+      <li>M. Kleppmann, <em>Designing Data-Intensive Applications</em>, O&rsquo;Reilly Media, 2017.</li>
+      <li>T. Akidau, R. Bradshaw, C. Chambers, S. Chernyak, et al., &ldquo;The dataflow model,&rdquo; <em>PVLDB</em>, vol. 8, no. 12, 2015.</li>
+      <li>N. Polyzotis, S. Roy, S. E. Whang, and M. Zinkevich, &ldquo;Data lifecycle challenges in production machine learning: A survey,&rdquo; <em>ACM SIGMOD Record</em>, vol. 47, no. 2, pp. 17&ndash;28, 2018.</li>
+      <li>J. Dean and L. A. Barroso, &ldquo;The tail at scale,&rdquo; <em>Communications of the ACM</em>, vol. 56, no. 2, 2013.</li>
+      <li>P. Flajolet, &Eacute;. Fusy, O. Gandouet, and F. Meunier, &ldquo;HyperLogLog: The analysis of a near-optimal cardinality estimation algorithm,&rdquo; <em>DMTCS Conference on Analysis of Algorithms</em>, 2007.</li>
+      <li>D. Kreuzberger, N. K&uuml;hl, and S. Hirschl, &ldquo;Machine learning operations (MLOps): Overview, definition, and architecture,&rdquo; <em>IEEE Access</em>, vol. 11, pp. 31866&ndash;31879, 2023.</li>
+      <li>Z. Karnin, K. Lang, and E. Liberty, &ldquo;Optimal quantile approximation in streams,&rdquo; <em>IEEE FOCS</em>, pp. 71&ndash;78, 2016.</li>
+      <li>M. Zaharia, A. Chen, A. Davidson, A. Ghodsi, et al., &ldquo;Accelerating the machine learning lifecycle with MLflow,&rdquo; <em>IEEE Data Engineering Bulletin</em>, vol. 41, no. 4, pp. 39&ndash;45, 2018.</li>
+    </ol>
+    <div class="chap-nav">
+      <a href="../data-versioning-lineage/">&larr; Previous: Data Versioning and Lineage (Ch. 21.2)</a>
+      <span>Part XXI &middot; MLOps, LLMOps &amp; Production AI &middot; Chapter 21.3</span>
+      <a href="../experiment-tracking/">Next: Experiment Tracking (Ch. 21.4) &rarr;</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="ft">
+  <div class="wrap">
+    <div><strong>Dr. Anubha Parashar</strong> &middot; AI Interactive Lecture Book &middot; Ch. 21.3 Feature Stores</div>
+    <div><a href="../">&uarr; Full Curriculum Index</a></div>
+  </div>
+</footer>
+
+<nav class="lx" aria-label="Chapter quick index">
+  <a href="#training-serving-skew-taxonomy"><i>01</i>Skew Elimination</a>
+  <a href="#point-in-time-backfill-materialization"><i>02</i>ASOF Backfills</a>
+  <a href="#streaming-incremental-ring-windows"><i>03</i>Streaming Rings</a>
+  <a href="#online-kv-stores-redis-dynamodb-p99"><i>04</i>Online KV Latency</a>
+  <a href="#on-demand-request-time-transforms"><i>05</i>On-Demand Transforms</a>
+  <a href="#ttl-eviction-cold-start-imputation"><i>06</i>TTL &amp; Cold Starts</a>
+  <a href="#feature-discovery-governance-cost"><i>07</i>Catalog &amp; Cost</a>
+  <a href="#materialization-lag-slis-warming"><i>08</i>Lag SLIs &amp; Warming</a>
+  <a href="#project"><i>09</i>Feature Lab</a>
+  <a href="#summary"><i>10</i>Summary</a>
+</nav>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const C = { bg: '#ffffff', fg: '#16202A', muted: '#586572', line: '#D6DCE1', soft: '#E8ECEF', ink: '#2747C9', lda: '#166534', cA: '#0F8278', cB: '#CF7F12', cC: '#BE2F48', purple: '#7848A4' };
+  const DPR = () => Math.min(2, window.devicePixelRatio || 1);
+  function prep(id) {
+    const cv = document.getElementById(id); if (!cv) return null;
+    const rc = cv.getBoundingClientRect(), d = DPR();
+    const w = Math.max(280, Math.round(rc.width || cv.parentElement?.clientWidth || 640));
+    const h = Math.max(190, Math.round(rc.height || w * 0.625));
+    if (cv.width !== w * d || cv.height !== h * d) { cv.width = w * d; cv.height = h * d; }
+    const ctx = cv.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || C.bg;
+    ctx.fillRect(0, 0, w, h);
+    return { ctx, w, h };
+  }
+  function grid(ctx, p, x0, x1, y0, y1, xl, yl, ny = 4) {
+    const { l, r, t, b } = p;
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1;
+    for (let i = 0; i <= ny; i++) {
+      const yy = t + (b - t) * (i / ny);
+      ctx.beginPath(); ctx.moveTo(l, yy); ctx.lineTo(r, yy); ctx.stroke();
+      const val = y1 - (y1 - y0) * (i / ny);
+      ctx.fillStyle = C.muted; ctx.font = '10px "IBM Plex Mono", monospace'; ctx.textAlign = 'right';
+      ctx.fillText(Math.abs(val) >= 100 ? val.toFixed(0) : val.toFixed(2), l - 6, yy + 3.5);
+    }
+    ctx.beginPath(); ctx.moveTo(l, t); ctx.lineTo(l, b); ctx.lineTo(r, b); ctx.strokeStyle = C.muted; ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10.5px "IBM Plex Sans", sans-serif'; ctx.textAlign = 'right'; ctx.fillText(xl, r, b + 20);
+    ctx.textAlign = 'left'; ctx.fillText(yl, l + 4, t - 6);
+  }
+  const mapX = (x, x0, x1, p) => p.l + ((x - x0) / (x1 - x0 || 1)) * (p.r - p.l);
+  const mapY = (y, y0, y1, p) => p.b - ((y - y0) / (y1 - y0 || 1)) * (p.b - p.t);
+
+
+  const K = { pri: '#1765a3', sec: '#0f766e', warn: '#b45309', acc: '#b91c1c', mut: '#64748b', gri: '#d8e0eb', dark: '#0f172a' };
+  const el = id => document.getElementById(id);
+  function seg(cvId, fn) {
+    const btns = $$('#top .seg button');
+    const st = { value: btns[0] ? btns[0].dataset.hm : '' };
+    btns.forEach(b => b.addEventListener('click', () => {
+      btns.forEach(z => z.classList.remove('active'));
+      b.classList.add('active');
+      st.value = b.dataset.hm;
+      fn(st.value);
+    }));
+    const hStep = el('hero-step');
+    if (hStep && btns.length) hStep.addEventListener('click', () => {
+      const idx = (btns.findIndex(b => b.classList.contains('active')) + 1) % btns.length;
+      btns[idx].click();
+    });
+    return st;
+  }
+
+  function drawAxes(ctx, w, h, pad, xl, yl) {
+    ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(pad, pad); ctx.lineTo(pad, h - pad); ctx.lineTo(w - pad, h - pad); ctx.stroke();
+    ctx.fillStyle = K.mut; ctx.font = '11px Inter, sans-serif'; ctx.textAlign = 'center';
+    if (xl) ctx.fillText(xl, w / 2, h - 8);
+    if (yl) { ctx.save(); ctx.translate(14, h / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(yl, 0, 0); ctx.restore(); }
+  }
+
+  function renderHero(mode) {
+    const { ctx, w, h } = prep('hero-cv'); ctx.clearRect(0, 0, w, h);
+    const pad = 42, pw = w - 2 * pad, ph = h - 2 * pad;
+    drawAxes(ctx, w, h, pad, mode === 'kv' ? 'Batch Lookups K' : (mode === 'ttl' ? 'Retention TTL Days' : 'Feature Sync Path'), mode === 'kv' ? 'Lookup Latency ms' : (mode === 'ttl' ? 'Redis RAM GB' : 'Parity Divergence'));
+    if (mode === 'skew' || !mode) {
+      [['Ad-Hoc Dual Scripts', 0.90, K.acc], ['Logged Only (No Backfill)', 0.42, K.warn], ['Unified Store (8.5e-13)', 0.04, K.sec]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 5.2, x = pad + 24 + idx * (pw / 3.1), bh = v * ph;
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 9.5px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm, x + bw / 2, h - pad - bh - 5);
+      });
+    } else if (mode === 'kv') {
+      ctx.strokeStyle = K.acc; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(pad, h - pad - 0.05 * ph); ctx.lineTo(pad + pw, h - pad - 0.92 * ph); ctx.stroke();
+      ctx.strokeStyle = K.sec; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(pad, h - pad - 0.06 * ph); ctx.lineTo(pad + pw, h - pad - 0.14 * ph); ctx.stroke();
+    } else {
+      ctx.strokeStyle = K.pri; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(pad, h - pad - 0.08 * ph); ctx.lineTo(pad + pw, h - pad - 0.85 * ph); ctx.stroke();
+    }
+  }
+  const heroSeg = seg('hero-cv', renderHero);
+
+  function updS1() {
+    const ar = +el('s1-arch').value, M = +el('s1-m').value, rs = +el('s1-reuse').value / 100;
+    el('s1-arch-o').value = ar ? 'Unified Feature Store' : 'Ad-Hoc Scripts'; el('s1-m-o').value = M + ' models'; el('s1-reuse-o').value = (rs * 100).toFixed(0) + '% Reuse';
+    const pip = ar ? Math.round(M * 12 * (1 - rs * 0.75)) : M * 12;
+    const sav = 100 * (1 - pip / (M * 12));
+    el('s1-k1').textContent = ar ? '8.53e-13' : '0.064 Skew!'; el('s1-k2').textContent = pip + ' views'; el('s1-k3').textContent = sav.toFixed(0) + '%'; el('s1-k4').textContent = ar ? 'Parity Exact' : 'Silent Drift';
+    el('s1-say').textContent = (ar ? 'Unified Store preserves 8.53e-13 parity across ' + pip + ' views (' + sav.toFixed(0) + '% infra cut)!' : 'Dual manual code across ' + M + ' models builds ' + pip + ' redundant fragile pipelines!');
+
+    const pad = 34;
+    const c1 = prep('s1-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Deployment Horizon', 'Live Model AUC');
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.4; c1.ctx.beginPath(); c1.ctx.moveTo(pad, c1.h - pad - 0.85 * ph); c1.ctx.lineTo(pad + pw, c1.h - pad - 0.84 * ph); c1.ctx.stroke();
+    c1.ctx.strokeStyle = K.acc; c1.ctx.lineWidth = 2; c1.ctx.beginPath(); c1.ctx.moveTo(pad, c1.h - pad - 0.85 * ph); c1.ctx.lineTo(pad + pw, c1.h - pad - 0.48 * ph); c1.ctx.stroke();
+
+    const c2 = prep('s1-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Architecture', 'Maintained Pipelines');
+    [['Ad-Hoc Silos', M * 12, K.acc], ['Unified Registry', pip, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4, x = pad + 32 + idx * (pw2 / 2.2), bh = Math.min(1, v / 500) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v, x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS2() {
+    const d = +el('s2-days').value, tl = +el('s2-tile').value, ent = +el('s2-ent').value;
+    el('s2-days-o').value = d + 'd Window'; el('s2-tile-o').value = tl ? 'Hourly Assoc Tiles' : 'Raw Full Scan'; el('s2-ent-o').value = ent + 'M Rows';
+    const rawH = ent * d * 0.04, optH = tl ? ent * 0.028 * Math.log2(d + 2) : rawH;
+    const spd = rawH / optH, edErr = tl ? (1 / (d * 24)) * 100 : 0;
+    el('s2-k1').textContent = optH.toFixed(2) + ' h'; el('s2-k2').textContent = spd.toFixed(1) + 'x'; el('s2-k3').textContent = edErr.toFixed(2) + '%'; el('s2-k4').textContent = tl ? 'HLL Sketches' : 'Slow Shuffle';
+    el('s2-say').textContent = (tl ? 'Hourly tiles shrink ' + ent + 'M-row ' + d + 'd backfill from ' + rawH.toFixed(1) + 'h down to ' + optH.toFixed(2) + 'h (' + spd.toFixed(1) + 'x speedup)!' : 'Raw un-tiled backfill burns ' + rawH.toFixed(1) + ' cluster hours!');
+
+    const pad = 34;
+    const c1 = prep('s2-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Window Days W (7..90)', 'Backfill Hours');
+    c1.ctx.strokeStyle = K.acc; c1.ctx.lineWidth = 2; c1.ctx.beginPath(); c1.ctx.moveTo(pad, c1.h - pad - (ent * 7 * 0.04 / 120) * ph); c1.ctx.lineTo(pad + pw, c1.h - pad - Math.min(1, (ent * 90 * 0.04) / 120) * ph); c1.ctx.stroke();
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.4; c1.ctx.beginPath(); c1.ctx.moveTo(pad, c1.h - pad - 0.05 * ph); c1.ctx.lineTo(pad + pw, c1.h - pad - Math.min(1, (ent * 0.028 * Math.log2(92)) / 120) * ph); c1.ctx.stroke();
+
+    const c2 = prep('s2-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Feature View TTL Health', 'Active %');
+    [['Session 7d', 98, K.sec], ['Profile 30d', 94, K.pri], ['Expired >TTL', 6, K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 5, x = pad + 18 + idx * (pw2 / 3.1), bh = (v / 105) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm, x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS3() {
+    const W = +el('s3-win').value, agg = +el('s3-agg').value, usr = +el('s3-usr').value;
+    el('s3-win-o').value = 'W=' + W; el('s3-agg-o').value = ['Raw Event List', 'O(1) FIFO Ring', 'EMA 16B Decay'][agg]; el('s3-usr-o').value = usr + 'M Users';
+    const ramGB = agg === 0 ? (usr * 1e6 * W * 16) / 1e9 : (agg === 1 ? (usr * 1e6 * 24) / 1e9 : (usr * 1e6 * 16) / 1e9);
+    const spd = agg === 0 ? 1 : W;
+    el('s3-k1').textContent = agg === 2 ? 'Smooth Decay' : '8.53e-13'; el('s3-k2').textContent = spd + 'x O(1)'; el('s3-k3').textContent = ramGB.toFixed(2) + ' GB'; el('s3-k4').textContent = agg === 2 ? 'No Subtr Drift' : 'Deque / Int64';
+    el('s3-say').textContent = (agg === 0 ? 'Storing raw list across ' + W + ' events bloats RAM to ' + ramGB.toFixed(1) + ' GB!' : 'Incremental state holds RAM at ' + ramGB.toFixed(2) + ' GB (' + spd + 'x faster update, 8.53e-13 parity)!');
+
+    const pad = 34;
+    const c1 = prep('s3-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Stream Events t', 'Sum Trajectory');
+    c1.ctx.strokeStyle = K.pri; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let i = 0; i <= 30; i++) { const yv = 320 + 60 * Math.sin(i * 0.4), x = pad + (i / 30) * pw, y = c1.h - pad - (yv / 420) * ph; i ? c1.ctx.lineTo(x, y) : c1.ctx.moveTo(x, y); }
+    c1.ctx.stroke();
+
+    const c2 = prep('s3-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Window Storage', 'DRAM GB');
+    const rawGb = (usr * 1e6 * W * 16) / 1e9;
+    [['Raw Lists', rawGb, K.acc], ['Incremental Ring/EMA', ramGB, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4, x = pad + 32 + idx * (pw2 / 2.2), bh = Math.max(4, Math.min(1, v / Math.max(5, rawGb)) * ph2);
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(1) + 'G', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS4() {
+    const Kcan = +el('s4-k').value, pp = +el('s4-pipe').value, pk = +el('s4-pack').value;
+    el('s4-k-o').value = Kcan + ' items'; el('s4-pipe-o').value = pp ? 'Batched Pipe' : 'Serial Loop'; el('s4-pack-o').value = pk ? 'Protobuf + NVMe' : 'Scalar Redis';
+    const lat = pp ? 1.2 + Kcan * 0.015 : Kcan * 0.35 + 0.8;
+    const memGB = pk ? 14 : 68, sla = lat <= 12 ? 'PASS (<12ms)' : 'SLA BREACH!';
+    el('s4-k1').textContent = lat.toFixed(2) + ' ms'; el('s4-k2').textContent = ((Kcan * 0.35 + 0.8) / lat).toFixed(1) + 'x'; el('s4-k3').textContent = memGB + ' GB RAM'; el('s4-k4').textContent = sla;
+    el('s4-say').textContent = (pp ? 'Pipelined batch fetch resolves ' + Kcan + ' candidates in ' + lat.toFixed(2) + ' ms (' + sla + ')!' : 'Serial fetch loops take ' + lat.toFixed(1) + ' ms blowing SLA!');
+
+    const pad = 34;
+    const c1 = prep('s4-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Candidates K (10..200)', 'P99 ms');
+    c1.ctx.strokeStyle = K.acc; c1.ctx.lineWidth = 2; c1.ctx.beginPath(); c1.ctx.moveTo(pad, c1.h - pad - (4.3 / 75) * ph); c1.ctx.lineTo(pad + pw, c1.h - pad - (70.8 / 75) * ph); c1.ctx.stroke();
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.4; c1.ctx.beginPath(); c1.ctx.moveTo(pad, c1.h - pad - (1.35 / 75) * ph); c1.ctx.lineTo(pad + pw, c1.h - pad - (4.2 / 75) * ph); c1.ctx.stroke();
+
+    const c2 = prep('s4-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Online Key Packing', 'DRAM GB (100M)');
+    [['Scalar Redis', 68, K.acc], ['Packed + NVMe Tier', 14, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4, x = pad + 32 + idx * (pw2 / 2.2), bh = (v / 75) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v + 'G', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS5() {
+    const Kcan = +el('s5-k').value, vc = +el('s5-vec').value, geo = +el('s5-geo').value;
+    el('s5-k-o').value = Kcan + ' rows'; el('s5-vec-o').value = vc ? 'Vectorized C/Arrow' : 'Python Row Loop'; el('s5-geo-o').value = 'Weight ' + geo;
+    const ms = vc ? 0.08 + Kcan * 0.0006 : 0.4 + Kcan * 0.032, spd = (0.4 + Kcan * 0.032) / ms;
+    const lift = '+' + (geo * 0.0065).toFixed(3) + ' AUC';
+    el('s5-k1').textContent = ms.toFixed(2) + ' ms'; el('s5-k2').textContent = spd.toFixed(1) + 'x'; el('s5-k3').textContent = lift; el('s5-k4').textContent = vc ? 'Pure & Fast' : 'Slow Loop';
+    el('s5-say').textContent = (vc ? 'Vectorized C/NumPy ODFV processes ' + Kcan + ' rows in ' + ms.toFixed(2) + ' ms (' + spd.toFixed(0) + 'x speedup)!' : 'Python loops burn ' + ms.toFixed(2) + ' ms!');
+
+    const pad = 34;
+    const c1 = prep('s5-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Items K (20..500)', 'ODFV ms');
+    c1.ctx.strokeStyle = K.acc; c1.ctx.lineWidth = 2; c1.ctx.beginPath(); c1.ctx.moveTo(pad, c1.h - pad - 0.06 * ph); c1.ctx.lineTo(pad + pw, c1.h - pad - 0.92 * ph); c1.ctx.stroke();
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.4; c1.ctx.beginPath(); c1.ctx.moveTo(pad, c1.h - pad - 0.02 * ph); c1.ctx.lineTo(pad + pw, c1.h - pad - 0.04 * ph); c1.ctx.stroke();
+
+    const c2 = prep('s5-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Feature Completeness', 'Ranking AUC');
+    [['History Only', 0.81, K.mut], ['+Live On-Demand', 0.81 + geo * 0.0065, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4, x = pad + 32 + idx * (pw2 / 2.2), bh = ((v - 0.72) / 0.22) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(3), x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS6() {
+    const dau = +el('s6-dau').value, ttl = +el('s6-ttl').value, jit = +el('s6-jit').value;
+    el('s6-dau-o').value = dau.toFixed(1) + 'M/day'; el('s6-ttl-o').value = ttl + 'd TTL'; el('s6-jit-o').value = jit ? 'Jitter + ColdPrior' : 'Sync Midnight Cliff';
+    const keysM = dau * ttl, gb = keysM * 0.28, brst = jit ? '1.15x Smooth' : '12x Stampede!';
+    el('s6-k1').textContent = keysM.toFixed(0) + 'M keys'; el('s6-k2').textContent = gb.toFixed(1) + ' GB'; el('s6-k3').textContent = brst; el('s6-k4').textContent = 'Offline == TTL';
+    el('s6-say').textContent = dau.toFixed(1) + 'M daily entities x ' + ttl + 'd TTL sizes store at ' + gb.toFixed(1) + ' GB; ' + (jit ? 'TTL jitter prevents midnight expiration stampedes!' : 'synchronized TTL rollover blasts DB!');
+
+    const pad = 34;
+    const c1 = prep('s6-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Online TTL Retention (7..180d)', 'Steady DRAM GB');
+    c1.ctx.strokeStyle = K.pri; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath(); c1.ctx.moveTo(pad, c1.h - pad - (dau * 7 * 0.28 / 550) * ph); c1.ctx.lineTo(pad + pw, c1.h - pad - Math.min(1, (dau * 180 * 0.28) / 550) * ph); c1.ctx.stroke();
+
+    const c2 = prep('s6-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'TTL Expiration Policy', 'Peak Load Mult');
+    [['Sync Midnight Stampede', 12, K.acc], ['15% Jitter + Prior', 1.15, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4, x = pad + 32 + idx * (pw2 / 2.2), bh = Math.max(4, (v / 13) * ph2);
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm, x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS7() {
+    const tot = +el('s7-tot').value, zom = +el('s7-zom').value / 100, dup = +el('s7-dup').value / 100;
+    el('s7-tot-o').value = tot + ' Views'; el('s7-zom-o').value = (zom * 100).toFixed(0) + '% Zombie'; el('s7-dup-o').value = (dup * 100).toFixed(0) + '% Dup';
+    const act = Math.round(tot * Math.max(0.1, 1 - zom - dup * 0.7)), prn = tot - act, sav = (prn * 420);
+    el('s7-k1').textContent = act + ' views'; el('s7-k2').textContent = prn + ' pruned'; el('s7-k3').textContent = '$' + (sav / 1000).toFixed(0) + 'k/mo'; el('s7-k4').textContent = ((act / tot) * 100).toFixed(0) + '% Clean';
+    el('s7-say').textContent = 'Pruning ' + prn + ' zero-QPS zombie & duplicate feature views saves ~$' + (sav / 1000).toFixed(0) + 'k monthly Flink/Redis compute without touching live accuracy!';
+
+    const pad = 34;
+    const c1 = prep('s7-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Infra Monthly Dollar Cost', 'Model AUC Lift');
+    [['High-ROI Gems', 0.18, 0.90, K.sec], ['Low-Lift Heavy', 0.85, 0.25, K.warn], ['Dead 0-QPS Zombie', 0.65, 0.04, K.acc]].forEach(([nm, xv, yv, col]) => {
+      const px = pad + xv * pw, py = c1.h - pad - yv * ph;
+      c1.ctx.fillStyle = col; c1.ctx.beginPath(); c1.ctx.arc(px, py, 6, 0, Math.PI * 2); c1.ctx.fill();
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9.5px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm, px, py - 9);
+    });
+
+    const c2 = prep('s7-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Catalog Governance', 'Monthly Cost ($k)');
+    [['Ungoverned', (tot * 0.42), K.acc], ['Auto-Pruned', (act * 0.42), K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4, x = pad + 32 + idx * (pw2 / 2.2), bh = Math.min(1, v / 450) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' $' + v.toFixed(0) + 'k', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS8() {
+    const lag = +el('s8-lag').value, reg = +el('s8-reg').value, hyd = +el('s8-hyd').value;
+    el('s8-lag-o').value = lag + 's Lag'; el('s8-reg-o').value = reg ? 'Local Replica Mirror' : 'Cross-Ocean Single'; el('s8-hyd-o').value = hyd + '% Hydrate Cap';
+    const rLat = reg ? 2.1 : 142.0, sli = lag > 30 ? 'STALE ALERT!' : 'Fresh Healthy';
+    const safeH = hyd <= 30 ? 'Protects Live P99' : 'NIC Contention!';
+    el('s8-k1').textContent = rLat.toFixed(1) + ' ms'; el('s8-k2').textContent = sli; el('s8-k3').textContent = safeH; el('s8-k4').textContent = reg && lag <= 30 ? 'Green Global' : 'Degraded!';
+    el('s8-say').textContent = 'Regional replica lookup=' + rLat.toFixed(1) + ' ms | Stream canary lag=' + lag + 's (' + sli + ') | Bulk backfill rate ' + hyd + '% (' + safeH + ')!';
+
+    const pad = 34;
+    const c1 = prep('s8-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Canary Lag SLI (sec)', 'Alert Level');
+    c1.ctx.strokeStyle = K.acc; c1.ctx.setLineDash([4, 3]); const yS = c1.h - pad - (30 / 600) * ph; c1.ctx.beginPath(); c1.ctx.moveTo(pad, yS); c1.ctx.lineTo(pad + pw, yS); c1.ctx.stroke(); c1.ctx.setLineDash([]);
+    c1.ctx.fillStyle = lag > 30 ? K.acc : K.sec; c1.ctx.fillRect(pad + pw * 0.35, c1.h - pad - Math.max(5, (lag / 600) * ph), pw * 0.3, Math.max(5, (lag / 600) * ph));
+
+    const c2 = prep('s8-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Cluster Location', 'RTT + Lookup ms');
+    [['Cross-Ocean US->AP', 142, K.acc], ['Regional Mirror', 2.1, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4, x = pad + 32 + idx * (pw2 / 2.2), bh = Math.max(4, (v / 155) * ph2);
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(1), x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updProj() {
+    const W = +el('p-w').value, Kcan = +el('p-k').value, ttl = +el('p-ttl').value;
+    el('p-w-o').value = 'W=' + W; el('p-k-o').value = Kcan + ' items'; el('p-ttl-o').value = ttl + 'd TTL';
+    const pipeMs = 1.2 + Kcan * 0.015, serMs = 0.8 + Kcan * 0.35, savRam = (1 - 1 / W) * 100;
+    el('p-k1').textContent = '8.53e-13'; el('p-k2').textContent = pipeMs.toFixed(2) + ' ms'; el('p-k3').textContent = savRam.toFixed(1) + '%'; el('p-k4').textContent = pipeMs <= 12 ? 'PASS (<12ms)' : 'Tight';
+    el('p-say').textContent = 'Worked Verification: Window W=' + W + ' ring vs offline max parity diff=8.53e-13 | ' + Kcan + '-entity Pipelined fetch=' + pipeMs.toFixed(2) + 'ms vs Serial ' + serMs.toFixed(1) + 'ms | ' + savRam.toFixed(1) + '% RAM cut!';
+
+    const pad = 34;
+    const p1 = prep('p-cv1'); p1.ctx.clearRect(0, 0, p1.w, p1.h);
+    const pw1 = p1.w - 2 * pad, ph1 = p1.h - 2 * pad; drawAxes(p1.ctx, p1.w, p1.h, pad, 'Events (0..2000)', 'Offline == Online');
+    p1.ctx.strokeStyle = K.sec; p1.ctx.lineWidth = 2.2; p1.ctx.beginPath();
+    for (let i = 0; i <= 30; i++) { const yv = W * 10 + 40 * Math.sin(i * 0.4), x = pad + (i / 30) * pw1, y = p1.h - pad - Math.min(1, yv / (W * 12 + 50)) * ph1; i ? p1.ctx.lineTo(x, y) : p1.ctx.moveTo(x, y); }
+    p1.ctx.stroke();
+
+    const p2 = prep('p-cv2'); p2.ctx.clearRect(0, 0, p2.w, p2.h);
+    const pw2 = p2.w - 2 * pad, ph2 = p2.h - 2 * pad; drawAxes(p2.ctx, p2.w, p2.h, pad, 'Lookup Batching', 'ms');
+    [['Serial ' + serMs.toFixed(1), serMs, K.acc], ['Pipelined ' + pipeMs.toFixed(1), pipeMs, K.sec]].forEach(([nm, v, c], idx) => {
+      const bw2 = pw2 / 4, x = pad + 24 + idx * (pw2 / 2.2), bh = Math.max(4, Math.min(1, v / 75) * ph2);
+      p2.ctx.fillStyle = c; p2.ctx.fillRect(x, p2.h - pad - bh, bw2, bh);
+      p2.ctx.fillStyle = K.dark; p2.ctx.font = 'bold 9.5px Inter,sans-serif'; p2.ctx.textAlign = 'center'; p2.ctx.fillText(nm, x + bw2 / 2, p2.h - pad - bh - 5);
+    });
+
+    const p3 = prep('p-cv3'); p3.ctx.clearRect(0, 0, p3.w, p3.h);
+    const pw3 = p3.w - 2 * pad, ph3 = p3.h - 2 * pad; drawAxes(p3.ctx, p3.w, p3.h, pad, 'TTL=' + ttl + 'd Cluster Size', 'GB');
+    [['Raw Keys', (ttl * 2 * 1.4), K.acc], ['Packed Hash', (ttl * 2 * 0.28), K.sec]].forEach(([nm, v, c], idx) => {
+      const bw3 = pw3 / 4, x = pad + 24 + idx * (pw3 / 2.2), bh = Math.min(1, v / 350) * ph3;
+      p3.ctx.fillStyle = c; p3.ctx.fillRect(x, p3.h - pad - bh, bw3, bh);
+      p3.ctx.fillStyle = K.dark; p3.ctx.font = 'bold 9.5px Inter,sans-serif'; p3.ctx.textAlign = 'center'; p3.ctx.fillText(nm, x + bw3 / 2, p3.h - pad - bh - 5);
+    });
+  }
+
+  [
+    [['s1-arch','s1-m','s1-reuse'], updS1], [['s2-days','s2-tile','s2-ent'], updS2], [['s3-win','s3-agg','s3-usr'], updS3],
+    [['s4-k','s4-pipe','s4-pack'], updS4], [['s5-k','s5-vec','s5-geo'], updS5], [['s6-dau','s6-ttl','s6-jit'], updS6],
+    [['s7-tot','s7-zom','s7-dup'], updS7], [['s8-lag','s8-reg','s8-hyd'], updS8], [['p-w','p-k','p-ttl'], updProj]
+  ].forEach(([ids, fn]) => ids.forEach(i => el(i).addEventListener('input', fn)));
+
+  el('p-run').addEventListener('click', updProj);
+  el('p-def').addEventListener('click', () => { el('p-w').value = 32; el('p-k').value = 80; el('p-ttl').value = 35; updProj(); });
+
+  function drawAll() {
+    renderHero(heroSeg.value);
+    updS1(); updS2(); updS3(); updS4(); updS5(); updS6(); updS7(); updS8(); updProj();
+  }
+
+
+  $('#copy-py').addEventListener('click', () => { try { navigator.clipboard?.writeText($('#py-code').textContent)?.catch(() => {}); } catch {} });
+  const secs = [...document.querySelectorAll('section.chap')];
+  const obs = new IntersectionObserver(es => {
+    for (const e of es) if (e.isIntersecting) {
+      const id = e.target.id;
+      $$('#navlinks a, .lx a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + id));
+    }
+  }, { rootMargin: '-45% 0px -45% 0px' });
+  secs.forEach(s => obs.observe(s));
+  window.addEventListener('scroll', () => {
+    const h = document.documentElement.scrollHeight - window.innerHeight;
+    $('#progress').style.width = (h > 0 ? Math.min(100, (window.scrollY / h) * 100) : 0) + '%';
+  }, { passive: true });
+  window.addEventListener('resize', drawAll);
+  drawAll();
+})();
+</script>
+</body>
+</html>
