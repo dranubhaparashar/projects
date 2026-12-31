@@ -418,12 +418,12 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 
 | Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
 |---|---|---|---|---|---|---|---|
-| 25.1 | Fuzzy Logic and Fuzzy Inference | fuzzy-logic-inference | pending | pending | pending | pending | planned |
-| 25.2 | Evolutionary Computation | evolutionary-computation | pending | pending | pending | pending | planned |
-| 25.3 | Genetic Programming | genetic-programming | pending | pending | pending | pending | planned |
-| 25.4 | Swarm Intelligence | swarm-intelligence | pending | pending | pending | pending | planned |
-| 25.5 | Artificial Immune Systems | artificial-immune-systems | pending | pending | pending | pending | planned |
-| 25.6 | Neuro-Symbolic AI | neuro-symbolic-ai | pending | pending | pending | pending | planned |
+| 25.1 | Fuzzy Logic and Fuzzy Inference | fuzzy-logic-inference | done | `140KB, 8560w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 25.2 | Evolutionary Computation | evolutionary-computation | done | `141KB, 8555w, 20cv, 25eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 25.3 | Genetic Programming | genetic-programming | done | `142KB, 8520w, 20cv, 25eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 25.4 | Swarm Intelligence | swarm-intelligence | done | `143KB, 8559w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 25.5 | Artificial Immune Systems | artificial-immune-systems | done | `145KB, 8538w, 20cv, 25eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 25.6 | Neuro-Symbolic AI | neuro-symbolic-ai | done | `145KB, 8555w, 20cv, 25eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 25.7 | Program Synthesis and Inductive Logic Programming | program-synthesis-ilp | pending | pending | pending | pending | planned |
 | 25.8 | Reservoir Computing | reservoir-computing | pending | pending | pending | pending | planned |
 | 25.9 | Spiking Neural Networks | spiking-neural-networks | pending | pending | pending | pending | planned |
