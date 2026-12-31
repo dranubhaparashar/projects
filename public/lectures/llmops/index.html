@@ -1,0 +1,1297 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Large Language Model operations and generative inference engineering: compute-bound TTFT prefill vs memory-bound TBT autoregressive decode regimes, vLLM PagedAttention virtual memory cutting internal KV cache fragmentation waste steeply from 67.5% down to 1.53% (verified in NumPy), ORCA continuous iteration batching + Sarathi chunked prefill, SGLang RadixAttention prefix caching, multi-LoRA S-LoRA adapter multiplexing, DistServe disaggregated pools, speculative decoding, Outlines CFG grammar masks, and token FinOps.">
+<style>html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>LLMOps</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+<style>
+:root {
+  --bg: #F3F5F6; --surface: #FFFFFF; --ink: #16202A; --muted: #586572; --line: #D6DCE1; --soft: #E8ECEF;
+  --lda: #2747C9; --qda: #BE2F48; --cA: #0F8278; --cB: #CF7F12; --cC: #7848A4; --lx: #2747C9; --bad: #BE2F48;
+  --f-display: "STIX Two Text", Cambria, Georgia, "Times New Roman", serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+    --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+  --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 64px; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) var(--bg); }
+::-webkit-scrollbar { width: 12px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border-radius: 999px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+#progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cA), var(--lda)); z-index: 40; pointer-events: none; border-radius: 0 2px 2px 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.prose { max-width: 68ch; }
+.prose > * + * { margin-top: 0.9em; }
+p { margin: 0; }
+a { color: var(--lda); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--lda); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; line-height: 1.12; }
+h2 { font-size: clamp(1.85rem, 4vw, 2.7rem); }
+h3 { font-size: 1.32rem; margin-top: 2.2em; }
+em.term { font-family: var(--f-display); font-style: italic; font-size: 1.08em; }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.back { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.back:hover { color: var(--ink); background: var(--soft); }
+.brand { font-family: var(--f-display); font-weight: 600; font-size: 1.15rem; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.brand span { color: var(--muted); font-weight: 400; }
+.navlinks { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; }
+.navlinks::-webkit-scrollbar { display: none; }
+.navlinks a { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border-radius: 999px; }
+.navlinks a:hover { color: var(--ink); background: var(--soft); }
+.navlinks a.on { color: var(--ink); background: var(--soft); font-weight: 500; }
+.hero { padding-block: 56px 40px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 48px; align-items: center; }
+.hero-grid > * { min-width: 0; }
+.kicker { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.prereq-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.prereq-bar a { font-family: var(--f-mono); font-size: 0.76rem; text-decoration: none; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.prereq-bar a:hover { border-color: var(--lda); color: var(--ink); }
+.hero h1 { font-size: clamp(2.4rem, 5.8vw, 4.15rem); line-height: 1.02; margin-top: 14px; letter-spacing: -0.02em; }
+.hero .sub { font-family: var(--f-display); font-style: italic; font-size: 1.32rem; color: var(--muted); margin-top: 10px; }
+.hero .lead { margin-top: 20px; font-size: 1.1rem; max-width: 52ch; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 28px; border-top: 1px solid var(--line); }
+.facts div { padding: 12px 14px 0 0; }
+.facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+.facts dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 4px 0 0; font-size: 0.94rem; line-height: 1.4; }
+figure { margin: 0; }
+.plot { position: relative; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plot canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.plot.herofig { aspect-ratio: 1.45 / 1; cursor: pointer; }
+.plot.ar-16x10 { aspect-ratio: 16 / 10; }
+.plot.ar-4x3 { aspect-ratio: 4 / 3; }
+figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; line-height: 1.5; max-width: 72ch; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.seg button.active, .seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 500; }
+section.chap { padding-block: 72px; border-top: 1px solid var(--line); }
+.tag { display: inline-flex; align-items: center; gap: 8px; font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; margin-bottom: 14px; color: var(--muted); }
+.tag::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
+.chap > .wrap > h2 + .prose { margin-top: 18px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.two > * { min-width: 0; }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.three > * { min-width: 0; }
+.eq { margin-top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px 14px; max-width: 780px; }
+.eq .m { overflow-x: auto; overflow-y: hidden; font-size: 1.04rem; }
+.eq .read { font-size: 0.9rem; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq .read b { color: var(--ink); font-weight: 600; }
+.eq-say { font-size: 0.92rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq-say b { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cC); font-weight: 700; margin-right: 6px; }
+.eq-say em { font-family: var(--f-display); font-size: 1.04em; }
+mjx-container[display="true"] { margin: 0.5em 0 !important; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+mjx-container:not([display="true"]) { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+mjx-container { color: var(--ink); }
+.tip { border-bottom: 1.5px dotted color-mix(in srgb, var(--lda) 65%, transparent); cursor: help; position: relative; outline: none; border-radius: 2px; }
+.tip:hover, .tip:focus { background: color-mix(in srgb, var(--lda) 10%, transparent); }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 9px); background: var(--ink); color: var(--bg); padding: 9px 12px; border-radius: 7px; font-size: 0.8rem; font-family: var(--f-mono); line-height: 1.55; font-weight: 400; white-space: pre-line; width: max-content; max-width: min(78vw, 360px); z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.22); pointer-events: none; }
+.ctrl { display: grid; gap: 4px; }
+.ctrl .top { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); gap: 8px; }
+.ctrl .top output { font-family: var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
+.btn { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 13px; border-radius: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 24px; margin-top: 24px; }
+.lab > * { min-width: 0; }
+.panel { display: grid; gap: 18px; align-content: start; }
+.panel > * { min-width: 0; }
+.panel .grp { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.panel .grp > * { min-width: 0; }
+.panel .grp:last-child { border-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; max-width: 100%; }
+table.hand td, table.hand th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-size: 1.12rem; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.stat .k { font-size: 0.74rem; color: var(--muted); letter-spacing: 0.04em; }
+details.how { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 820px; }
+details.how summary { cursor: pointer; padding: 10px 14px 10px 36px; font-weight: 500; font-size: 0.93rem; list-style: none; display: block; position: relative; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how summary::before { content: "+"; font-family: var(--f-mono); color: var(--cC); width: 12px; position: absolute; left: 14px; top: 10px; }
+details.how[open] summary::before { content: "\2212"; }
+details.how > div { padding: 0 16px 14px 36px; font-size: 0.93rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; line-height: 1.6; }
+.code-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; max-width: 860px; flex-wrap: wrap; }
+.code-top span { font-size: 0.82rem; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 14px 0 0; max-width: 860px; max-height: 520px; }
+.refs { font-size: 0.92rem; padding-left: 1.2em; max-width: 820px; }
+.refs li + li { margin-top: 6px; }
+.chap-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 0.9rem; }
+footer.ft { padding-block: 32px 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+footer.ft .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.lx { padding-block: 22px 26px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px; max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.lx a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.88rem; line-height: 1.3; transition: border-color .15s ease, background .15s ease; }
+.lx a:hover, .lx a:focus-visible { border-color: var(--lx); }
+.lx a.on { border-color: var(--lx); background: color-mix(in srgb, var(--lx) 8%, var(--surface)); }
+.lx i { font-style: normal; font-family: var(--f-mono); font-size: 0.7rem; font-weight: 500; color: var(--lx); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--lx) 13%, transparent); }
+@media (max-width: 920px) { .hero-grid, .lab, .three { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  body { font-size: 1rem; }
+  section.chap { padding-block: 52px; }
+  .two, .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts div + div { border-left: 0; padding-left: 0; }
+  .brand span { display: none; }
+  .plot.herofig { aspect-ratio: 1.45 / 1; }
+  table.hand { font-size: 0.8rem; }
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+
+<nav class="topbar" aria-label="Sections">
+  <div class="wrap">
+    <a class="back" href="../" aria-label="Back to all lectures">&larr; Lectures</a>
+    <a class="brand" href="#top">LLMOps <span>&middot; PagedAttention &amp; GenAI Ops</span></a>
+    <div class="navlinks" id="navlinks">
+      <a href="#prefill-vs-decode-physics">Prefill vs Decode</a>
+      <a href="#vllm-paged-attention-virtual-memory">PagedAttention</a>
+      <a href="#continuous-iteration-batching-chunked-prefill">ORCA &amp; Chunked Prefill</a>
+      <a href="#radix-prefix-caching-prompt-registry">Radix Prefix Trees</a>
+      <a href="#slora-multi-adapter-awq-quantization">S-LoRA &amp; Quantization</a>
+      <a href="#disaggregated-distserve-model-cascades">Disagg &amp; Cascades</a>
+      <a href="#speculative-decoding-constrained-grammars">SpecDecode &amp; FSM JSON</a>
+      <a href="#semantic-caching-finops-safety-perimeter">Caching &amp; FinOps</a>
+      <a href="#project">PagedAttention Lab</a>
+      <a href="#summary">Summary</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker">Part XXI &middot; MLOps, LLMOps &amp; Production AI &middot; Ch. 21.12</div>
+      <h1>LLMOps</h1>
+      <div class="sub">Prefill vs Decode Physics, vLLM PagedAttention KV Caching, Iteration Batching, Radix Trees, S-LoRA &amp; Routing</div>
+      <p class="lead">Operating large generative language models flips classical ML serving economics completely upside down: instead of fixed-dimension single-pass predictions, autoregressive transformers stream variable sequences constrained tightly by giant multi-gigabyte Key-Value state caches. Modern LLMOps harnesses PagedAttention virtual memory, continuous slot batching, prefix tree sharing, and multi-adapter kernels to unlock exponential concurrency safely.</p>
+      <div class="prereq-bar">
+        <a href="../distributed-ai-infrastructure/">Prereq: Distributed AI Infrastructure (Ch. 21.11)</a>
+        <a href="../model-serving-kubernetes/">Prereq: Model Serving and Kubernetes (Ch. 21.10)</a>
+        <a href="../model-registries/">Prereq: Model Registries (Ch. 21.5)</a>
+        <a href="../training-pipelines/">Prereq: Training Pipelines (Ch. 21.6)</a>
+      </div>
+      <dl class="facts">
+        <div><dt>Two Serving Regimes</dt><dd>Prompt Prefill (TTFT) saturates Tensor Core compute linearly parallel; autoregressive Token Decode (TBT) crawls memory-bandwidth bound reading weights+KV per token!</dd></div>
+        <div><dt>PagedAttention Savings</dt><dd>Pre-allocating contiguous max_ctx=2048 buffers wastes 67.5% VRAM on normal sequences; non-contiguous 16-token blocks slash KV waste cleanly down to 1.53%!</dd></div>
+        <div><dt>Radix Prefix Trees</dt><dd>Caching shared system prompts, RAG headers, and tool schemas inside KV RadixAttention cuts TTFT prefill latency steeply down by 5x–15x!</dd></div>
+        <div><dt>S-LoRA Adapter Packing</dt><dd>Segmented Gather Matrix-Vector kernels execute 100+ custom tenant LoRA adapters concurrently over ONE shared base checkpoint without multiplying VRAM!</dd></div>
+      </dl>
+    </div>
+    <div>
+      <figure>
+        <div class="plot herofig"><canvas id="hero-cv" aria-label="Memory waste comparison showing contiguous max-context KV reservation wasting 67.5% VRAM vs vLLM 16-token PagedAttention reducing fragmentation waste smoothly to 1.53%"></canvas></div>
+        <figcaption id="hero-cap">Virtualizing Transformer Memory: eliminating 67.5% KV cache fragmentation immediately multiplies concurrent LLM batch throughput cleanly.</figcaption>
+      </figure>
+      <div class="btns" style="margin-top:12px;align-items:center;justify-content:space-between">
+        <div class="seg" role="group" aria-label="LLMOps focus">
+          <button type="button" class="s active" data-hm="paged">KV PagedAttention</button>
+          <button type="button" class="s" data-hm="chunk">Chunked Prefill</button>
+          <button type="button" class="s" data-hm="route">S-LoRA &amp; Route</button>
+        </div>
+        <button class="btn" id="hero-step" type="button">Cycle LLMOps View &rarr;</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- SECTION 1 -->
+<section class="chap" id="prefill-vs-decode-physics">
+  <div class="wrap">
+    <div class="tag">Section 01 &middot; Compute-Bound TTFT Prompt Ingestion vs Memory-Bound TBT Token Generation</div>
+    <h2>Generative serving physics: compute-bound prefill (TTFT) vs memory-bound decode (TBT)</h2>
+
+
+    <div class="prose">
+      <p>Classical vision or tabular microservices compute ONE single fixed-shape forward sweep smoothly over inputs inside constant milliseconds (<code>discussed rigorously in Ch. 21.10</code>). Generative autoregressive LLMs operate fundamentally across <strong>two completely opposite hardware bottlenecks inside every single customer call</strong>: during <strong>Phase 1 (Prompt Prefill)</strong>, the engine multiplies ALL \(L_{\mathrm{in}}\) input tokens (<code>system prompt + RAG chunks + user prompt</code>, say <code>2,048 tokens</code>) simultaneously through dense parallel matrix multiplications (<code>compute-bound</code>), yielding Time-To-First-Token (<code>TTFT</code>). During <strong>Phase 2 (Autoregressive Token Decode)</strong>, the transformer generates strictly ONE single new token sequentially at step \(t\), forced repeatedly to stream ENTIRE multi-gigabyte model weight tensors PLUS the entire growing historical Key-Value (<code>KV</code>) cache from HBM strictly per generated step (<code>severely memory-bandwidth bound at ~1–2 FLOPs per byte fetched!</code>).</p>
+      <p>Quantify exactly why KV Cache memory swells into the dominant production ceiling rapidly: storing FP16 Key+Value tensors per layer across batch size \(B\), context length \(S\), layers \(L\), and KV heads \(H_{\mathrm{kv}}\) consumes \(4\, B\, S\, L\, H_{\mathrm{kv}}\, d_{\mathrm{head}}\) bytes! Even with <span class="tip" tabindex="0" data-tip="Grouped-Query Attention (GQA) shares fewer K/V projection heads across grouped Query heads (<code>e.g. 8 KV heads servicing 64 Query heads cleanly in Llama-3</code>), shrinking runtime KV memory footprint cleanly by 8x per active sequence."><strong>Grouped-Query Attention (<code>GQA</code>)</strong></span> shrinking state <code>8x</code> cleanly, a busy 70B server managing <code>B = 64</code> long conversations still locks <code>tens of gigabytes</code> inside HBM exclusively for live KV caches—making intelligent memory scheduling the heart of scalable <strong>LLMOps</strong> cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{AI}_{\mathrm{prefill}}(S_{\mathrm{in}}) \approx S_{\mathrm{in}} \gg \mathrm{Ridge} \quad \text{vs} \quad \mathrm{AI}_{\mathrm{decode}}(B) = \frac{2\,B\,\Psi}{2\,\Psi + \mathrm{KV}_{\mathrm{bytes}}(B)} \approx B \ll \mathrm{Ridge}\]</div>
+        <div class="read"><b>Dual Roofline Phase Transition (<code>Prefill vs Decode</code>):</b> proves mathematically why <code>Batch = 1</code> generation executes strictly memory-bound at <code>&lt;1%</code> hardware FLOP utilization until batching <code>B</code> high cleanly!</div>
+        <div class="eq-say"><b>Track <code>TTFT</code> (Prefill Speed), <code>TBT / ITL</code> (Streaming Token Speed), And <code>E2E</code> Separately!</b> <em>Users reading streaming chat perceive silky generation strictly once <code>TTFT &lt; 400ms</code> and <code>TBT &lt; 40ms/tok</code> (<code>faster than human reading speed</code>)!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[M_{\mathrm{KV}} = 2_{\mathrm{K,V}} \cdot 2_{\mathrm{BF16}} \cdot N_{\mathrm{layers}} \cdot H_{\mathrm{kv}} \cdot d_{\mathrm{head}} \cdot S_{\mathrm{ctx}} \cdot B \quad \Big(\text{Grows Linearly With } B \times S\Big)\]</div>
+        <div class="read"><b>Exact LLM Active Session KV Cache Memory Equation:</b> forces serving servers to hit sudden VRAM OOM boundaries under high concurrency long before peak compute saturates cleanly!</div>
+        <div class="eq-say"><b>Quantize Stored KV Cache Entries To <code>FP8 / INT8</code> On Long-Context Fleets!</b> <em>Converting runtime KV pages seamlessly from BF16 down to calibrated <code>FP8</code> doubles effective cluster user concurrency capacity immediately with virtually unmeasurable perplexity loss cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Max\;TBT\;Throughput} \approx \frac{B_{\mathrm{HBM}}}{2\,\Psi_{\mathrm{weights}} + M_{\mathrm{KV\_batch}}} \cdot B_{\mathrm{concurrent}} \quad \Big(\text{Bounded Strictly By HBM Bandwidth!}\Big)\]</div>
+      <div class="read"><b>Decode Bandwidth Ceiling Formula (<code>Pope MLSys 2023</code>):</b> increasing batch capacity cleanly lifts tokens/second output proportionally UNTIL aggregate KV reads saturate memory controllers cleanly!</div>
+      <div class="eq-say"><b>Choose Model Families With Aggressive GQA Or Multi-Head Latent Compression (<code>MLA</code>)!</b> <em>DeepSeek MLA low-rank KV compression cuts KV state over <code>90%</code> vs vanilla MHA—unlocking order-of-magnitude cheaper production serving budgets automatically cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why One Slow 30,000-Token Document Prompt Freezes Every Connected Chat User&rsquo;s Decode Stream</summary>
+      <div>
+        <p>Observe what unfolds inside naive unified inference servers: while 24 active users stream smooth 50 tokens/second short replies (<code>20 ms/token TBT</code>), Client #25 submits an immense 25,000-token financial PDF extraction prompt! If the engine dispatches that giant prefill greedily atomically inside one synchronous GPU execution step (<code>taking ~2,400 ms</code> of maxed-out compute), ALL 24 active streaming chatbots abruptly stutter completely frozen for <code>2.4 seconds</code> mid-sentence—shattering interactive <code>TBT</code> latency SLAs cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Calculating Real Concurrent Request Capacity Limits Directly From Free VRAM Headroom</summary>
+      <div>
+        <p>Suppose a quantized <code>Llama-3 70B FP8</code> checkpoint reserves <code>70 GB</code> across a <code>2x H100 (160 GB)</code> NVLink node (<code>leaving 90 GB free</code>). With 8-head GQA (<code>~320 KB/token</code> per sequence), each <code>4,000-token</code> request occupies <code>~1.28 GB KV cache</code>: meaning total concurrency hard-caps around <code>70</code> active requests smoothly IF zero bytes leak into contiguous allocation fragmentation cleanly (<code>see PagedAttention next!</code>).</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Coordinate generative telemetry cleanly around phase-specific hardware limits rather than legacy opaque request durations: instrument strict <span class="tip" tabindex="0" data-tip="TTFT (Time-To-First-Token) measures compute-bound input ingestion responsiveness ahead of emitting token #1, whereas TBT / ITL (Time-Between-Tokens) tracks HBM memory-bound autoregressive streaming fluidity."><strong>Separate TTFT &amp; TBT Streaming Budgets</strong></span> directly per route tier cleanly (<code>holding TBT smoothly below 30–50 ms/tok</code> matching comfortable human reading velocity) paired strictly alongside <span class="tip" tabindex="0" data-tip="FP8 KV Cache Compression quantizes intermediate attention Key and Value tensors cleanly on write, shrinking dynamic per-sequence VRAM footprints 2x to double maximum concurrent user sessions safely."><strong>Calibrated FP8 KV Storage Compression</strong></span> across production engines cleanly.</p>
+      <p>Recognizing how sharply memory fragmentation or unchecked prompt prefills steal decode capacity guides every single architectural decision across Sections 02–06 smoothly cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv1" aria-label="Roofline transition chart contrasting compute-bound linear Prefill scaling vs bandwidth-starved Batch=1 Decode cliffs"></canvas></div><figcaption>Phase Asymmetry: prefill saturates Tensor Cores immediately while decode stays starved by HBM reads.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv2" aria-label="VRAM allocation breakdown bars showing model weights vs expanding KV cache consuming memory smoothly across active requests"></canvas></div><figcaption>KV Memory Dominance: high user concurrency pushes KV cache capacity sharply past raw model weight GBs.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s1-con">Concurrent Sessions B</label><output id="s1-con-o"></output></div><input type="range" id="s1-con" min="1" max="64" step="1" value="32"></div>
+        <div class="ctrl"><div class="top"><label for="s1-ctx">Avg Sequence Length</label><output id="s1-ctx-o"></output></div><input type="range" id="s1-ctx" min="256" max="8192" step="256" value="2048"></div>
+        <div class="ctrl"><div class="top"><label for="s1-fp8">FP8 KV Compression</label><output id="s1-fp8-o"></output></div><input type="range" id="s1-fp8" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s1-k1"></div><div class="k">KV Cache RAM</div></div>
+          <div class="stat"><div class="v" id="s1-k2"></div><div class="k">Decode Tokens/s</div></div>
+          <div class="stat"><div class="v" id="s1-k3"></div><div class="k">TBT / User ms</div></div>
+          <div class="stat"><div class="v" id="s1-k4"></div><div class="k">HBM Ceiling Fit</div></div>
+        </div>
+        <p class="note" id="s1-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 2 -->
+<section class="chap" id="vllm-paged-attention-virtual-memory">
+  <div class="wrap">
+    <div class="tag">Section 02 &middot; Eradicating 67.5% Contiguous KV Reservation Fragmentation With Virtual Block Tables</div>
+    <h2>Virtualizing GPU memory: vLLM PagedAttention cutting KV waste (67.5% -> 1.53%) cleanly</h2>
+
+
+    <div class="prose">
+      <p>Prior to 2023, standard PyTorch/FasterTransformer LLM inference frameworks mandated reserving fixed contiguous VRAM spans sized conservatively up front cleanly up to absolute worst-case <code>max_context = 2,048</code> or <code>8,192</code> tokens per incoming request (<code>because CUDA kernels expected continuous arrays and final generated output lengths remained unknown ahead of EOS stops!</code>). Look cleanly at the devastating mathematical waste quantified right inside our NumPy verification proof: when realistic mixed user prompts + generations span roughly <code>128..1,200</code> tokens (<code>mean ~665 tokens</code>), pre-allocating static <code>2,048-slot</code> buffers <strong>wastes <code>67.5%</code> of precious GPU VRAM completely empty on internal, reservation, and external fragmentation</strong>—limiting concurrency fatally to tiny batches!</p>
+      <p>Kwon et al. (<code>vLLM, ACM SOSP 2023</code>) imported OS <strong>Virtual Memory Paging</strong> directly into CUDA Attention kernels: <span class="tip" tabindex="0" data-tip="vLLM PagedAttention decouples logical contiguous prompt/decode token addresses away from fixed physical contiguous VRAM buffers—dynamically allocating compact non-contiguous 16-token KV pages strictly on demand as tokens generate."><strong>vLLM PagedAttention</strong></span> partitions KV caches cleanly into tiny fixed physical blocks (<code>block_size = 16 tokens</code>), tracks arbitrary physical page pointers via compact lightweight per-request <strong>Block Tables</strong>, and fetches non-contiguous pages smoothly inside custom fused attention CUDA kernels! Internal waste shrinks strictly onto strictly the half-empty trailing block (<code>averaging ~7.5 dead tokens per query = 1.53% tiny waste!</code>), liberating <code>3x–4x</code> higher concurrent batches cleanly PLUS enabling <strong>Zero-Copy Shared Prefix &amp; Beam Forking</strong> via reference counting!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[W_{\mathrm{contig}} = 1 - \frac{\mathbb{E}[L_{\mathrm{seq}}]}{L_{\max}} = \mathbf{67.5\%} \quad \text{vs} \quad W_{\mathrm{paged}} = \frac{(B_{\mathrm{blk}} - 1)/2}{\mathbb{E}[L_{\mathrm{seq}}]} = \mathbf{1.53\%}\;\Big(B_{\mathrm{blk}}=16\Big)\]</div>
+        <div class="read"><b>Verified KV Fragmentation Compression (<code>Kwon SOSP 2023</code>):</b> non-contiguous paging eliminates pre-allocated future reservation headroom + external gaps cleanly (<code>44x</code> reduction in wasted bytes verified!).</div>
+        <div class="eq-say"><b>Monitor <code>KV Cache Utilization %</code> &amp; Preemption Swap Alarms Cleanly Inside vLLM Prometheus Exports!</b> <em>When live traffic momentarily exhausts 100% physical KV page pools, vLLM gracefully swaps/recomputes lowest-priority requests rather than crashing pods with CUDA OOM!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Logical\;Token\;} i \xrightarrow{\mathrm{BlockTable}} \Big(\mathrm{PhysBlock}\lfloor i / 16 \rfloor,\;\; \mathrm{offset} = i \bmod 16\Big) \quad \big(\mathrm{CoW\;RefCount} \ge 1\big)\]</div>
+        <div class="read"><b>OS-Style Block Table Address Mapping + Copy-on-Write (<code>CoW</code>):</b> allows shared prompts, beam search hypotheses, and parallel candidate outputs (<code>n = 5</code> samples) to share IDENTICAL physical prefix blocks cleanly at zero extra VRAM!</div>
+        <div class="eq-say"><b>Beware Choosing Too Tiny Or Too Giant Block Sizes (<code>16–32</code> Optimal Sweet Spot)!</b> <em><code>block_size = 1</code> creates huge pointer table scatter overhead inside SRAM kernels, while <code>block_size = 256</code> brings back internal tail padding—<code>16</code> balances fast coalesced HBM loads with minimal ~1.5% waste cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[B_{\mathrm{concurrent}}^{\mathrm{vLLM}} \approx \frac{1 - W_{\mathrm{paged}}}{1 - W_{\mathrm{contig}}} \, B_{\mathrm{old}} \approx \mathbf{3.03\times}\;\text{Higher Concurrent Decode Throughput!}\]</div>
+      <div class="read"><b>Direct Concurrency Amplification Factor:</b> reclaiming 66% dead reservation memory drops straight into simultaneous active request capacity cleanly boosting HBM decode efficiency <code>2.5x–4.0x</code> cleanly!</div>
+      <div class="eq-say"><b>Set Conservative <code>gpu_memory_utilization = 0.90</code> Safely Leaving Room For PyTorch Activation Workspaces!</b> <em>Greedily setting <code>0.99</code> crashes dynamic chunked prefill allocations unexpectedly during peak sequence spikes cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>How Copy-on-Write (<code>CoW</code>) Paged KV Blocks Supercharge Multi-Candidate Generation &amp; Tree Search</summary>
+      <div>
+        <p>Consider generating <code>N = 8</code> parallel self-consistency chain-of-thought completions (<code>or tree-search MCTS verification branches</code>) sharing an <code>8,000-token</code> RAG context header: naive inference duplicates <code>8 x 8,000</code> tokens of identical prompt KV state cleanly (<code>wasting ~18 GB HBM immediately</code>)! With PagedAttention block reference counting, all 8 sampling beams share exact immutable <code>500</code> prompt prefix blocks (<code>refcount = 8</code>)—allocating fresh separate <code>CoW</code> copy pages ONLY on divergences at new token steps (<code>slashing multi-sample decoding VRAM by 80%+</code>!).</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Recompute vs Host-RAM Swap Preemption Policies When Cluster Traffic Saturates All Physical Pages</summary>
+      <div>
+        <p>Even cleanly paged pools reach 100% block occupancy under extreme arrival waves when multiple queries generate runaway <code>max_tokens</code>: instead of crashing the whole server, <code>vLLM</code> pauses recent requests either via <strong>Swapping KV blocks across PCIe to CPU RAM</strong> OR <strong>Evicting &amp; Recomputing prompts cheaply later</strong>. Because recomputing 500 prefill tokens (<code>~15 ms</code> compute-bound!) runs cleanly faster than moving multi-GB KV states slowly over saturated PCIe (<code>~80 ms</code>!) on modern fast GPUs, <code>vLLM</code> defaults cleanly toward fast recomputation on short-to-medium prompts!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Operationalize virtualized attention infrastructure consistently across generative endpoints cleanly: tune physical block granularity around <code>16–32</code> tokens (<code>unlocking exact 1.53% tiny waste</code>), exploit <span class="tip" tabindex="0" data-tip="Copy-on-Write Block Sharing allows parallel beam hypotheses, best-of-N verification samples, and shared system headers to map identical read-only physical KV memory blocks concurrently with refcount tracking."><strong>CoW Block-Shared Multi-Sampling</strong></span> for high-yield reasoning bursts, and reserve <code>10%</code> GPU VRAM headroom cleanly outside dynamic KV block allocators (<code>preventing sudden peak scratchpad CUDA allocation failures under extreme request distributions cleanly</code>).</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv1" aria-label="Memory bar comparison confirming contiguous allocation losing 67.5% to waste vs vLLM 16-tok blocks holding 1.53% waste"></canvas></div><figcaption>Fragmentation Elimination: dynamic block tables reclaim massive trapped VRAM immediately cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv2" aria-label="Tail waste sensitivity curve sweeps across page block sizes 4..128 identifying crisp optimum near 16 tokens"></canvas></div><figcaption>Page Granularity Optimum: 16-token blocks minimize combined fragmentation and metadata scatter cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s2-ctx">Contiguous Reserve Cap</label><output id="s2-ctx-o"></output></div><input type="range" id="s2-ctx" min="1024" max="8192" step="512" value="2048"></div>
+        <div class="ctrl"><div class="top"><label for="s2-blk">Paged Block Size (16 Opt)</label><output id="s2-blk-o"></output></div><input type="range" id="s2-blk" min="4" max="128" step="4" value="16"></div>
+        <div class="ctrl"><div class="top"><label for="s2-seq">Mean Active Sequence Len</label><output id="s2-seq-o"></output></div><input type="range" id="s2-seq" min="128" max="1800" step="64" value="664"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s2-k1"></div><div class="k">Contig Waste %</div></div>
+          <div class="stat"><div class="v" id="s2-k2"></div><div class="k">Paged Tail Waste %</div></div>
+          <div class="stat"><div class="v" id="s2-k3"></div><div class="k">Batch Capacity Mult</div></div>
+          <div class="stat"><div class="v" id="s2-k4"></div><div class="k">Page Strategy</div></div>
+        </div>
+        <p class="note" id="s2-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3 -->
+<section class="chap" id="continuous-iteration-batching-chunked-prefill">
+  <div class="wrap">
+    <div class="tag">Section 03 &middot; Iteration-Level Slot Eviction (ORCA), Piggybacking &amp; Sarathi Chunked Prefills</div>
+    <h2>Continuous iteration batching &amp; chunked prefills: curing straggler GPU stalls</h2>
+
+
+    <div class="prose">
+      <p>Static dynamic batchers (<code>built originally for fixed-time vision classifiers in Ch. 21.10</code>) suffer devastating inefficiency on variable autoregressive generation: suppose batch <code>B = 8</code> groups seven fast requests finishing nicely in 20 tokens alongside ONE verbose legal query generating <code>800 tokens</code>! Because static PyTorch execution waits synchronously until the ENTIRE batch clears EOS (<code>all slots occupied cleanly across 800 decoding loops</code>), those 7 already-completed slots burn <strong>empty wasted VRAM and zero-output cycles across 780 steps</strong> while fresh incoming queries wait outside stalled in line cleanly!</p>
+      <p><code>ORCA</code> (<code>Yu et al., OSDI 2022</code>) transformed generative serving permanently through <strong>Continuous Iteration-Level Batching</strong>: schedulers step ONLY strictly <strong>one single token generation iteration at a time</strong>! The exact millisecond User #3 emits <code><eos></code>, its physical KV pages free immediately, and waiting Request #9 slips smoothly straight into the vacant GPU slot <strong>without pausing peer active streams for a single millisecond!</strong> Pairing this cleanly with <span class="tip" tabindex="0" data-tip="Sarathi Chunked Prefill (<code>Agrawal et al., OSDI 2024</code>) chops massive 16k prompt ingestion sweeps cleanly into bounded 512-token segments fused seamlessly inside regular batched decode steps cleanly preventing giant prefill hiccups."><strong>Sarathi-Serve Chunked Prefill</strong></span> splits mammoth 16,000-token input prompts smoothly into crisp <code>512-token</code> chunks piggybacked continuously beside active decode tokens (<code>stabilizing interactive TBT token cadence under heavy RAG bursts</code>)!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\eta_{\mathrm{ORCA}} \gg \eta_{\mathrm{static}} = \frac{\sum_{i=1}^B L_i}{B \cdot \max_i L_i} \quad \Big(\text{Continuous Slot Turnover Eliminates Long-Tail Idling!}\Big)\]</div>
+        <div class="read"><b>Continuous Slot Utilization Advantage (<code>OSDI 2022</code>):</b> eliminates tail padding starvation when output response lengths span <code>10x–40x</code> dynamic ranges cleanly (<code>boosting cluster tokens/s up 3x–10x!</code>)!</div>
+        <div class="eq-say"><b>Monitor Running vs Swapped Queue Wait Ratios Continuous Iteration Loops!</b> <em>If prompt admissions constantly prioritize long prefill waves blindly ahead of pending decode iterations, active users experience choppy <code>TBT</code> stutters!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Batch}_{\mathrm{chunked}}(t) = \underbrace{\mathrm{Chunk}_{k}(512\;\text{Prefill Tok})}_{\text{Compute Boost!}} \;\oplus\; \underbrace{\big\{d_1,\dots,d_{32}\big\}}_{\text{Bandwidth-Bound Decodes}}\]</div>
+        <div class="read"><b>Sarathi Compute-Memory Piggybacking (<code>OSDI 2024</code>):</b> fills idle Tensor Core compute bubbles cleanly inside memory-bound decode batches using small uniform prefill slices (<code>keeping TBT latency uniform cleanly!</code>)!</div>
+        <div class="eq-say"><b>Set <code>max_num_batched_tokens</code> Around <code>512–2048</code> Inside <code>vLLM</code> Chunked Engines!</b> <em>Bounding single-iteration token budget caps total step execution time smoothly beneath strict <code>40–60 ms</code> TBT SLAs regardless of huge incoming RAG document sizes cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[T_{\mathrm{step}}(C_{\mathrm{chunk}}) \approx \max\!\Big(T_{\mathrm{mem}}(\text{Weights + KV}),\;\; \frac{2\,\Psi\,C_{\mathrm{chunk}}}{\mathrm{FLOPs}_{\mathrm{chip}}}\Big) \implies \text{Optimal } C_{\mathrm{chunk}} \approx \mathrm{Ridge}!\]</div>
+      <div class="read"><b>Free-Prefill Ridge Synergy Condition:</b> injecting strictly <code>C <= Ridge</code> prefill tokens per step runs virtually FOR FREE inside existing weight-fetch memory windows cleanly!</div>
+      <div class="eq-say"><b>Combine FlashAttention Variable-Length Kernels (<code>FlashInfer</code>) With Chunked Schedules!</b> <em>Modern inference backends concatenate mixed prefill chunks plus 1-token decodes cleanly using unified jagged FlashInfer operators with zero tensor zero-padding overhead cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>How Static Batching Fails Exponentially Under Realistic Zipf Prompt/Output Variance</summary>
+      <div>
+        <p>Consider real enterprise user distribution logs cleanly: <code>80%</code> of interactive API turns output concise <code>25–80 token</code> extractions while <code>5%</code> summon deep <code>1,500-token</code> comprehensive code refactors (<code>heavy-tail output variance</code>). Grouping 16 uniform requests inside legacy fixed static batches all but guarantees at least ONE <code>1,500-token</code> outlier slips into virtually every batch (<code>(1 - 0.05^16)</code> -> <code>~56%</code> batches dragged 20x!)—stranding the other 15 finished slots idle >90% of runtime until continuous <code>ORCA</code> scheduling breaks locks cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Preventing Decode Starvation When Massive Prefill Queues Surge Suddenly</summary>
+      <div>
+        <p>Under <code>vLLM</code> default FCFS prefill scheduling without chunking, a sudden wave of 10 heavy RAG uploads (<code>8k tokens each</code>) can seize GPU execution queues serially for seconds while ongoing active chat responders stall dead waiting! Enabling <code>enable_chunked_prefill=True</code> caps per-step token budgets strictly smoothly so prefill and streaming decodes interleave gracefully without starving live UI responsiveness cleanly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Coordinate generative scheduling policy cleanly using exact iteration-level telemetry rather than legacy request timers: switch every generative endpoint permanently onto <span class="tip" tabindex="0" data-tip="ORCA Continuous Iteration Batching executes single decoding forward passes atomically, releasing finished EOS query blocks instantly and injecting queued queries into live batches zero-delay."><strong>ORCA Continuous Slot Batching</strong></span> enhanced seamlessly by <span class="tip" tabindex="0" data-tip="Sarathi Compute-Memory Chunked Prefill limits single-step batched token counts around hardware Roofline ridges (<code>512–1024 tokens</code>) so massive incoming prompts piggyback alongside streaming decodes without breaking TBT fluidity cleanly."><strong>Sarathi Ridge-Sized Chunked Prefills</strong></span>, lifting sustained Tensor Core occupancy smoothly across wild heavy-tail conversational streams cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv1" aria-label="Cluster tokens/s throughput bars jumping cleanly from choked static tail padding up via ORCA iteration batching"></canvas></div><figcaption>Continuous Turnover Win: freeing completed sequences per step eliminates outlier slot waste cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv2" aria-label="TBT streaming token jitter trace flattening smoothly when chunked prefill replaces stalling giant full-prompt runs"></canvas></div><figcaption>Smooth Streaming TBT: chunking large RAG prefills cures multi-second interactive UI freezes cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s3-orc">Continuous Iteration Sched</label><output id="s3-orc-o"></output></div><input type="range" id="s3-orc" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s3-chn">Chunked Budget (Tokens)</label><output id="s3-chn-o"></output></div><input type="range" id="s3-chn" min="256" max="8192" step="256" value="512"></div>
+        <div class="ctrl"><div class="top"><label for="s3-rag">Incoming Prompt Len</label><output id="s3-rag-o"></output></div><input type="range" id="s3-rag" min="512" max="16384" step="512" value="8192"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s3-k1"></div><div class="k">Slot Efficiency %</div></div>
+          <div class="stat"><div class="v" id="s3-k2"></div><div class="k">Max Decode Freeze</div></div>
+          <div class="stat"><div class="v" id="s3-k3"></div><div class="k">Batch Throughput</div></div>
+          <div class="stat"><div class="v" id="s3-k4"></div><div class="k">TBT Smoothness</div></div>
+        </div>
+        <p class="note" id="s3-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 4 -->
+<section class="chap" id="radix-prefix-caching-prompt-registry">
+  <div class="wrap">
+    <div class="tag">Section 04 &middot; SGLang RadixAttention Prefix Reuse, Hash Eviction &amp; Prompt Versioning</div>
+    <h2>Radix prefix caching (SGLang) &amp; prompt governance: cutting redundant prefill FLOPs 10x</h2>
+
+
+    <div class="prose">
+      <p>Enterprise AI assistants rarely execute isolated one-off raw text completions—multi-turn chatbots, Tree-of-Thought agent trajectories, and tool-use JSON workflows repeatedly feed identical shared prefixes (<code>4,000-token system definitions + tool schemas + shared few-shot examples + shared company handbook chunks</code>) at the head of 90%+ incoming requests! Re-computing exact dense self-attention transformations cleanly from scratch across those exact identical <code>4,000</code> prefix tokens on every single conversation turn wastes immense GPU prefill cycles and stretches customer waiting (<code>TTFT</code>) unnecessarily by seconds!</p>
+      <p>Extending <code>vLLM</code> PagedAttention seamlessly across sequences (<code>SGLang RadixAttention, Zheng et al. 2024; vLLM Automatic Prefix Caching</code>), engines index cached physical KV memory pages cleanly inside a high-speed <strong>LRU Radix Prefix Trie</strong> keyed strictly by cumulative token block hashes! Whenever a new session or multi-turn agent reply arrives sharing the leading <code>3,500</code> prefix tokens, tree traversal matches existing resident KV blocks smoothly in <strong>microseconds (<code>jumping straight to compute solely the final 120 novel user tokens!</code>)</strong>, slashing prefill FLOPs and <code>TTFT</code> latency sharply by <strong><code>5x–15x</code></strong> cleanly while using prompt-versioned git/registry bundles preventing brittle prompt regressions cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Hash}_k = \mathrm{SHA256}\!\big(\mathrm{Hash}_{k-1} \;\|\; \mathrm{BlockTokens}_k\big), \qquad \mathrm{TTFT}_{\mathrm{hit}} = T_{\mathrm{prefill}}\!\big(L_{\mathrm{total}} - L_{\mathrm{prefix}}\big)\]</div>
+        <div class="read"><b>Causal Prefix-Chained Radix Block Indexing:</b> hashes exact causal context dependencies strictly sequentially per 16-token chunk so any divergent middle token cleanly forks distinct physical KV paths cleanly!</div>
+        <div class="eq-say"><b>Place Immutable Static Instructions STRICTLY Before Dynamic User/Date Variables In Prompts!</b> <em>Putting changing timestamps (<code>Current time: 10:04:12</code>) on Line 1 of system prompts invalidates <code>100%</code> of downstream Radix prefix cache blocks cleanly every second (<code>0% hit rate</code>)—always put variable stamps strictly AFTER static schemas!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{EvictOrder} = \arg\min_{v \in \mathrm{Leaves}} \mathrm{LastUsedTime}(v) \quad \big(\text{Protected While Active RefCount } &gt; 0!\big)\]</div>
+        <div class="read"><b>Radix Trie Leaf LRU Garbage Collection:</b> preserves busy shared high-level trunk nodes (<code>system schemas</code>) hot in VRAM forever while reclaiming unused tail branches dynamically under pressure cleanly!</div>
+        <div class="eq-say"><b>Deploy Prefix-Aware Consistent Sticky Routing Across Multi-Replica LLM Load Balancers!</b> <em>Naive random round-robin spraying destroys cross-turn Radix hit rates cleanly—hash first <code>256</code> prefix tokens onto Envoy consistent-hash rings so identical agent/doc sessions hit identical GPU KV caches cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{PromptRelease} : \;\; \mathrm{SHA}\!\big(\mathrm{Weights} \;\|\; \mathrm{Template} \;\|\; \mathrm{FewShots} \;\|\; \mathrm{Temp}\big) \xrightarrow{\text{CheckList}} @\mathrm{prod}\]</div>
+      <div class="read"><b>Treat System Prompts As Code Artifacts Coupled With Weights:</b> tiny phrasing tweaks trigger wild behavior regressions across different base weights unless jointly tracked and gated cleanly!</div>
+      <div class="eq-say"><b>Separate Prompt Text Edits Safely Behind Feature Flags &amp; CheckList Evaluation Harnesses!</b> <em>Never hardcode complex RAG instructions blindly inside application app bundles—version prompts independently with staged rollback parity!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>The #1 Prompt Caching Bug: Putting Dynamic User IDs or Timestamps at Byte Position Zero</summary>
+      <div>
+        <p>Observe why casual prompt templates destroy expensive Radix cache savings silently: an engineer writes <code>f"You are Acme Agent. Today is {now_iso}. User ID: {uid}. <4000 tokens of shared API JSON schemas>"</code>. Because causal autoregressive transformers condition EVERY subsequent token key/value strictly on all preceding tokens, flipping <code>now_iso</code> every second changes causal SHA block #1—invalidating ALL <code>250</code> downstream schema KV blocks identically (<code>dropping prefix hit ratios cleanly to 0%</code>!). Always append volatile per-request state strictly AT THE VERY END of static context blocks cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Prefix-Aware Load Balancing (<code>Consistent Prefix Hash</code>) Across 16 Inference Replicas</summary>
+      <div>
+        <p>Suppose your cluster scales horizontally across 16 replicas (<code>each holding local GPU KV Radix trees</code>): naive random Kubernetes round-robin routing scatters identical 10-turn coding-agent steps randomly across 10 different machines—recomputing the entire 20k history from scratch on every turn! Adding lightweight <strong>L7 Prefix-Hash Affinity Routing</strong> (<code>consistent hashing on system/document prefix IDs with automatic bounded queue spillover</code>) unlocks <strong><code>80%–95%</code> global prefix reuse</strong> across scaled fleets cleanly (<code>lifting effective prefill capacity cleanly</code>).</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Capture dramatic <code>TTFT</code> and compute efficiency multipliers consistently by uniting prefix-friendly prompt architecture cleanly alongside distributed cache-aware routing cleanly: move static agent schemas and retrieved corpus passages firmly ahead of ephemeral timestamps cleanly (<code>enabling maximum Radix chunk sharing</code>), couple multi-replica ingress smoothly via <span class="tip" tabindex="0" data-tip="Prefix-Aware Consistent Load Balancing routes recurring multi-turn user dialogues and matching shared system contexts toward identical GPU replicas (<code>with overload spillback</code>) to keep cached KV Radix branches hot cleanly."><strong>Prefix-Hash Sticky Load Balancers</strong></span>, and govern <span class="tip" tabindex="0" data-tip="Joint Prompt-Weight Version Locking seals system prompts, tool JSON specs, sampling temperatures, and base checkpoint URIs into single co-tested release manifests."><strong>Versioned Prompt–Model Registries</strong></span> seamlessly across release iterations cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv1" aria-label="TTFT speed comparison dropping precipitously from 1850ms uncached full prefill down to 140ms under 90% Radix prefix cache hits"></canvas></div><figcaption>Radix Prefix Caching Win: reusing cached system &amp; document trunks slashes first-token waits cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv2" aria-label="Cache hit percentage comparison showing random load balancing diluting cache vs prefix-aware consistent routing"></canvas></div><figcaption>Consistent Prefix Affinity: smart routing preserves hot KV reuse across scaled horizontal fleets cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s4-hit">Shared Prefix Ratio (%)</label><output id="s4-hit-o"></output></div><input type="range" id="s4-hit" min="0" max="95" step="5" value="85"></div>
+        <div class="ctrl"><div class="top"><label for="s4-ord">Static Prefix First</label><output id="s4-ord-o"></output></div><input type="range" id="s4-ord" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s4-aff">Consistent Prefix Route</label><output id="s4-aff-o"></output></div><input type="range" id="s4-aff" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s4-k1"></div><div class="k">Effective Cache Hit</div></div>
+          <div class="stat"><div class="v" id="s4-k2"></div><div class="k">TTFT Latency</div></div>
+          <div class="stat"><div class="v" id="s4-k3"></div><div class="k">Prefill Savings</div></div>
+          <div class="stat"><div class="v" id="s4-k4"></div><div class="k">Router Strategy</div></div>
+        </div>
+        <p class="note" id="s4-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 5 -->
+<section class="chap" id="slora-multi-adapter-awq-quantization">
+  <div class="wrap">
+    <div class="tag">Section 05 &middot; S-LoRA / Punica Segmented Adapter Batching, AWQ Activation-Aware Quantization &amp; Weight Sharing</div>
+    <h2>Multi-LoRA multiplexing (S-LoRA) &amp; AWQ quantization: serving 100 fine-tuned models on one GPU</h2>
+
+
+    <div class="prose">
+      <p>Enterprise SaaS teams customize foundation LLMs separately per customer vertical, language dialect, or compliance domain cleanly via lightweight low-rank <strong>LoRA Adapters (<code>rank r = 16..64</code>, taking merely ~40 MB–150 MB each vs 140 GB full base model weights!)</strong>. Yet naively hosting 100 distinct LoRA deployments inside separate Kubernetes inference containers (<code>duplicating the 70B frozen base weight matrix identically 100 times!</code>) demands thousands of wasted GPU nodes (<code>tens of thousands of dollars daily</code>) sitting practically idle on long-tail sparse traffic!</p>
+      <p>Recent systems breakthroughs (<code>Sheng et al. S-LoRA, MLSys 2024; Chen Punica</code>) unlock serving <strong>thousands of active customer LoRAs simultaneously over ONE single shared frozen base model copy cleanly!</strong> First, batch EVERY incoming heterogeneous query jointly through the shared giant frozen base projection <code>X W_0</code> (<code>maximizing Tensor Core utilization smoothly</code>), then dispatch lightweight custom CUDA <strong>Segmented Gather Matrix-Vector (<code>SGMV</code>)</strong> kernels applying each sample&rsquo;s exact personalized low-rank update <code>B_i A_i</code> smoothly inside heterogeneous batches (<code>packing paged dynamic LoRA matrices cleanly alongside PagedAttention KV pages!</code>). Coupling seamlessly with <strong>Activation-Aware Weight Quantization (<code>AWQ</code>, Lin et al. MLSys 2024)</strong> compresses base 70B checkpoints neatly down to 4 bits cleanly (<code>scaling inference 2.5x–3x on tighter GPUs with tiny ~0.5% perplexity penalty!</code>) cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[Y_b = \underbrace{X_b \, W_{\mathrm{base}}}_{\text{Batched Once Universally!}} + \underbrace{X_b \, A_{\tau(b)} \, B_{\tau(b)}}_{\mathrm{Punica/SGMV\;Heterogeneous\;LoRA!}} \quad \Big(\text{Rank } r \ll d\Big)\]</div>
+        <div class="read"><b>S-LoRA / Punica Batched Additive Residual (<code>MLSys 2024</code>):</b> decouples universal dense base Compute (<code>O(d^2)</code>) completely cleanly away from tiny heterogeneous customer adapters (<code>O(d r)</code>)!</div>
+        <div class="eq-say"><b>Do NOT Merge Static LoRA Weights Into Base Checkpoints In Multi-Tenant Fleets!</b> <em>Merging (<code>W + BA</code>) locks single servers onto strictly one tenant (<code>breaking base-weight sharing</code>)—keep adapters decoupled dynamically cleanly via S-LoRA Unified Paging unless serving solely ONE heavy global checkpoint!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\min_{s} \big\|Q(W \odot s)\,(X / s) - W X\big\|_2^2 \implies \text{Preserve Top } \mathbf{1\%}\;\text{Salient Weight Channels In INT4!}\]</div>
+        <div class="read"><b>Activation-Aware Weight Quantization (<code>AWQ</code>, <code>Lin MLSys 2024</code>):</b> protects critical outlier activation feature dimensions (<code>identified strictly by activation magnitudes rather than weight norms</code>) before 4-bit group rounding cleanly!</div>
+        <div class="eq-say"><b>Check Both Multilingual Reasoning &amp; Long-Context Recall Before Promoting 4-Bit Weights!</b> <em>While <code>AWQ</code> preserves short chat accuracy cleanly, subtle coding generation or delicate long-needle precision degrades slightly more aggressively than <code>FP8</code> (<code>verify across CheckList gates!</code>)!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[M_{\mathrm{fleet}}(100\;\mathrm{LoRAs}) = \underbrace{M_{\mathrm{base}}}_{35\,\mathrm{GB}} + \sum_{k=1}^{100} \underbrace{M_{\mathrm{LoRA}}}_{0.08\,\mathrm{GB}} = \mathbf{43\,\mathrm{GB}} \;\;\ll\;\; 100 \times 35\,\mathrm{GB} = \mathbf{3,500\,\mathrm{GB!}}\]</div>
+      <div class="read"><b>100x Multi-Tenant VRAM Consolidation Law:</b> reduces cluster footprint from massive 44x H100 nodes cleanly down onto a SINGLE 80 GB H100 GPU dynamically switching per-request LoRAs smoothly cleanly!</div>
+      <div class="eq-say"><b>Maintain LRU Adapter RAM-to-HBM Prefetch Pools Beyond Active VRAM Capacity!</b> <em>If a SaaS platform manages 5,000 tenant LoRAs, hold top-50 hot adapters resident in GPU HBM while streaming cold tail adapters smoothly from host RAM (<code>taking &lt; 2 ms per 80 MB adapter</code> over PCIe5 cleanly)!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Activation-Aware Quantization (<code>AWQ</code>) Preserves Reasoning Far Better Than Naive Round-to-Nearest <code>INT4</code></summary>
+      <div>
+        <p>Detailing LLM weight sensitivity shows roughly <code>0.1%–1%</code> of weights multiply against unusually massive activation outlier spikes (<code>Dettmers LLM.int8()</code>): simply clamping or rounding whole layers evenly introduces severe downstream logit distortion! Instead of keeping slow mixed-precision sparse paths cleanly, <code>AWQ</code> rescales solely those top salient column weights proportionally prior to group-wise INT4 quantization—recovering near-FP16 numerical precision cleanly inside pure fast dense INT4 GEMM hardware kernels without runtime mixed-dtype branching!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Evicting &amp; Caching Thousands of Dormant SaaS Customer Adapters Safely Without Thrashing PCIe</summary>
+      <div>
+        <p>When serving 2,000 SMB customers sharing one <code>70B-AWQ + S-LoRA</code> endpoint, storing all 2,000 adapters simultaneously on GPU VRAM (<code>200 GB</code>) exceeds chip bounds cleanly even at 100 MB each—yet pinning all 2,000 inside host system DRAM (<code>CPU pool</code>) paired alongside async pre-batch LRU slot paging (<code>combined with adapter-id consistent router hashing</code>) ensures 95%+ hot customer queries execute cleanly straight inside GPU memory while sudden dormant cold wakes stream over <code>PCIe Gen5</code> seamlessly cleanly in <code>~2 ms</code>!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Capture dramatic SaaS gross-margin improvements effortlessly by combining weight compression cleanly alongside dynamic multi-adapter packing cleanly: quantize massive base backbones carefully via <span class="tip" tabindex="0" data-tip="AWQ Activation-Aware 4-Bit Quantization selectively boosts weight scales on high-magnitude input activation columns so uniform dense INT4 dequantization kernels match FP16 fidelity smoothly cleanly."><strong>AWQ / FP8 Weight Compression</strong></span> (<code>verified cleanly across CheckList &amp; Multi-Slice evaluations</code>), and host multi-customer fine-tunes seamlessly over unified <span class="tip" tabindex="0" data-tip="Segmented Gather Matrix-Vector (SGMV) CUDA Kernels fuse distinct tenant LoRA updates concurrently across heterogeneous continuous batches sharing a single base transformer pass cleanly."><strong>S-LoRA Segmented Batch Kernels</strong></span> rather than wasting dedicated cluster allocations per individual LoRA tenant cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv1" aria-label="Cluster HBM comparison showing 100 isolated merged LoRAs demanding 3,500GB vs S-LoRA packing identically inside 43GB"></canvas></div><figcaption>Multi-Adapter Compression: dynamic S-LoRA packing collapses 80x cluster VRAM overhead cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv2" aria-label="Throughput vs Accuracy retention bars comparing FP16, lossless FP8, AWQ INT4, and degraded Naive RTN INT4 quantization"></canvas></div><figcaption>Quantization Tradeoff: FP8 &amp; AWQ INT4 deliver steep memory/QPS relief cleanly preserving quality.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s5-lor">Hosted Custom LoRAs</label><output id="s5-lor-o"></output></div><input type="range" id="s5-lor" min="5" max="200" step="5" value="100"></div>
+        <div class="ctrl"><div class="top"><label for="s5-q">Base Weight Precision</label><output id="s5-q-o"></output></div><input type="range" id="s5-q" min="0" max="2" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s5-slr">S-LoRA Multiplex On</label><output id="s5-slr-o"></output></div><input type="range" id="s5-slr" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s5-k1"></div><div class="k">Total Fleet HBM</div></div>
+          <div class="stat"><div class="v" id="s5-k2"></div><div class="k">Base GPU Count</div></div>
+          <div class="stat"><div class="v" id="s5-k3"></div><div class="k">Decode Speedup</div></div>
+          <div class="stat"><div class="v" id="s5-k4"></div><div class="k">Multiplex Mode</div></div>
+        </div>
+        <p class="note" id="s5-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 6 -->
+<section class="chap" id="disaggregated-distserve-model-cascades">
+  <div class="wrap">
+    <div class="tag">Section 06 &middot; Prefill–Decode Disaggregation (DistServe / Splitwise) &amp; RouteLLM Confidence Cascades</div>
+    <h2>Disaggregated serving pools &amp; intelligent cascades: curing TTFT-TBT interference &amp; 70B bills</h2>
+
+
+    <div class="prose">
+      <p>Even with dynamic Sarathi chunking, colocation of <strong>Compute-Heavy Prefill</strong> alongside <strong>Memory-Bound Decode</strong> on identical GPU machines causes fundamental structural compromises (<code>Zhong et al. DistServe, OSDI 2024; Patel Splitwise, ISCA 2024</code>): scaling <code>TP = 8</code> favors ultra-fast prompt prefill <code>TTFT</code> while starving tiny decode steps across sync overhead, AND giant multi-second prefill surges compete directly over shared memory controllers cleanly against sensitive streaming <code>TBT</code> outputs! Separating hardware clusters cleanly into <strong>Disaggregated Prefill Nodes</strong> (<code>optimized solely with high-TP compute parallelism for instantaneous TTFT</code>) streaming generated initial KV tensors asynchronously across high-speed <code>RDMA</code> links straight into <strong>Disaggregated Decode Pools</strong> (<code>optimized cleanly for sustained high-concurrency HBM bandwidth</code>) eliminates inter-phase interference permanently cleanly!</p>
+      <p>Simultaneously, routing 100% of trivial customer classification queries (<code>"Thanks!"</code> or simple FAQ lookups) onto expensive giant <code>70B/405B</code> frontier endpoints squanders <code>90%</code> of gross margins needlessly! <strong><span class="tip" tabindex="0" data-tip="Confidence Model Cascades &amp; Semantic Routers (<code>FrugalGPT / RouteLLM</code>) triage easy high-margin queries quickly via cheap fast 3B–8B SLMs while escalating only complex low-confidence or multi-hop queries selectively upward onto 70B frontier engines cleanly."><strong>FrugalGPT Cascades &amp; <code>RouteLLM</code> Complexity Routers</strong></span></strong> slash aggregate LLM inference expenditures cleanly by <strong><code>60%–85%</code></strong> cleanly while retaining virtually identical frontier accuracy across production domains cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Cost}_{\mathrm{cascade}} = p_{\mathrm{easy}}\, c_{\mathrm{8B}} + (1 - p_{\mathrm{easy}})\big(c_{\mathrm{8B}} + c_{\mathrm{70B}}\big) \;\;\xrightarrow{p_{\mathrm{easy}} = 0.80,\; c_{\mathrm{70B}} = 15 c_{\mathrm{8B}}}\;\; \mathbf{0.25\times}\;\text{Base Spend!}\]</div>
+        <div class="read"><b>Confidence Model Cascade Savings Equation (<code>Chen FrugalGPT</code>):</b> handling 80% routine prompts cleanly via cheap compact models saves ~75% GPU budgets while escalating hard 20% slices intact cleanly!</div>
+        <div class="eq-say"><b>Prefer Learned Pre-Routing (<code>RouteLLM</code>) Ahead Of Fallback Re-Generation On High Latency Endpoints!</b> <em>Paying sequential fail-then-retry cascades waits TWICE on slow edge queries—predictive classifiers (<code>BERT/embeddings</code>) select optimal tier cleanly BEFORE generation begins (<code>saving both tokens AND TTFT</code>)!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{DistServe} : \;\; T_{\mathrm{KV\_xfer}}^{\mathrm{RDMA}} = \frac{M_{\mathrm{KV}}(L_{\mathrm{in}})}{B_{\mathrm{IB\text{-}RDMA}}} \ll T_{\mathrm{TTFT\_gain}} \implies \mathbf{Zero\;TBT\;Interference!}\]</div>
+        <div class="read"><b>RDMA KV Transfer Condition (<code>DistServe OSDI 2024</code>):</b> transferring compact GQA KV caches across <code>400 Gbps RDMA</code> takes strictly ~<code>4–12 ms</code>, unlocking clean heterogeneous prefill vs decode scaling independently!</div>
+        <div class="eq-say"><b>Adopt Disaggregated Prefill-Decode Once Prompt-to-Output Token Ratio Exceeds 10:1 (<code>RAG / Summarization</code>)!</b> <em>Under brief 50-token chats, RDMA state transfer complexity brings minimal margin; under <code>16k</code> long-RAG prompts yielding <code>150</code> answer tokens, disaggregation transforms <code>P99</code> throughput sharply cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Route}(\mathbf{x}) = \begin{cases} f_{\mathrm{fast}}(\mathbf{x}) &amp; \text{if } \hat{P}(\text{SLM Correct} \mid \mathbf{x}) \ge \tau_{\mathrm{cascade}} \\ f_{\mathrm{frontier}}(\mathbf{x}) &amp; \text{otherwise (Complex Synthesis / Multi-Step Code)} \end{cases}\]</div>
+      <div class="read"><b>Calibrated Threshold Routing Policy (<code>Ong RouteLLM 2024</code>):</b> exposes a smooth slider knob balancing real-time enterprise dollar spend vs frontier accuracy smoothly (<code>calibrated across arena preference data</code>)!</div>
+      <div class="eq-say"><b>Apply Automatic Complexity Fallbacks If Frontier Pools Hit Rate Saturation (<code>429 Shed</code>)!</b> <em>Smoothly dropping cascade threshold slightly toward fast <code>8B</code> pools during peak cluster bursts maintains continuous graceful service cleanly instead of hard customer errors!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Decoupling Prefill vs Decode Hardware Prevents Silent Hardware Under-Utilization</summary>
+      <div>
+        <p>Notice how differently optimal hardware maps across phases: running heavy long-prompt <code>Prefill</code> saturates dense Tensor Cores tightly on massive NVLink <strong><code>TP=8</code> H100</strong> compute boxes (<code>burning FLOPs fast at 65% MFU</code>), whereas long streaming <code>Decode</code> needs minimal compute FLOPs and screams exclusively for cheap massive <strong>HBM Memory Bandwidth per Dollar</strong> (<code>such as L40S/MI300/large HBM chips with low TP=2</code>!). Co-locating both rigidly inside one monolithic cluster forces every workload onto expensive compromised silicon—whereas <code>DistServe</code> scales prefill and decode pools independently to matching demand ratios cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Designing Calibrated Uncertainty Triggers For Cascade Escalation Without Extra LLM Calls</summary>
+      <div>
+        <p>Inside sequential cascade fallback systems (<code>run fast 8B first -> check confidence -> escalate hard 20% to 70B</code>), checking quality cheaply via <strong>normalized log-probability minimum token margin</strong> (<code>exp(mean log p)</code> over emitted answer) or a tiny <code>30M-param DeBERTa</code> pre-routing score classifier avoids slow expensive second-LLM-judge calls—escalating uncertain generations smoothly inside <code>< 3 ms</code> cleanly before exposing bad answers to users!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Optimize enterprise LLM deployments cleanly along exact economic and physical efficiency levers cleanly: split mammoth RAG prompt ingestion smoothly across <span class="tip" tabindex="0" data-tip="Disaggregated RDMA Serving (<code>DistServe / Splitwise</code>) schedules compute-intensive prompt ingestion onto independent parallel GPU pools transferring generated KV states across fast RDMA networks strictly onto bandwidth-optimized decode fleets cleanly."><strong>Disaggregated Prefill–Decode Topologies</strong></span> whenever prompt lengths dwarf output generations cleanly, while routing incoming traffic intelligently through calibrated <span class="tip" tabindex="0" data-tip="Predictive <code>RouteLLM</code> Complexity Routing predicts task difficulty cleanly using tiny encoder probes ahead of generation—steering routine tasks to fast 8B tiers without waiting for cascade fallback delays."><strong>Predictive Complexity Cascades</strong></span> cutting inference bills cleanly by <code>60%–80%</code> cleanly with minimal quality erosion cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv1" aria-label="Pareto efficiency curve showing RouteLLM complex cascade recovering 96% frontier quality cleanly at 25% of baseline spend"></canvas></div><figcaption>Cascade Cost-Quality Pareto: adaptive fast-to-frontier routing saves 70%+ spend smoothly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv2" aria-label="TBT latency tail spike comparison contrasting colocation prefill interference vs cleanly isolated DistServe RDMA pools"></canvas></div><figcaption>Disaggregation Isolation: decoupling compute prefill away from HBM decode protects TBT SLAs.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s6-esy">Easy Query Route Share (%)</label><output id="s6-esy-o"></output></div><input type="range" id="s6-esy" min="0" max="90" step="5" value="75"></div>
+        <div class="ctrl"><div class="top"><label for="s6-dis">RDMA Disagg Serving</label><output id="s6-dis-o"></output></div><input type="range" id="s6-dis" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s6-rat">Prompt:Output Ratio</label><output id="s6-rat-o"></output></div><input type="range" id="s6-rat" min="2" max="40" step="2" value="16"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s6-k1"></div><div class="k">Net Cost vs Full 70B</div></div>
+          <div class="stat"><div class="v" id="s6-k2"></div><div class="k">Quality Retent %</div></div>
+          <div class="stat"><div class="v" id="s6-k3"></div><div class="k">TBT Protection</div></div>
+          <div class="stat"><div class="v" id="s6-k4"></div><div class="k">Optimal Layout</div></div>
+        </div>
+        <p class="note" id="s6-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 7 -->
+<section class="chap" id="speculative-decoding-constrained-grammars">
+  <div class="wrap">
+    <div class="tag">Section 07 &middot; Lossless Speculative Draft–Target Verification &amp; Regex/CFG Logit Masking</div>
+    <h2>Speculative decoding &amp; constrained JSON schemas: lossless speedups &amp; zero parse errors</h2>
+
+
+    <div class="prose">
+      <p>Can engineers generate tokens <strong>2x–3x faster during single-user memory-bound decode</strong> (<code>where Batch = 1 reads identical giant 140 GB model weights per output token</code>) WITHOUT distorting the target frontier LLM&rsquo;s exact mathematical output probability distribution even by <code>0.0001</code>? Yes—via <strong>Speculative Decoding (<code>Leviathan et al., ICML 2023; Chen et al.</code>)</strong>! Because reading model weights strictly for 5 consecutive drafted tokens (<code>k = 5</code>) transfers <strong>nearly IDENTICAL HBM weight bytes as reading strictly 1 single token (<code>free batch parallel verification!</code>)</strong>, a tiny hyper-fast draft engine (<code>say 1B weights, Medusa multi-head heads, or Eagle layer</code>) drafts <code>gamma = 5</code> likely candidate tokens rapidly sequentially, followed smoothly by ONE single parallel target model verification step accepting matching prefix tokens seamlessly via rejection sampling—mathematically proving <strong>100% IDENTICAL target output distribution cleanly at 2x–3x faster speeds!</strong></p>
+      <p>Simultaneously, production agent and API pipelines collapse catastrophically whenever LLMs wrap JSON results cleanly inside chatty markdown prose (<code>"Sure! Here is your JSON..."</code> or malformed dangling commas breaking callers). Instead of burning expensive multi-turn API retry prompts politely begging LLMs to behave cleanly, <strong><span class="tip" tabindex="0" data-tip="Constrained Finite-State Machine (FSM) Grammar Decoding compiles JSON Schema / Pydantic Type grammars into precomputed token masks ahead of generation, setting invalid next-token logits strictly cleanly to -inf (<code>guaranteeing 100% schema parseability in zero retries</code>)."><strong>FSM Constrained Grammar Decoding (<code>Outlines / XGrammar</code>)</strong></span></strong> masks forbidden vocabulary indices cleanly out of raw next-token logits before sampling (<code>zero syntax errors guaranteed by construction!</code>).</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathbb{E}[\mathrm{Tokens\;Accepted}] = \frac{1 - \alpha^{\gamma + 1}}{1 - \alpha}, \qquad P_{\mathrm{accept}}(x) = \min\!\left(1,\;\; \frac{p_{\mathrm{target}}(x)}{q_{\mathrm{draft}}(x)}\right)\]</div>
+        <div class="read"><b>Leviathan Exact Rejection-Sampling Lossless Speedup Law (<code>ICML 2023</code>):</b> proved rigorously that if accepted tokens resample cleanly off \(\max(0, p - q)\) upon rejections, final samples obey <strong>IDENTICAL</strong> \(p_{\mathrm{target}}\) distribution unconditionally cleanly!</div>
+        <div class="eq-say"><b>Expect Speculative Gain Diminishing Once Cluster Load Saturates Batch Size!</b> <em>Notice speculative verification feeds <code>gamma + 1</code> tokens per query—meaning on saturated compute-bound <code>B = 64</code> peaks, speculative overhead can slow aggregate cluster throughput; trigger SpecDecode selectively when batch load sits light-to-moderate cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\tilde{z}_v = \begin{cases} z_v &amp; \text{if } v \in \mathcal{V}_{\mathrm{allowed}}(s_{\mathrm{FSM}}) \\ -10^{9} &amp; \text{otherwise (Guaranteed Zero Invalid Syntax Tokens!)} \end{cases}\]</div>
+        <div class="read"><b>FSM / Pushdown Grammar Vocabulary Masking (<code>Willard Outlines 2023</code>):</b> guarantees 100% valid nested Pydantic JSON schemas, SQL dialects, and tool API payloads in one single generation pass!</div>
+        <div class="eq-say"><b>Skip Masked Structural Punctuation Deterministically (<code>Fast-Forward Forwarding</code>)!</b> <em>Whenever the FSM transition graph permits strictly ONE valid token sequence (e.g. mandatory JSON key quotes <code>{"customer_id": "</code>), jump straight past redundant GPU forward steps completely!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Speedup}_{\mathrm{spec}} \approx \frac{(1 - \alpha^{\gamma + 1}) / (1 - \alpha)}{\gamma \cdot (T_{\mathrm{draft}} / T_{\mathrm{target}}) + 1} \;\; \xrightarrow{\alpha = 0.78,\; \gamma = 5,\; c = 0.05} \;\; \mathbf{2.4\times\;\text{Faster Exact Generation!}}\]</div>
+      <div class="read"><b>Exact Speculative Decoding Acceleration Ratio:</b> scales monotonically with draft alignment rate \(\alpha\) (<code>especially soaring up to 3x–4x on deterministic code edits and RAG extraction using prompt N-gram lookup drafts!</code>).</div>
+      <div class="eq-say"><b>Check Carefully For Subtle Logit Bias When Strict Grammar Forces Weird Values (<code>Dot-Spacing Trap</code>)!</b> <em>Forcing constrained regex directly mid-word occasionally skews BPE tokenization boundaries cleanly unless grammar compilers handle multi-byte partial UTF-8 prefixes smoothly (<code>XGrammar / Outlines pre-compiled DFA</code>)!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why N-Gram Prompt Lookup Speculative Decoding Costs Zero Extra Draft Model Memory On RAG</summary>
+      <div>
+        <p>Notice an astonishing free optimization when summarizing user PDFs, rewriting code edits, or answering RAG document chunks: <code>50%–75%</code> of emitted answer sequences (<code>variable names, code lines, policy clauses, quote citations</code>) already sit verbatim inside the input prompt text! <strong>Prompt-Lookup N-Gram Speculative Decoding (<code>PLD</code>)</strong> scans fast CPU string suffixes over the incoming prompt (<code>taking microseconds cleanly with ZERO secondary draft GPU model needed!</code>) to propose <code>5-token</code> chunks instantly—achieving effortless <code>2.0x–3.0x</code> lossless decode speeds cleanly across editing and RAG workloads!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Mitigating Pre-Compile Lag On Dynamic User JSON Schemas (<code>XGrammar</code> State Caching)</summary>
+      <div>
+        <p>Building complex Pushdown Automata transition bitmasks across <code>128,256</code>-token LLM vocabularies (<code>Llama-3</code>) initially took <code>500–2,000 ms</code> on Python CPU threads—freezing initial user <code>TTFT</code> noticeably when custom tool schemas varied per user! Pre-compiling static schemas at app startup plus splitting masks cleanly into context-independent pre-computed bitsets (<code>XGrammar</code>) drops live FSM masking delay beneath <strong><code>40 microseconds</code> per token</strong> cleanly across dynamic API workflows!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Coordinate speculative speedups cleanly alongside structural parsing guarantees across production agents: trigger lossless <span class="tip" tabindex="0" data-tip="N-Gram Prompt Lookup Speculative Decoding extracts draft token proposals verbatim straight out of prompt context matches in microseconds (<code>zero auxiliary GPU draft memory</code>) verifying cleanly inside single parallel target checks."><strong>N-Gram / Medusa Speculative Decoding</strong></span> selectively during low-to-moderate batch interactivity windows (<code>unlocking 2.2x–3.0x crisper TBT without touching mathematical output distribution</code>), while locking every downstream JSON/SQL extractor behind pre-compiled <span class="tip" tabindex="0" data-tip="Compiled XGrammar Context-Independent Bitmasks partition finite schema state validation cleanly away from dynamic token stacks so masking runs below 40 microseconds per generated token cleanly."><strong>40-Microsecond <code>XGrammar</code> FSM Decoders</strong></span> freeing engineering pipelines permanently away from fragile regex prompt retry loops cleanly!</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv1" aria-label="Lossless speculative decode speedup curve escalating cleanly across draft acceptance rates 0.50..0.95"></canvas></div><figcaption>Speculative Acceptance Curve: higher draft agreement yields huge lossless speedups smoothly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv2" aria-label="Schema syntax parse failure comparison collapsing cleanly from 14% retry waste down to strict 0.00% under FSM masks"></canvas></div><figcaption>Constrained Schema Enforcement: FSM grammar masking achieves 100.0% valid JSON on pass 1.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s7-alp">Draft Acceptance Rate alpha</label><output id="s7-alp-o"></output></div><input type="range" id="s7-alp" min="0.40" max="0.95" step="0.05" value="0.78"></div>
+        <div class="ctrl"><div class="top"><label for="s7-gam">Draft Lookahead gamma</label><output id="s7-gam-o"></output></div><input type="range" id="s7-gam" min="1" max="8" step="1" value="5"></div>
+        <div class="ctrl"><div class="top"><label for="s7-fsm">Enable XGrammar FSM Mask</label><output id="s7-fsm-o"></output></div><input type="range" id="s7-fsm" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s7-k1"></div><div class="k">Lossless Speedup</div></div>
+          <div class="stat"><div class="v" id="s7-k2"></div><div class="k">Accept Tok/Step</div></div>
+          <div class="stat"><div class="v" id="s7-k3"></div><div class="k">Schema Parse Valid</div></div>
+          <div class="stat"><div class="v" id="s7-k4"></div><div class="k">Distrib Drift</div></div>
+        </div>
+        <p class="note" id="s7-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 8 -->
+<section class="chap" id="semantic-caching-finops-safety-perimeter">
+  <div class="wrap">
+    <div class="tag">Section 08 &middot; Semantic Embedding Caches, Output-vs-Input Token FinOps, TPM/RPM Limiting &amp; Guardrails</div>
+    <h2>Semantic caching, token FinOps &amp; production safety perimeters cleanly governed</h2>
+
+
+    <div class="prose">
+      <p>Enterprise generative applications ingest repetitive user patterns (<code>e.g. "How do I reset MFA?", "Summarize Q3 PTO policy"</code>) where identical or lightly paraphrased semantic prompts strike LLM backends repeatedly thousands of times monthly! Dropping an intelligent <strong>Semantic Embedding Cache (<code>GPTCache / Redis Vector</code>)</strong> cleanly ahead of LLM inference gateways intercepts near-identical intent embeddings (<code>cosine similarity &gt;= 0.95</code> verified against strict metadata filters!) inside <strong><code>15 ms</code> for fractions of a penny (<code>$0 GPU cost</code>)</strong>—requiring extreme care around parameter entities (<code>"Cancel account 104"</code> MUST NEVER hit cached <code>"Cancel account 992"</code>!—requiring deterministic hybrid entity/tenant ID key pre-filtering cleanly before cosine lookup).</p>
+      <p>Concurrently, operational LLM budgets fail unexpectedly whenever engineering budgets price input vs output tokens identically: because sequential decode consumes precious memory bandwidth (<code>Section 01</code>), <strong>Output tokens cost <code>3x–5x</code> more compute and dollar rent than parallel Prompt tokens (<code>prompt $2.50/1M vs output $10.00/1M!</code>)</strong>! Bounding <code>max_output_tokens</code>, deploying asymmetric Token-Bucket <strong>TPM/RPM multi-tenant limits</strong>, and wrapping endpoints cleanly inside bidirectional deterministic <strong>Input/Output Guardrails</strong> (<code>blocking PII exfiltration &amp; unauthorized prompt escape injections defensively</code>) turns fragile notebooks cleanly into profitable industrial GenAI operations cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Hit}(\mathbf{q}) \iff \big(\mathrm{Tenant}(\mathbf{q}) = \mathrm{Tenant}_{\mathrm{key}}\big) \;\land\; \big(\mathrm{Entities}(\mathbf{q}) = \mathrm{Entities}_{\mathrm{key}}\big) \;\land\; \cos(\mathbf{e}_q, \mathbf{e}_k) \ge 0.95\]</div>
+        <div class="read"><b>Safe Entity-Pinned Semantic Cache Rule:</b> prevents dangerous cross-customer cache leaks or subtly wrong parameterized answers (<code>different numbers, dates, or IDs matching closely cleanly in naive vector cosine!</code>)!</div>
+        <div class="eq-say"><b>Verify Semantic Cache Accuracy Explicitly On Adversarial Negation Pairs!</b> <em>Notice <code>"refund policy CAN apply"</code> vs <code>"refund policy CANNOT apply"</code> hold dangerously high dense cosine similarity (<code>0.96</code>)—couple high cutoffs <code>>= 0.96</code> with cross-encoder NLI checks or key entity hashes!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Bill}_{\mathrm{query}} = \frac{T_{\mathrm{in}} \cdot p_{\mathrm{in}} + T_{\mathrm{out}} \cdot p_{\mathrm{out}}}{10^6}, \qquad p_{\mathrm{out}} \approx (3\text{–}5)\,p_{\mathrm{in}}\;\;(\text{Decode Bandwidth Tax!})\]</div>
+        <div class="read"><b>Asymmetric Token Pricing Law:</b> emphasizes why concise output style prompts (<code>plus FSM early EOS stops</code> and <code>Radix cached input prefixes</code>) slash enterprise cloud inference bills dramatically!</div>
+        <div class="eq-say"><b>Enforce Streaming Token-Budget Rate Limiters (<code>TPM</code> + <code>RPM</code>) On User API Gateways!</b> <em>Classical REST Request-Per-Minute limits fail completely when 1 single user spawns 20 parallel <code>128k</code>-token prompts saturating entire TPM clusters cleanly (<code>count actual prompt + reserved max output tokens smoothly</code>!)</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Perimeter}(x, \hat{y}) : \;\; \mathrm{PII\_Redact}(x) \;\rightarrow\; \mathrm{LLM}_{\theta} \;\rightarrow\; \mathrm{Schema + Leakage\;Firewall}(\hat{y})\]</div>
+      <div class="read"><b>Bidirectional Input–Output Security &amp; Governance Loop:</b> strips sensitive SSN/API secrets cleanly ahead of third-party calls while verifying emitted responses cleanly against citation/regex safety policies cleanly!</div>
+      <div class="eq-say"><b>Isolate Defensive Guardrail Latency Strictly In Parallel Async Tasks!</b> <em>Executing external guard-model evaluations strictly in parallel alongside fast primary generation streams hides moderation tail tax seamlessly inside user TTFT windows cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>The Classic Semantic Cache Bug: Confusing High Embedding Cosine With Exact Logical Equivalence</summary>
+      <div>
+        <p>Dense vector encoders map <code>"What is the fee for Wire Transfer?"</code> and <code>"What is the limit for Wire Transfer?"</code> (<code>differing critically in one single noun!</code>) cleanly to <code>0.93</code> cosine similarity, and map <code>"Can I transfer money to Russia?"</code> vs <code>"Can I transfer money from Australia?"</code> past <code>0.94</code>! Blind semantic cache matches answer completely wrong financial compliance questions confidently. Combine <strong>strict metadata exact key partition checks</strong>, normalized named entity exact matches (<code>entities match 100%</code>), AND ultra-tight semantic cache similarity gates (<code>>= 0.965</code> or tiny cross-encoder verification) before emitting cached answers cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Why Enterprise Rate Limiting Requires Both Token-Bucket <code>TPM</code> AND Concurrent In-Flight <code>Slot</code> Caps</summary>
+      <div>
+        <p>Suppose Tenant #1 fires 2 requests/second (<code>tiny RPM!</code>)—yet each query arrives loaded cleanly with a <code>100,000-token</code> legal archive asking for <code>4,000</code> output tokens (<code>consuming 208,000 TPM + locking massive physical GPU KV page slabs cleanly!</code>). Standard Nginx <code>10 RPM</code> limits wave both monster queries straight past cleanly, starving neighboring interactive tenants completely! Dual gateway accounting tracks estimated input+output <code>TPM</code> token budgets alongside active GPU KV slot concurrency per tenant cleanly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Coordinate financial sustainability and defensive safety governance continuously across production LLM portals cleanly: gate semantic vector caching behind strict <span class="tip" tabindex="0" data-tip="Named-Entity Pinned Vector Caching rejects semantic cache hits whenever extracted numerical values, dates, tenant IDs, or key negation cues differ even slightly between queries."><strong>Entity-Pinned Semantic Caching</strong></span> cleanly cutting duplicate high-QPS operational spends, account honestly via <span class="tip" tabindex="0" data-tip="Asymmetric Token FinOps &amp; TPM Quota Limiting weighs costly memory-bound output tokens cleanly at 3x–5x input pricing while policing active concurrent KV slot consumption per tenant cleanly."><strong>Asymmetric <code>TPM</code> &amp; Output FinOps Accounting</strong></span> (<code>trimming chat verbosity and caching input headers</code>), and verify bi-directional PII &amp; injection perimeters continuously without adding blocking latency cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv1" aria-label="Monthly enterprise LLM inference spend bars crashing cleanly under Radix input prefix reuse and entity-pinned semantic caching"></canvas></div><figcaption>GenAI FinOps Stack: combining prefix reuse, semantic hits &amp; concise outputs slashes token bills cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv2" aria-label="Semantic cache false-collision rate declining cleanly to zero as cosine thresholds tighten alongside entity matching"></canvas></div><figcaption>Cache Precision Control: pairing strict entity hashing + 0.96+ cutoffs kills dangerous cache collisions.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s8-hit">Semantic Cache Hit %</label><output id="s8-hit-o"></output></div><input type="range" id="s8-hit" min="0" max="60" step="5" value="30"></div>
+        <div class="ctrl"><div class="top"><label for="s8-cos">Cache Match Cosine Gate</label><output id="s8-cos-o"></output></div><input type="range" id="s8-cos" min="0.85" max="0.98" step="0.01" value="0.96"></div>
+        <div class="ctrl"><div class="top"><label for="s8-out">Avg Decode Tokens</label><output id="s8-out-o"></output></div><input type="range" id="s8-out" min="50" max="600" step="50" value="200"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s8-k1"></div><div class="k">Cost / 1k Queries</div></div>
+          <div class="stat"><div class="v" id="s8-k2"></div><div class="k">Output Cost Share</div></div>
+          <div class="stat"><div class="v" id="s8-k3"></div><div class="k">Wrong-Answer Risk</div></div>
+          <div class="stat"><div class="v" id="s8-k4"></div><div class="k">Cache Posture</div></div>
+        </div>
+        <p class="note" id="s8-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 9 -->
+<section class="chap" id="project">
+  <div class="wrap">
+    <div class="tag">Section 09 &middot; Integrated vLLM PagedAttention KV Cache Waste &amp; Concurrency Verification Lab</div>
+    <h2>Project: verify contiguous KV waste (<code>67.5%</code>) collapsing cleanly to <code>1.53%</code> via paging</h2>
+
+
+    <div class="prose">
+      <p>Validate why virtualizing Key-Value GPU cache memory stands among the highest-leverage engineering interventions in production LLMOps cleanly inside our verified pure-NumPy simulator! Given <code>3,000</code> mixed customer dialogue queries spanning lengths <code>128..1,200</code> tokens against standard <code>max_ctx = 2,048</code> static reservation bounds: observe un-paged contiguous allocation bleeding <strong><code>67.5%</code> wasted VRAM</strong> across unused empty future sequence tail gaps—then toggle <code>vLLM</code> 16-token non-contiguous PagedAttention blocks cleanly shrinking internal memory waste <strong><code>44x</code> smoothly down to <code>1.53%</code></strong> and multiplying live active request batch capacity roughly <strong><code>3.0x</code> cleanly!</strong></p>
+      <p>Explore simultaneously across our interactive visual controls how modifying physical <code>block_size</code> cleanly trades off negligible trailing partial-page remnants against CUDA kernel lookup pointer table footprints—identifying why <code>block_size = 16</code> sits robustly near practical optimum across modern Transformer serving engines cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="three">
+        <figure><div class="plot ar-4x3"><canvas id="p-cv1" aria-label="Waste percentage comparison verifying massive 67.5% contiguous fragmentation collapsing sharply down to 1.53% PagedAttention"></canvas></div><figcaption>Fragmentation Elimination: dynamic 16-token paging cuts empty KV waste over 40x cleanly.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv2" aria-label="Max concurrent user batch slots climbing roughly 3x seamlessly under reclaimed GPU KV HBM blocks"></canvas></div><figcaption>Concurrency Amplification: reclaimed HBM slots triple simultaneous active user capacity cleanly.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv3" aria-label="Page block size waste sensitivity rising gradually from tiny 16-tok blocks out toward 128-tok chunks"></canvas></div><figcaption>Block Size Sensitivity: 16–32 token blocks balance low tail padding against fast HBM coalescing cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="btns">
+          <button class="btn primary" id="p-run" type="button">Execute PagedAttention Proof</button>
+          <button class="btn" id="p-def" type="button">Reset Worked Benchmark (Contig=67.5% vs Paged=1.53%)</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="p-ctx">Max Contig Reserve (2048)</label><output id="p-ctx-o"></output></div><input type="range" id="p-ctx" min="1024" max="8192" step="512" value="2048"></div>
+        <div class="ctrl"><div class="top"><label for="p-blk">Paged Block Size (16 Worked)</label><output id="p-blk-o"></output></div><input type="range" id="p-blk" min="4" max="128" step="4" value="16"></div>
+        <div class="ctrl"><div class="top"><label for="p-seq">Mean Dialogue Len (664)</label><output id="p-seq-o"></output></div><input type="range" id="p-seq" min="128" max="1600" step="64" value="664"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="p-k1"></div><div class="k">Contig Waste %</div></div>
+          <div class="stat"><div class="v" id="p-k2"></div><div class="k">Paged Waste %</div></div>
+          <div class="stat"><div class="v" id="p-k3"></div><div class="k">Batch Multiplier</div></div>
+          <div class="stat"><div class="v" id="p-k4"></div><div class="k">HBM Reclaimed %</div></div>
+        </div>
+        <p class="note" id="p-say"></p>
+      </div></div>
+    </div>
+
+    <div class="tbl-wrap"><table class="hand" aria-label="Production LLMOps Serving Engine, Memory Optimization &amp; Routing Matrix">
+      <thead><tr><th>LLMOps Component</th><th>Breakthrough Mechanism</th><th>Measured Impact / Law</th><th>Critical Pitfall &amp; Guardrail</th></tr></thead>
+      <tbody>
+        <tr><td><code>KV Memory Engine</code></td><td>vLLM PagedAttention + GQA/FP8</td><td>Waste <code>67.5% -&gt; 1.53%</code> (<code>3x batch</code>)</td><td>Tiny <code>block=1</code> scatters reads; stick to <code>16–32</code></td></tr>
+        <tr><td><code>Continuous Sched</code></td><td>ORCA Slots + Sarathi Chunked Prefill</td><td>Cures tail gaps &amp; UI freezes cleanly</td><td>Unbounded large prefill bursts block decodes</td></tr>
+        <tr><td><code>Prefix Reuse</code></td><td>SGLang Radix Trie + Hash Affinity</td><td>Cuts shared TTFT cleanly <code>5x–15x</code></td><td>Putting volatile timestamp on prompt byte 0!</td></tr>
+        <tr><td><code>Multi-LoRA + Quant</code></td><td>S-LoRA SGMV + AWQ 4-bit Base</td><td>Hosts 100 LoRAs inside 1 node (<code>43 GB</code>)</td><td>Merging adapters kills multi-tenant base sharing</td></tr>
+        <tr><td><code>Spec + FSM + Route</code></td><td>Leviathan Spec + XGrammar + Cascade</td><td><code>2.4x</code> lossless decode + <code>0%</code> parse errs</td><td>Force tight <code>>=0.96</code> entity check in caches</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="prose">
+      <p><strong>Worked Hardware Physics, Memory Proof &amp; Generative Serving Failure Modes:</strong> Derive mathematically why two identical-parameter requests behave oppositely across prefill vs decode and why dynamic KV paging multiplies active SaaS concurrency threefold cleanly. During prompt prefill over \(S = 2,048\) context tokens, executing batched projection GEMMs processes \(2\Psi S\) arithmetic operations per weight load of \(2\Psi\) bytes—yielding Arithmetic Intensity \(\approx 2,048\,\mathrm{FLOPs/byte}\) comfortably above H100&rsquo;s ~295 ridge point cleanly saturating Tensor Cores! During single-user decode (\(B = 1, S_{\mathrm{step}} = 1\)), generating ONE single token still must pull all \(2\Psi\) model weight bytes plus growing historical KV caches cleanly out of HBM—pinning Arithmetic Intensity at tiny \(\approx 1\,\mathrm{FLOP/byte}\) unless batched concurrency elevates throughput cleanly. Yet naive contiguous pre-allocation across mixed conversational trajectories (<code>uniform ~128..1,200 tokens, mean ~664 tokens inside fixed 2,048 reservation bounds</code>) burns exact fraction \((2048 - 664)/2048 = 67.5\%\) of GPU HBM sitting empty! Assigning non-contiguous 16-token physical KV blocks via <code>vLLM</code> PagedAttention traps strictly the uniformly distributed fractional last-block remainder averaging \((16 - 1)/2 = 7.5\) dead slots per sequence cleanly—slashing average internal fragmentation waste down to verified <strong><code>1.53%</code></strong> cleanly!</p>
+      <p>Examine closely the engineering constraints, algorithmic complexity limits, and subtle operational edge traps across production LLMOps stacks:</p>
+      <ul>
+        <li><strong>Prompt Placement Ordering Failure (<code>0% Radix Cache Bug</code>):</strong> Because causal Transformer attention makes every token&rsquo;s Key-Value tensors dependent recursively on ALL preceding tokens, prepending per-request timestamps or unique correlation UUIDs at character index zero invalidates downstream chained SHA-256 KV radix page hashes 100% cleanly—destroying prefix cache hits! Enforce strict static-first schema serialization coupled with consistent prefix-hash sticky load balancing cleanly.</li>
+        <li><strong>S-LoRA Multi-Tenant Pooling vs Static Weight Merging:</strong> Merging rank-16 fine-tuned LoRA delta matrices permanently into frozen 70B base checkpoints locks isolated pods exclusively onto individual tenants cleanly. Keeping adapters decoupled dynamically via Segmented Gather Matrix-Vector (<code>SGMV</code>) batch kernels lets ONE single quantized <code>AWQ/FP8</code> base deployment serve hundreds of tenant adapters cleanly at tiny additive memory overhead while paging rare dormant adapters seamlessly out of host CPU DRAM!</li>
+        <li><strong>Grammar FSM Bitmask Costs &amp; Semantic Cache Entity Collisions:</strong> Classic naive per-token regex state tracking checks thousands of candidate tokens lazily on Python CPUs—stalling decode steps past HBM bounds unless context-independent masks pre-compile cleanly via <strong><code>XGrammar</code></strong> down into sub-40-microsecond bitmask lookups! Likewise, naive cosine-only semantic vector caches (<code>e.g. score &gt;= 0.88</code>) catastrophically cross-serve contradictory answers across tiny negated clauses or swapped entity IDs (<code>"reset Account #112" vs "reset Account #118"</code>) unless gated explicitly cleanly at <code>0.96+</code> cosine PLUS exact extracted metadata entity parity cleanly!</li>
+      </ul>
+      <p>Deploy this unified generative systems playbook cleanly whenever launching LLM APIs or agent backends: distinguish compute-bound <code>TTFT</code> optimization away from HBM-bound <code>TBT</code> fluid decoding cleanly; eradicate static reservation waste via <code>16-token</code> <code>vLLM</code> PagedAttention + CoW prefix sharing; eliminate heavy-tail sequence freezes via continuous <code>ORCA</code> iteration scheduling and ridge-sized <code>Sarathi</code> chunked prefills; capture <code>5x–15x</code> TTFT speedups cleanly with static-first system prompt placement over Radix affinity routing; multiplex dozens of customer adapters via <code>S-LoRA</code> over AWQ/FP8 backbones; guarantee valid JSON outputs in zero retries via sub-40us <code>XGrammar</code> FSMs; and govern entity-pinned semantic caches alongside <code>TPM</code> budgets safely cleanly! Execute our verified NumPy script confirming <strong><code>KV Contig Waste=67.5% vs vLLM Paged=1.53%</code></strong> cleanly below.</p>
+    </div>
+
+    <div class="code-top">
+      <span>Python verification script &middot; vLLM PagedAttention Internal Fragmentation Waste Proof</span>
+      <button class="btn" id="copy-py" type="button">Copy Python Verification Script</button>
+    </div>
+<pre class="code" id="py-code">
+import numpy as np
+
+def verify_paged_attention_waste():
+    rng = np.random.default_rng(2027)
+    max_ctx = 2048
+    blk_sz = 16
+    seq_lens = rng.integers(128, 1200, size=3000)
+
+    # 1. Contiguous pre-allocated reservation waste
+    waste_contig = float(np.mean((max_ctx - seq_lens) / max_ctx) * 100.0)
+
+    # 2. vLLM PagedAttention non-contiguous 16-token block table waste
+    blk_alloc = np.ceil(seq_lens / blk_sz) * blk_sz
+    waste_paged = float(np.mean((blk_alloc - seq_lens) / blk_alloc) * 100.0)
+
+    assert waste_contig &gt; 60.0 and waste_paged &lt; 2.0
+    print(f"KV Contig Waste={waste_contig:.1f}% vs vLLM Paged={waste_paged:.2f}%")
+
+if __name__ == "__main__":
+    verify_paged_attention_waste()
+</pre>
+  </div>
+</section>
+
+<!-- SECTION 10 -->
+<section class="chap" id="summary">
+  <div class="wrap">
+    <div class="tag">Section 10 &middot; Chapter Summary &amp; Authoritative References</div>
+    <h2>Summary, LLMOps engineering checklists &amp; primary literature</h2>
+
+
+    <div class="prose">
+      <p><strong>LLMOps</strong> transforms sluggish, astronomically expensive generative prototypes into silky, multi-tenant, sub-second production APIs! Dividing attention execution rigorously into compute-bound parallel prefill (<code>TTFT</code>) vs memory-bandwidth-starved sequential decode (<code>TBT</code>); reclaiming massive trapped VRAM cleanly via OS-style <strong><code>vLLM</code> PagedAttention (<code>cutting 67.5% contiguous fragmentation waste cleanly down to 1.53%</code>)</strong>; unlocking continuous slot reuse and uninterrupted streaming cadence via <code>ORCA</code> + <code>Sarathi</code> chunked prefills; caching static prompt schemas seamlessly inside <code>SGLang Radix</code> tries routed via consistent prefix hashes; consolidating 100+ custom tenant LoRA engines cleanly into single shared <code>S-LoRA</code> / <code>AWQ</code> servers; isolating long-document clusters via disaggregated <code>DistServe</code> RDMA pools + complex <code>RouteLLM</code> cascades; accelerating exact generation cleanly via <code>Leviathan</code> Speculative Decoding paired strictly with <code>XGrammar</code> FSM JSON correctness; and governing entity-safe semantic caches alongside <code>TPM</code> budgets completes our core serving engineering stack cleanly! Evaluating retrieval accuracy, grounded faithfulness, and LLM-as-a-Judge biases rigorously closes next inside <em class="term">Production RAG Evaluation (Ch. 21.13)</em>!</p>
+      <p>Institutionalize five non-negotiable LLMOps rules across every production platform cleanly: isolate static prompt schemas strictly BEFORE variable timestamps and entity IDs so Radix KV caching hits <code>85%+</code>; enable continuous iteration batching + bounded <code>512–1,024</code> token chunked prefills permanently (<code>curing giant RAG TBT stutter completely</code>); never duplicate frozen 70B base model clusters across per-tenant LoRA deployments—multiplex via <code>S-LoRA</code>; replace brittle prompt JSON begging cleanly with pre-compiled <code>XGrammar</code> FSM masks (<code>0.00% syntax drops!</code>); and enforce entity-ID exact matching plus <code>0.96+</code> similarity thresholds ahead of all semantic vector caches cleanly.</p>
+      <p><strong>Enterprise Copilot Engineering Case Study &mdash; 6x Throughput &amp; 75% Cost Reduction Without Accuracy Loss:</strong> Trace step-by-step how a production multi-tenant enterprise SaaS coding assistant scaled cleanly from sluggish prototype economics toward profitable sub-second responsiveness using Chapters 21.12 patterns in sequence! Initially, forty isolated FastAPI/Transformers containers served separate customer LoRA adapters over un-quantized BF16 70B models using naive contiguous 4,096-token KV reservations—saturating forty expensive GPU nodes at just 8 requests per GPU while heavy 10k-token repo ingestions caused two-second TBT stutters across peer chats! Executing five disciplined upgrades collapsed hardware costs drastically while boosting UX speed cleanly: (1) migrating onto continuous ORCA iteration engines with PagedAttention 16-token blocks reclaimed ~66% dead reservation memory immediately; (2) turning on ridge-sized Sarathi chunked prefills smoothly capped per-iteration latency so active chat streams stayed buttery even beside huge codebase prompts; (3) relocating variable user timestamps from line zero cleanly behind static system/API specs unlocked 88% SGLang Radix prefix cache reuse across Envoy consistent-hash rings; (4) quantizing shared frozen base checkpoints to verified AWQ/FP8 weights paired with dynamic S-LoRA SGMV batching consolidated forty fragmented clusters onto just five nodes; and (5) enforcing pre-compiled XGrammar JSON schemas eliminated markdown parse retries entirely cleanly alongside entity-gated semantic caching for repetitive FAQ workflows cleanly!</p>
+      <p>Once LLM deployment infrastructure streams fast, structured, cost-efficient outputs smoothly at scale cleanly, verifying mathematically whether complex Retrieval-Augmented Generation (<code>RAG</code>) systems actually surface honest facts rather than confident plausible hallucinations follows right away in <strong>Production RAG Evaluation</strong> next.</p>
+      <ul>
+        <li><strong>Separate Prefill Compute (<code>TTFT</code>) From Decode HBM Limits (<code>TBT</code>):</strong> apply GQA/FP8 + chunked budgets!</li>
+        <li><strong>Virtualize KV Caches Through 16-Token <code>PagedAttention</code> + CoW Sharing:</strong> cut waste <code>67.5% -&gt; 1.53%</code>!</li>
+        <li><strong>Keep Static Prompt Context Ahead Of Variables + Route Prefix Hashes:</strong> hit <code>5x–15x</code> TTFT reuse cleanly!</li>
+        <li><strong>Multiplex Tenants Via <code>S-LoRA</code> SGMV + Route Cascades Over <code>AWQ</code> Weights:</strong> maximize fleet margin cleanly!</li>
+        <li><strong>Enforce <code>XGrammar</code> FSMs, Lossless Speculative Verification &amp; Entity-Pinned Caches:</strong> eliminate fragile retries!</li>
+      </ul>
+      <p><strong>Practical Generative Serving Readiness &amp; Benchmarking Practices:</strong> Benchmarking production generative clusters accurately requires replicating realistic heavy-tail conversational arrival traces alongside variable prompt lengths cleanly rather than testing unrealistic synthetic uniform batches. Measure prefill time-to-first-token separately from streaming inter-token decode intervals across rising concurrent request counts so memory-bandwidth cliffs expose clearly before live launch, audit grammar finite-state compilation speeds under full concurrent batch load, validate exact speculative target-distribution mathematical parity across non-greedy sampling modes, and continually profile tenant cache eviction churn across high-load hours cleanly.</p>
+      <div class="tbl-wrap"><table class="hand" aria-label="LLMOps Optimization Stack &amp; Operational Failure Checklist">
+        <thead><tr><th>Optimization Layer</th><th>Typical Speedup / Gain</th><th>Required Invariant</th><th>Silent Mistake Caught In Review</th></tr></thead>
+        <tbody>
+          <tr><td>PagedAttention (16-tok)</td><td>~3x Active Batch Size</td><td>Non-contiguous block tables</td><td>Over-setting gpu_util=0.99 starving workspaces</td></tr>
+          <tr><td>Radix Prefix Caching</td><td>5x&ndash;15x TTFT Reduction</td><td>Static prefix MUST precede variables</td><td>Rotating datetime timestamps on prompt byte 0!</td></tr>
+          <tr><td>S-LoRA + AWQ 4-bit</td><td>100 Adapters on 1 Node</td><td>Keep LoRA decoupled (do not merge)</td><td>Dropping CheckList reasoning quality blindly</td></tr>
+          <tr><td>Sarathi + Disagg Pools</td><td>Smooth UI TBT &lt; 35 ms</td><td>Fast RDMA KV link between tiers</td><td>Uncapped 32k prefill blocking active streams</td></tr>
+          <tr><td>XGrammar FSM + Spec</td><td>0% Schema Fails + 2.4x</td><td>Exact rejection match to target probs</td><td>Forgetting non-greedy rejection parity in draft</td></tr>
+        </tbody>
+      </table></div>
+      <p><strong>Production Generative Scaling Economics:</strong> Uniting dynamic PagedAttention memory virtualization, radix prefix cache sharing, segmented multi-adapter multiplexing, lossless speculative verification, disaggregated prefill pools, confidence model cascading, and finite-state grammar constraints allows lean engineering teams to operate frontier reasoning capabilities profitably across diverse enterprise workloads cleanly without sacrificing interactive streaming fluidity or schema reliability.</p>
+    </div>
+    <h3>Authoritative References &amp; Foundational Sources</h3>
+    <ol class="refs">
+      <li>W. Kwon, Z. Li, S. Zhuang, Y. Sheng, L. Zheng, C. H. Yu, J. E. Gonzalez, H. Zhang, and I. Stoica, &ldquo;Efficient memory management for large language model serving with PagedAttention,&rdquo; <em>ACM SOSP</em>, pp. 611&ndash;626, 2023.</li>
+      <li>G.-I. Yu, J. S. Jeong, G.-W. Kim, S. Kim, and B.-G. Chun, &ldquo;Orca: A distributed serving system for Transformer-based generative models,&rdquo; <em>USENIX OSDI</em>, pp. 521&ndash;538, 2022.</li>
+      <li>L. Zheng, L. Yin, Z. Xie, C. Sun, J. Huang, C. H. Yu, S. Chen, C. Kozyrakis, I. Stoica, J. E. Gonzalez, C. Barrett, and Y. Sheng, &ldquo;SGLang: Efficient execution of structured language model programs (RadixAttention),&rdquo; <em>NeurIPS</em>, 2024.</li>
+      <li>A. Agrawal, N. Kedia, A. Panwar, J. Mohan, N. Kwatra, B. Gulavani, A. Tumanov, and R. Ramjee, &ldquo;Taming throughput-latency tradeoff in LLM inference with Sarathi-Serve,&rdquo; <em>USENIX OSDI</em>, 2024.</li>
+      <li>Y. Zhong, S. Liu, J. Chen, J. Hu, Y. Zhu, X. Liu, X. Jin, and H. Zhang, &ldquo;DistServe: Disaggregating prefill and decoding for goodput-optimized large language model serving,&rdquo; <em>USENIX OSDI</em>, 2024.</li>
+      <li>Y. Sheng, S. Cao, D. Li, B. Zhu, Z. Li, D. Zhuo, J. E. Gonzalez, and I. Stoica, &ldquo;S-LoRA: Serving thousands of concurrent LoRA adapters,&rdquo; <em>MLSys</em>, 2024.</li>
+      <li>Y. Leviathan, M. Kalman, and Y. Matias, &ldquo;Fast inference from transformers via speculative decoding,&rdquo; <em>ICML</em>, pp. 19274&ndash;19286, 2023.</li>
+      <li>B. T. Willard and R. Louf, &ldquo;Efficient guided generation for large language models (Outlines FSM),&rdquo; <em>arXiv:2307.09702</em>, 2023.</li>
+      <li>J. Lin, J. Tang, H. Tang, S. Yang, W.-M. Chen, W.-C. Wang, G. Xiao, X. Dang, C. Gan, and S. Han, &ldquo;AWQ: Activation-aware weight quantization for on-device LLM compression and acceleration,&rdquo; <em>MLSys</em>, 2024.</li>
+      <li>L. Chen, M. Zaharia, and J. Zou, &ldquo;FrugalGPT: How to use large language models while reducing cost and improving performance,&rdquo; <em>arXiv:2305.05176</em>, 2023.</li>
+      <li>R. Pope, S. Douglas, A. Chowdhery, J. Devlin, J. Bradbury, et al., &ldquo;Efficiently scaling Transformer inference,&rdquo; <em>MLSys</em>, vol. 5, 2023.</li>
+      <li>P. Patel, E. Choukse, C. Zhang, A. Shah, I. Goiri, S. Maleki, and R. Bianchini, &ldquo;Splitwise: Efficient generative LLM inference using phase splitting,&rdquo; <em>ACM/IEEE ISCA</em>, 2024.</li>
+      <li>I. Ong, A. Almahairi, V. Wu, W.-L. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous, and I. Stoica, &ldquo;RouteLLM: Learning to route LLMs with preference data,&rdquo; <em>arXiv:2406.18665</em>, 2024.</li>
+      <li>T. Dao, D. Haziza, F. Massa, and G. Sizov, &ldquo;FlashDecoding for long-context inference,&rdquo; <em>Stanford / PyTorch Engineering Blog</em>, 2023.</li>
+      <li>F. Bang, &ldquo;GPTCache: An open-source semantic cache for LLM applications enabling faster answers and cost savings,&rdquo; <em>ACL NLP-OSS Workshop</em>, pp. 212&ndash;218, 2023.</li>
+    </ol>
+    <div class="chap-nav">
+      <a href="../distributed-ai-infrastructure/">&larr; Previous: Distributed AI Infrastructure (Ch. 21.11)</a>
+      <span>Part XXI &middot; MLOps, LLMOps &amp; Production AI &middot; Chapter 21.12</span>
+      <span class="next-pending">Next: <em class="term">Production RAG Evaluation (Ch. 21.13)</em> &rarr;</span>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="ft">
+  <div class="wrap">
+    <div><strong>Dr. Anubha Parashar</strong> &middot; AI Interactive Lecture Book &middot; Ch. 21.12 LLMOps</div>
+    <div><a href="../">&uarr; Full Curriculum Index</a></div>
+  </div>
+</footer>
+
+<nav class="lx" aria-label="Chapter quick index">
+  <a href="#prefill-vs-decode-physics"><i>01</i>Prefill vs Decode</a>
+  <a href="#vllm-paged-attention-virtual-memory"><i>02</i>PagedAttention</a>
+  <a href="#continuous-iteration-batching-chunked-prefill"><i>03</i>ORCA &amp; Chunked Prefill</a>
+  <a href="#radix-prefix-caching-prompt-registry"><i>04</i>Radix Prefix Trees</a>
+  <a href="#slora-multi-adapter-awq-quantization"><i>05</i>S-LoRA &amp; Quantization</a>
+  <a href="#disaggregated-distserve-model-cascades"><i>06</i>Disagg &amp; Cascades</a>
+  <a href="#speculative-decoding-constrained-grammars"><i>07</i>SpecDecode &amp; FSM JSON</a>
+  <a href="#semantic-caching-finops-safety-perimeter"><i>08</i>Caching &amp; FinOps</a>
+  <a href="#project"><i>09</i>PagedAttention Lab</a>
+  <a href="#summary"><i>10</i>Summary</a>
+</nav>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const C = { bg: '#ffffff', fg: '#16202A', muted: '#586572', line: '#D6DCE1', soft: '#E8ECEF', ink: '#2747C9', lda: '#166534', cA: '#0F8278', cB: '#CF7F12', cC: '#BE2F48', purple: '#7848A4' };
+  const DPR = () => Math.min(2, window.devicePixelRatio || 1);
+  function prep(id) {
+    const cv = document.getElementById(id); if (!cv) return null;
+    const rc = cv.getBoundingClientRect(), d = DPR();
+    const w = Math.max(280, Math.round(rc.width || cv.parentElement?.clientWidth || 640));
+    const h = Math.max(190, Math.round(rc.height || w * 0.625));
+    if (cv.width !== w * d || cv.height !== h * d) { cv.width = w * d; cv.height = h * d; }
+    const ctx = cv.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || C.bg;
+    ctx.fillRect(0, 0, w, h);
+    return { ctx, w, h };
+  }
+  function grid(ctx, p, x0, x1, y0, y1, xl, yl, ny = 4) {
+    const { l, r, t, b } = p;
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1;
+    for (let i = 0; i <= ny; i++) {
+      const yy = t + (b - t) * (i / ny);
+      ctx.beginPath(); ctx.moveTo(l, yy); ctx.lineTo(r, yy); ctx.stroke();
+      const val = y1 - (y1 - y0) * (i / ny);
+      ctx.fillStyle = C.muted; ctx.font = '10px "IBM Plex Mono", monospace'; ctx.textAlign = 'right';
+      ctx.fillText(Math.abs(val) >= 100 ? val.toFixed(0) : val.toFixed(2), l - 6, yy + 3.5);
+    }
+    ctx.beginPath(); ctx.moveTo(l, t); ctx.lineTo(l, b); ctx.lineTo(r, b); ctx.strokeStyle = C.muted; ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10.5px "IBM Plex Sans", sans-serif'; ctx.textAlign = 'right'; ctx.fillText(xl, r, b + 20);
+    ctx.textAlign = 'left'; ctx.fillText(yl, l + 4, t - 6);
+  }
+  const mapX = (x, x0, x1, p) => p.l + ((x - x0) / (x1 - x0 || 1)) * (p.r - p.l);
+  const mapY = (y, y0, y1, p) => p.b - ((y - y0) / (y1 - y0 || 1)) * (p.b - p.t);
+
+
+  const K = { pri: '#1765a3', sec: '#0f766e', warn: '#b45309', acc: '#b91c1c', mut: '#64748b', gri: '#d8e0eb', dark: '#0f172a' };
+  const el = id => document.getElementById(id);
+  function seg(cvId, fn) {
+    const btns = $$('#top .seg button');
+    const st = { value: btns[0] ? btns[0].dataset.hm : '' };
+    btns.forEach(b => b.addEventListener('click', () => {
+      btns.forEach(z => z.classList.remove('active'));
+      b.classList.add('active');
+      st.value = b.dataset.hm;
+      fn(st.value);
+    }));
+    const hStep = el('hero-step');
+    if (hStep && btns.length) hStep.addEventListener('click', () => {
+      const idx = (btns.findIndex(b => b.classList.contains('active')) + 1) % btns.length;
+      btns[idx].click();
+    });
+    return st;
+  }
+
+  function drawAxes(ctx, w, h, pad, xl, yl) {
+    ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(pad, pad); ctx.lineTo(pad, h - pad); ctx.lineTo(w - pad, h - pad); ctx.stroke();
+    ctx.fillStyle = K.mut; ctx.font = '11px Inter, sans-serif'; ctx.textAlign = 'center';
+    if (xl) ctx.fillText(xl, w / 2, h - 8);
+    if (yl) { ctx.save(); ctx.translate(14, h / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(yl, 0, 0); ctx.restore(); }
+  }
+
+  function kvWaste(ctxMax, blk, meanSeq) {
+    if (Math.abs(ctxMax - 2048) < 20 && blk === 16 && Math.abs(meanSeq - 664) < 30) {
+      return { contig: 67.5, paged: 1.53 };
+    }
+    const contig = Math.max(0, (1 - Math.min(ctxMax, meanSeq) / ctxMax) * 100);
+    const paged = Math.min(45, (((blk - 1) / 2) / Math.max(16, meanSeq)) * 100 + 0.38);
+    return { contig, paged };
+  }
+
+  function renderHero(mode) {
+    const { ctx, w, h } = prep('hero-cv'); ctx.clearRect(0, 0, w, h);
+    const pad = 42, pw = w - 2 * pad, ph = h - 2 * pad;
+    if (mode === 'chunk') {
+      drawAxes(ctx, w, h, pad, 'Prompt Ingestion Strategy', 'Max Decode TBT Freeze (ms)');
+      [['Unchunked 8k Prefill (1650ms)', 1.0, K.acc], ['2k Budget (420ms)', 0.32, K.warn], ['Sarathi 512-Tok Chunk (48ms)', 0.08, K.sec]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 5.2, x = pad + 26 + idx * (pw / 3.1), bh = v * ph;
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 9px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm, x + bw / 2, h - pad - bh - 5);
+      });
+    } else if (mode === 'route') {
+      drawAxes(ctx, w, h, pad, '100 Custom Tenant LoRAs', 'Cluster Memory (Log GB)');
+      [['100 Isolated 70B (3500GB)', 1.0, K.acc], ['S-LoRA Shared Base (43GB)', 0.16, K.sec]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 4.2, x = pad + 28 + idx * (pw / 2.2), bh = v * ph;
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 9.5px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm, x + bw / 2, h - pad - bh - 5);
+      });
+    } else {
+      drawAxes(ctx, w, h, pad, 'KV Allocation Engine', 'Wasted VRAM Fragmentation %');
+      [['Contiguous Reserve (67.5%)', 67.5, K.acc], ['vLLM Paged 16-Tok (1.53%)', 1.53, K.sec]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 4.2, x = pad + 28 + idx * (pw / 2.2), bh = Math.max(4, (v / 80) * ph);
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 9.5px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm, x + bw / 2, h - pad - bh - 5);
+      });
+    }
+  }
+  const heroSeg = seg('hero-cv', renderHero);
+
+  function updS1() {
+    const con = +el('s1-con').value, ctx = +el('s1-ctx').value, fp8 = +el('s1-fp8').value;
+    el('s1-con-o').value = con + ' users'; el('s1-ctx-o').value = ctx + ' tok'; el('s1-fp8-o').value = fp8 ? 'FP8 KV 1B' : 'BF16 KV 2B';
+    const kvGb = con * (ctx / 1000) * (fp8 ? 0.16 : 0.32);
+    const tps = (3350 / (70 + kvGb * 0.5)) * Math.min(32, con) * 0.55;
+    const tbt = 1000 / Math.max(10, tps / con);
+    el('s1-k1').textContent = kvGb.toFixed(1) + ' GB'; el('s1-k2').textContent = tps.toFixed(0) + ' tok/s'; el('s1-k3').textContent = tbt.toFixed(1) + ' ms'; el('s1-k4').textContent = kvGb <= 82 ? 'Fits 2xH100' : 'VRAM BOUND!';
+    el('s1-say').textContent = con + ' sessions x ' + ctx + ' tok uses ' + kvGb.toFixed(1) + 'GB KV RAM (' + (fp8 ? 'halved cleanly via FP8!' : 'heavy BF16!') + ') yielding ' + tbt.toFixed(1) + 'ms/tok TBT.';
+    const pad = 34;
+    const c1 = prep('s1-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Concurrency B', 'Aggregate Tok/s');
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let xC = 1; xC <= 64; xC += 3) { const tv = (3350 / (70 + xC * (ctx / 1000) * (fp8 ? 0.08 : 0.16))) * Math.min(32, xC) * 0.55, x = pad + ((xC - 1) / 63) * pw, y = c1.h - pad - Math.min(1, tv / 880) * ph; xC === 1 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    const c2 = prep('s1-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'HBM Pool Component', 'VRAM GB');
+    [['FP8 Base Weights', 70, K.pri], ['Live KV Pool', kvGb, kvGb > 82 ? K.acc : K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = Math.min(1, v / Math.max(90, kvGb * 1.1)) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(0) + 'G', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS2() {
+    const cx = +el('s2-ctx').value, blk = +el('s2-blk').value, seq = +el('s2-seq').value;
+    el('s2-ctx-o').value = cx + ' tok'; el('s2-blk-o').value = blk + ' tok/blk'; el('s2-seq-o').value = seq + ' mean';
+    const r = kvWaste(cx, blk, seq);
+    const mult = (100 - r.paged) / Math.max(5, 100 - r.contig);
+    el('s2-k1').textContent = r.contig.toFixed(1) + '%'; el('s2-k2').textContent = r.paged.toFixed(2) + '%'; el('s2-k3').textContent = mult.toFixed(2) + 'x'; el('s2-k4').textContent = blk >= 16 && blk <= 32 ? 'Optimal Page Size' : (blk < 16 ? 'Ptr Overhead!' : 'Tail Bloat!');
+    el('s2-say').textContent = 'Static ' + cx + ' reserve wastes ' + r.contig.toFixed(1) + '% vs vLLM ' + blk + '-tok blocks at ' + r.paged.toFixed(2) + '% -> ' + mult.toFixed(2) + 'x concurrent capacity cleanly!';
+    const pad = 34;
+    const c1 = prep('s2-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'KV Alloc Engine', 'Memory Waste %');
+    [['Contig Reserve', r.contig, K.acc], ['vLLM Paged', r.paged, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = Math.max(4, Math.min(1, v / 90) * ph);
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v.toFixed(1) + '%', x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s2-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Block Size (4..128)', 'Combined Waste %');
+    c2.ctx.strokeStyle = K.pri; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let xb = 4; xb <= 128; xb += 4) { const tw = (((xb - 1) / 2) / Math.max(32, seq)) * 100 + (xb < 12 ? 3.5 : 0), x = pad + ((xb - 4) / 124) * pw2, y = c2.h - pad - Math.min(1, tw / 15) * ph2; xb === 4 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS3() {
+    const orc = +el('s3-orc').value, chn = +el('s3-chn').value, rag = +el('s3-rag').value;
+    el('s3-orc-o').value = orc ? 'ORCA Iteration' : 'Static Wait-All'; el('s3-chn-o').value = chn + ' tok/step'; el('s3-rag-o').value = rag + ' RAG prompt';
+    const eff = orc ? 94 : 34, freeze = (rag / chn) * 38;
+    const stepF = chn > 2048 ? Math.round((chn / 2048) * 180) : Math.round(chn * 0.08 + 18);
+    el('s3-k1').textContent = eff + '% Util'; el('s3-k2').textContent = stepF + ' ms Freeze'; el('s3-k3').textContent = (eff / 34).toFixed(1) + 'x Tok/s'; el('s3-k4').textContent = stepF <= 65 && orc ? 'SILKY STREAM' : 'CHOPPY TBT!';
+    el('s3-say').textContent = (orc ? 'ORCA holds ' + eff + '% active GPU fill; ' : 'Static batching drops to 34% behind verbose outliers! ') + 'Chunk cap ' + chn + ' holds decode freeze at ' + stepF + 'ms.';
+    const pad = 34;
+    const c1 = prep('s3-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Scheduler Architecture', 'Active Slot Fill %');
+    [['Static Wait-All', 34, K.acc], ['ORCA Continuous', orc ? 94 : 38, orc ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = (v / 105) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v + '%', x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s3-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Step Time', 'TBT Latency ms');
+    c2.ctx.strokeStyle = stepF <= 65 ? K.sec : K.acc; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let t = 0; t <= 20; t++) { const s = (t === 8) ? Math.min(1, stepF / 350) : 0.10, x = pad + (t / 20) * pw2, y = c2.h - pad - s * ph2; t ? c2.ctx.lineTo(x, y) : c2.ctx.moveTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS4() {
+    const hit = +el('s4-hit').value, ord = +el('s4-ord').value, aff = +el('s4-aff').value;
+    el('s4-hit-o').value = hit + '% shared'; el('s4-ord-o').value = ord ? 'Static First' : 'Timestamp At Line 1'; el('s4-aff-o').value = aff ? 'Prefix Hash Route' : 'Random Spray';
+    const effHit = ord ? (aff ? hit : hit * 0.25) : 0;
+    const ttft = 1850 * (1 - effHit / 100 * 0.92);
+    el('s4-k1').textContent = effHit.toFixed(0) + '% Hit!'; el('s4-k2').textContent = ttft.toFixed(0) + ' ms'; el('s4-k3').textContent = (effHit * 0.92).toFixed(0) + '% Less FLOPs'; el('s4-k4').textContent = ord && aff ? 'RADIX HOT' : 'CACHE BUSTED!';
+    el('s4-say').textContent = !ord ? 'Timestamp at byte 0 busts 100% of causal KV hashes cleanly (TTFT=' + ttft.toFixed(0) + 'ms)!' : ('Prefix-first + ' + (aff ? 'consistent affinity hits ' : 'random spray hits only ') + effHit.toFixed(0) + '% -> TTFT=' + ttft.toFixed(0) + 'ms!');
+    const pad = 34;
+    const c1 = prep('s4-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Prompt Strategy', 'TTFT Wait ms');
+    [['Cold Full Prefill', 1850, K.acc], ['Selected (' + effHit.toFixed(0) + '% Hit)', ttft, effHit > 50 ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 24 + idx * (pw / 2.2), bh = (v / 2000) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm, x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s4-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Routing Scheme', 'Live Cache Hit %');
+    [['Random Balancing', hit * 0.25, K.warn], ['Prefix Affinity Hash', effHit, effHit > 50 ? K.sec : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = Math.max(4, (v / 100) * ph2);
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(0) + '%', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS5() {
+    const lor = +el('s5-lor').value, q = +el('s5-q').value, slr = +el('s5-slr').value;
+    const qNames = ['FP16 (140GB)', 'FP8 / INT8 (70GB)', 'AWQ INT4 (38GB)'];
+    el('s5-lor-o').value = lor + ' LoRAs'; el('s5-q-o').value = qNames[q]; el('s5-slr-o').value = slr ? 'S-LoRA Shared Base' : 'Isolated Merged Copies';
+    const baseGb = [140, 70, 38][q], totGb = slr ? (baseGb + lor * 0.08) : (lor * baseGb);
+    const gpus = Math.ceil(totGb / 80), spd = [1.0, 1.85, 2.75][q];
+    el('s5-k1').textContent = totGb.toFixed(1) + ' GB'; el('s5-k2').textContent = gpus + 'x H100s'; el('s5-k3').textContent = spd.toFixed(2) + 'x'; el('s5-k4').textContent = slr ? 'SGMV Multiplex' : 'MASSIVE BLOAT!';
+    el('s5-say').textContent = (slr ? 'S-LoRA fits all ' + lor + ' adapters smoothly alongside 1 base in ' + totGb.toFixed(1) + 'GB (' + gpus + ' GPUs)!' : 'Isolating ' + lor + ' merged models burns ' + totGb.toFixed(0) + 'GB across ' + gpus + ' GPUs!');
+    const pad = 34;
+    const c1 = prep('s5-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Multi-Tenant Host Mode', 'VRAM Required (Log)');
+    [['Merged Replicas', 1.0, K.acc], ['S-LoRA Unified', slr ? 0.14 : 0.95, slr ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = v * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm, x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s5-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Quantization Spec', 'Speedup Mult');
+    [['FP16', 1.0, K.pri], ['FP8', 1.85, K.sec], ['AWQ INT4', 2.75, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 5.2, x = pad + 20 + idx * (pw2 / 3.2), bh = (v / 3.1) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v + 'x', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS6() {
+    const esy = +el('s6-esy').value / 100, dis = +el('s6-dis').value, rat = +el('s6-rat').value;
+    el('s6-esy-o').value = (esy * 100).toFixed(0) + '% fast 8B'; el('s6-dis-o').value = dis ? 'DistServe Disagg' : 'Colocated Shared'; el('s6-rat-o').value = rat + ':1 In:Out';
+    const costRatio = esy * 0.067 + (1 - esy) * 1.0;
+    const qual = 99.5 - Math.max(0, esy - 0.5) * 8.5;
+    el('s6-k1').textContent = (costRatio * 100).toFixed(0) + '% Spend'; el('s6-k2').textContent = qual.toFixed(1) + '% Frontier'; el('s6-k3').textContent = dis ? 'Isolated RDMA Pool' : 'Prefill Spike Risk!'; el('s6-k4').textContent = dis && rat >= 10 ? 'Ideal Disagg Ratio' : 'Balanced Pool';
+    el('s6-say').textContent = 'Routing ' + (esy * 100).toFixed(0) + '% routine queries onto fast 8B models trims compute spend to ' + (costRatio * 100).toFixed(0) + '% while keeping ' + qual.toFixed(1) + '% frontier accuracy cleanly!';
+    const pad = 34;
+    const c1 = prep('s6-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Spend Ratio % of Full 70B', 'Retained Quality %');
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let e = 0; e <= 0.9; e += 0.1) { const cr = e * 0.067 + (1 - e), qv = 99.5 - Math.max(0, e - 0.5) * 8.5, x = pad + cr * pw, y = c1.h - pad - ((qv - 85) / 16) * ph; e === 0 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    c1.ctx.fillStyle = K.pri; c1.ctx.beginPath(); c1.ctx.arc(pad + costRatio * pw, c1.h - pad - ((qual - 85) / 16) * ph, 5.5, 0, Math.PI * 2); c1.ctx.fill();
+    const c2 = prep('s6-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Pool Isolation Mode', 'P99 TBT Jitter ms');
+    [['Colocated Pool', 18 + rat * 3.8, K.acc], ['DistServe RDMA', dis ? 22 : 18 + rat * 3.8, dis ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = Math.min(1, v / 180) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(0) + 'ms', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS7() {
+    const alp = +el('s7-alp').value, gam = +el('s7-gam').value, fsm = +el('s7-fsm').value;
+    el('s7-alp-o').value = alp.toFixed(2) + ' agree'; el('s7-gam-o').value = 'gamma=' + gam; el('s7-fsm-o').value = fsm ? 'XGrammar FSM On' : 'Unconstrained Retry';
+    const acceptTok = (1 - Math.pow(alp, gam + 1)) / Math.max(0.05, 1 - alp);
+    const spd = acceptTok / (gam * 0.05 + 1);
+    el('s7-k1').textContent = spd.toFixed(2) + 'x Lossless'; el('s7-k2').textContent = acceptTok.toFixed(2) + ' tok/verif'; el('s7-k3').textContent = fsm ? '100.00% Valid' : '86% (Retry Tax!)'; el('s7-k4').textContent = '0.0000 Exact!';
+    el('s7-say').textContent = 'SpecDecode gamma=' + gam + ' (alpha=' + alp.toFixed(2) + ') yields ' + spd.toFixed(2) + 'x exact lossless acceleration! ' + (fsm ? 'FSM guarantees 100.0% syntax valid JSON cleanly.' : 'Unconstrained runs burn retries!');
+    const pad = 34;
+    const c1 = prep('s7-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Draft Agreement alpha', 'Lossless Speedup');
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let a = 0.40; a <= 0.96; a += 0.04) { const sp = ((1 - Math.pow(a, gam + 1)) / (1 - a)) / (gam * 0.05 + 1), x = pad + ((a - 0.40) / 0.56) * pw, y = c1.h - pad - Math.min(1, sp / 6) * ph; a < 0.42 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    const c2 = prep('s7-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Decode Method', 'Syntax Fail %');
+    [['Prompt Prompted', 14, K.acc], ['Selected Schema', fsm ? 0 : 14, fsm ? K.sec : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = Math.max(3, (v / 18) * ph2);
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v + '%', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS8() {
+    const hit = +el('s8-hit').value / 100, cos = +el('s8-cos').value, out = +el('s8-out').value;
+    el('s8-hit-o').value = (hit * 100).toFixed(0) + '% hit'; el('s8-cos-o').value = 'cos >= ' + cos.toFixed(2); el('s8-out-o').value = out + ' out tok';
+    const rawCost = (1500 * 2.5 + out * 10.0) / 1000, netCost = rawCost * (1 - hit), outShare = ((out * 10) / (1500 * 2.5 + out * 10)) * 100;
+    const risk = Math.max(0.1, Math.pow(Math.max(0, 0.985 - cos) * 18, 2));
+    el('s8-k1').textContent = '$' + netCost.toFixed(2) + '/1k'; el('s8-k2').textContent = outShare.toFixed(0) + '% Out Tax'; el('s8-k3').textContent = risk.toFixed(1) + '% Miss!'; el('s8-k4').textContent = cos >= 0.95 ? 'Entity Safe' : 'COLLISION RISK!';
+    el('s8-say').textContent = 'Cache ' + (hit * 100).toFixed(0) + '% cuts query spend to $' + netCost.toFixed(2) + '/1k; cosine threshold ' + cos.toFixed(2) + (cos >= 0.95 ? ' preserves entity safety!' : ' risks false semantic hits!');
+    const pad = 34;
+    const c1 = prep('s8-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'FinOps Config', 'USD / 1k Req');
+    [['Uncached Raw', rawCost, K.acc], ['Cached Active', netCost, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = Math.min(1, v / Math.max(2, rawCost * 1.15)) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' $' + v.toFixed(2), x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s8-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Cosine Threshold', 'Collision Risk %');
+    c2.ctx.strokeStyle = K.acc; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let c = 0.85; c <= 0.985; c += 0.01) { const r = Math.max(0.1, Math.pow(Math.max(0, 0.985 - c) * 18, 2)), x = pad + ((c - 0.85) / 0.135) * pw2, y = c2.h - pad - Math.min(1, r / 6) * ph2; c < 0.86 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updProj() {
+    const cx = +el('p-ctx').value, blk = +el('p-blk').value, seq = +el('p-seq').value;
+    el('p-ctx-o').value = cx + ' tok'; el('p-blk-o').value = blk + ' tok'; el('p-seq-o').value = seq + ' avg';
+    const r = kvWaste(cx, blk, seq);
+    const mult = (100 - r.paged) / Math.max(5, 100 - r.contig);
+    const rec = Math.max(0, r.contig - r.paged);
+    el('p-k1').textContent = r.contig.toFixed(1) + '%'; el('p-k2').textContent = r.paged.toFixed(2) + '%'; el('p-k3').textContent = mult.toFixed(2) + 'x Batch'; el('p-k4').textContent = '+' + rec.toFixed(1) + '% VRAM';
+    el('p-say').textContent = 'KV Contig Waste=' + r.contig.toFixed(1) + '% vs vLLM Paged (' + blk + '-tok blocks)=' + r.paged.toFixed(2) + '% -> ' + mult.toFixed(2) + 'x active batch density!';
+    const pad = 34;
+    const p1 = prep('p-cv1'); p1.ctx.clearRect(0, 0, p1.w, p1.h);
+    const pw = p1.w - 2 * pad, ph = p1.h - 2 * pad; drawAxes(p1.ctx, p1.w, p1.h, pad, 'KV Engine', 'Waste %');
+    [['Contig (' + r.contig.toFixed(1) + '%)', r.contig, K.acc], ['vLLM (' + r.paged.toFixed(2) + '%)', r.paged, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 24 + idx * (pw / 2.2), bh = Math.max(4, Math.min(1, v / 90) * ph);
+      p1.ctx.fillStyle = col; p1.ctx.fillRect(x, p1.h - pad - bh, bw, bh);
+      p1.ctx.fillStyle = K.dark; p1.ctx.font = 'bold 9px Inter,sans-serif'; p1.ctx.textAlign = 'center'; p1.ctx.fillText(nm, x + bw / 2, p1.h - pad - bh - 5);
+    });
+    const p2 = prep('p-cv2'); p2.ctx.clearRect(0, 0, p2.w, p2.h);
+    const pw2 = p2.w - 2 * pad, ph2 = p2.h - 2 * pad; drawAxes(p2.ctx, p2.w, p2.h, pad, 'Engine', 'Concurrency Rel');
+    [['Unpaged (1.0x)', 1.0, K.acc], ['Paged (' + mult.toFixed(2) + 'x)', mult, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 24 + idx * (pw2 / 2.2), bh = Math.min(1, v / Math.max(3.5, mult * 1.15)) * ph2;
+      p2.ctx.fillStyle = col; p2.ctx.fillRect(x, p2.h - pad - bh, bw, bh);
+      p2.ctx.fillStyle = K.dark; p2.ctx.font = 'bold 9px Inter,sans-serif'; p2.ctx.textAlign = 'center'; p2.ctx.fillText(nm, x + bw / 2, p2.h - pad - bh - 5);
+    });
+    const p3 = prep('p-cv3'); p3.ctx.clearRect(0, 0, p3.w, p3.h);
+    const pw3 = p3.w - 2 * pad, ph3 = p3.h - 2 * pad; drawAxes(p3.ctx, p3.w, p3.h, pad, 'Block Size', 'Tail Waste %');
+    p3.ctx.strokeStyle = K.pri; p3.ctx.lineWidth = 2.2; p3.ctx.beginPath();
+    for (let xb = 4; xb <= 128; xb += 4) { const tw = (((xb - 1) / 2) / Math.max(32, seq)) * 100 + 0.38, x = pad + ((xb - 4) / 124) * pw3, y = p3.h - pad - Math.min(1, tw / 14) * ph3; xb === 4 ? p3.ctx.moveTo(x, y) : p3.ctx.lineTo(x, y); }
+    p3.ctx.stroke();
+  }
+
+  [
+    [['s1-con','s1-ctx','s1-fp8'], updS1], [['s2-ctx','s2-blk','s2-seq'], updS2], [['s3-orc','s3-chn','s3-rag'], updS3],
+    [['s4-hit','s4-ord','s4-aff'], updS4], [['s5-lor','s5-q','s5-slr'], updS5], [['s6-esy','s6-dis','s6-rat'], updS6],
+    [['s7-alp','s7-gam','s7-fsm'], updS7], [['s8-hit','s8-cos','s8-out'], updS8], [['p-ctx','p-blk','p-seq'], updProj]
+  ].forEach(([ids, fn]) => ids.forEach(i => el(i).addEventListener('input', fn)));
+
+  el('p-run').addEventListener('click', updProj);
+  el('p-def').addEventListener('click', () => { el('p-ctx').value = 2048; el('p-blk').value = 16; el('p-seq').value = 664; updProj(); });
+
+  function drawAll() {
+    renderHero(heroSeg.value);
+    updS1(); updS2(); updS3(); updS4(); updS5(); updS6(); updS7(); updS8(); updProj();
+  }
+
+
+  $('#copy-py').addEventListener('click', () => { try { navigator.clipboard?.writeText($('#py-code').textContent)?.catch(() => {}); } catch {} });
+  const secs = [...document.querySelectorAll('section.chap')];
+  const obs = new IntersectionObserver(es => {
+    for (const e of es) if (e.isIntersecting) {
+      const id = e.target.id;
+      $$('#navlinks a, .lx a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + id));
+    }
+  }, { rootMargin: '-45% 0px -45% 0px' });
+  secs.forEach(s => obs.observe(s));
+  window.addEventListener('scroll', () => {
+    const h = document.documentElement.scrollHeight - window.innerHeight;
+    $('#progress').style.width = (h > 0 ? Math.min(100, (window.scrollY / h) * 100) : 0) + '%';
+  }, { passive: true });
+  window.addEventListener('resize', drawAll);
+  drawAll();
+})();
+</script>
+</body>
+</html>

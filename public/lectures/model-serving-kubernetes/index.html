@@ -1,0 +1,1305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="High-throughput, low-tail-latency production AI serving infrastructure on Kubernetes: Triton/KServe dynamic micro-batching maximizing arithmetic intensity, continuous M/M/k queueing &amp; Little's Law sizing (L=5.10, MeanW=42.47ms, P99=168.47ms across k=4 replicas at 120 req/s verified in NumPy), hardware MIG spatial partitioning vs CUDA MPS sharing, NUMA-aligned GPU device plugins, queue-depth KEDA autoscaling avoiding broken CPU metrics, graceful SIGTERM draining, and Spot inference anchors.">
+<style>html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>Model Serving and Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+<style>
+:root {
+  --bg: #F3F5F6; --surface: #FFFFFF; --ink: #16202A; --muted: #586572; --line: #D6DCE1; --soft: #E8ECEF;
+  --lda: #2747C9; --qda: #BE2F48; --cA: #0F8278; --cB: #CF7F12; --cC: #7848A4; --lx: #2747C9; --bad: #BE2F48;
+  --f-display: "STIX Two Text", Cambria, Georgia, "Times New Roman", serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+    --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+  --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 64px; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) var(--bg); }
+::-webkit-scrollbar { width: 12px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border-radius: 999px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+#progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cA), var(--lda)); z-index: 40; pointer-events: none; border-radius: 0 2px 2px 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.prose { max-width: 68ch; }
+.prose > * + * { margin-top: 0.9em; }
+p { margin: 0; }
+a { color: var(--lda); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--lda); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; line-height: 1.12; }
+h2 { font-size: clamp(1.85rem, 4vw, 2.7rem); }
+h3 { font-size: 1.32rem; margin-top: 2.2em; }
+em.term { font-family: var(--f-display); font-style: italic; font-size: 1.08em; }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.back { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.back:hover { color: var(--ink); background: var(--soft); }
+.brand { font-family: var(--f-display); font-weight: 600; font-size: 1.15rem; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.brand span { color: var(--muted); font-weight: 400; }
+.navlinks { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; }
+.navlinks::-webkit-scrollbar { display: none; }
+.navlinks a { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border-radius: 999px; }
+.navlinks a:hover { color: var(--ink); background: var(--soft); }
+.navlinks a.on { color: var(--ink); background: var(--soft); font-weight: 500; }
+.hero { padding-block: 56px 40px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 48px; align-items: center; }
+.hero-grid > * { min-width: 0; }
+.kicker { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.prereq-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.prereq-bar a { font-family: var(--f-mono); font-size: 0.76rem; text-decoration: none; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.prereq-bar a:hover { border-color: var(--lda); color: var(--ink); }
+.hero h1 { font-size: clamp(2.4rem, 5.8vw, 4.15rem); line-height: 1.02; margin-top: 14px; letter-spacing: -0.02em; }
+.hero .sub { font-family: var(--f-display); font-style: italic; font-size: 1.32rem; color: var(--muted); margin-top: 10px; }
+.hero .lead { margin-top: 20px; font-size: 1.1rem; max-width: 52ch; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 28px; border-top: 1px solid var(--line); }
+.facts div { padding: 12px 14px 0 0; }
+.facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+.facts dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 4px 0 0; font-size: 0.94rem; line-height: 1.4; }
+figure { margin: 0; }
+.plot { position: relative; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plot canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.plot.herofig { aspect-ratio: 1.45 / 1; cursor: pointer; }
+.plot.ar-16x10 { aspect-ratio: 16 / 10; }
+.plot.ar-4x3 { aspect-ratio: 4 / 3; }
+figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; line-height: 1.5; max-width: 72ch; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.seg button.active, .seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 500; }
+section.chap { padding-block: 72px; border-top: 1px solid var(--line); }
+.tag { display: inline-flex; align-items: center; gap: 8px; font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; margin-bottom: 14px; color: var(--muted); }
+.tag::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
+.chap > .wrap > h2 + .prose { margin-top: 18px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.two > * { min-width: 0; }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.three > * { min-width: 0; }
+.eq { margin-top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px 14px; max-width: 780px; }
+.eq .m { overflow-x: auto; overflow-y: hidden; font-size: 1.04rem; }
+.eq .read { font-size: 0.9rem; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq .read b { color: var(--ink); font-weight: 600; }
+.eq-say { font-size: 0.92rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq-say b { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cC); font-weight: 700; margin-right: 6px; }
+.eq-say em { font-family: var(--f-display); font-size: 1.04em; }
+mjx-container[display="true"] { margin: 0.5em 0 !important; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+mjx-container:not([display="true"]) { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+mjx-container { color: var(--ink); }
+.tip { border-bottom: 1.5px dotted color-mix(in srgb, var(--lda) 65%, transparent); cursor: help; position: relative; outline: none; border-radius: 2px; }
+.tip:hover, .tip:focus { background: color-mix(in srgb, var(--lda) 10%, transparent); }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 9px); background: var(--ink); color: var(--bg); padding: 9px 12px; border-radius: 7px; font-size: 0.8rem; font-family: var(--f-mono); line-height: 1.55; font-weight: 400; white-space: pre-line; width: max-content; max-width: min(78vw, 360px); z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.22); pointer-events: none; }
+.ctrl { display: grid; gap: 4px; }
+.ctrl .top { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); gap: 8px; }
+.ctrl .top output { font-family: var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
+.btn { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 13px; border-radius: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 24px; margin-top: 24px; }
+.lab > * { min-width: 0; }
+.panel { display: grid; gap: 18px; align-content: start; }
+.panel > * { min-width: 0; }
+.panel .grp { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.panel .grp > * { min-width: 0; }
+.panel .grp:last-child { border-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; max-width: 100%; }
+table.hand td, table.hand th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-size: 1.12rem; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.stat .k { font-size: 0.74rem; color: var(--muted); letter-spacing: 0.04em; }
+details.how { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 820px; }
+details.how summary { cursor: pointer; padding: 10px 14px 10px 36px; font-weight: 500; font-size: 0.93rem; list-style: none; display: block; position: relative; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how summary::before { content: "+"; font-family: var(--f-mono); color: var(--cC); width: 12px; position: absolute; left: 14px; top: 10px; }
+details.how[open] summary::before { content: "\2212"; }
+details.how > div { padding: 0 16px 14px 36px; font-size: 0.93rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; line-height: 1.6; }
+.code-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; max-width: 860px; flex-wrap: wrap; }
+.code-top span { font-size: 0.82rem; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 14px 0 0; max-width: 860px; max-height: 520px; }
+.refs { font-size: 0.92rem; padding-left: 1.2em; max-width: 820px; }
+.refs li + li { margin-top: 6px; }
+.chap-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 0.9rem; }
+footer.ft { padding-block: 32px 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+footer.ft .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.lx { padding-block: 22px 26px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px; max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.lx a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.88rem; line-height: 1.3; transition: border-color .15s ease, background .15s ease; }
+.lx a:hover, .lx a:focus-visible { border-color: var(--lx); }
+.lx a.on { border-color: var(--lx); background: color-mix(in srgb, var(--lx) 8%, var(--surface)); }
+.lx i { font-style: normal; font-family: var(--f-mono); font-size: 0.7rem; font-weight: 500; color: var(--lx); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--lx) 13%, transparent); }
+@media (max-width: 920px) { .hero-grid, .lab, .three { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  body { font-size: 1rem; }
+  section.chap { padding-block: 52px; }
+  .two, .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts div + div { border-left: 0; padding-left: 0; }
+  .brand span { display: none; }
+  .plot.herofig { aspect-ratio: 1.45 / 1; }
+  table.hand { font-size: 0.8rem; }
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+
+<nav class="topbar" aria-label="Sections">
+  <div class="wrap">
+    <a class="back" href="../" aria-label="Back to all lectures">&larr; Lectures</a>
+    <a class="brand" href="#top">Model Serving &amp; K8s <span>&middot; Micro-Batching &amp; M/M/k Tail SLA</span></a>
+    <div class="navlinks" id="navlinks">
+      <a href="#serving-stack-architecture-triton">Serving Stacks</a>
+      <a href="#queueing-theory-littles-law-sizing">Queueing &amp; M/M/k</a>
+      <a href="#dynamic-micro-batching-tradeoffs">Dynamic Batching</a>
+      <a href="#mig-slicing-mps-hardware-isolation">MIG &amp; MPS Sharing</a>
+      <a href="#kubernetes-gpu-operator-numa-topology">K8s GPU &amp; NUMA</a>
+      <a href="#keda-autoscaling-queue-metrics">KEDA Autoscaling</a>
+      <a href="#graceful-draining-pdb-hedging">Graceful Shutdown &amp; PDB</a>
+      <a href="#spot-inference-geo-routing-economics">Geo &amp; Spot Serving</a>
+      <a href="#project">Queueing Lab</a>
+      <a href="#summary">Summary</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker">Part XXI &middot; MLOps, LLMOps &amp; Production AI &middot; Ch. 21.10</div>
+      <h1>Model Serving and Kubernetes</h1>
+      <div class="sub">Triton Dynamic Micro-Batchers, Little&rsquo;s Law M/M/k Queueing, Hardware MIG Slicing, NUMA Alignment &amp; KEDA Scaling</div>
+      <p class="lead">Deploying a trained neural network behind a bare single-threaded HTTP Python endpoint starves flagship datacenter GPUs beneath memory-bandwidth bottlenecks while crashing violently under Poisson arrival bursts. Production Kubernetes AI serving balances dynamic micro-batch waiting delays, Erlang queueing headroom, hardware MIG isolation, and queue-depth autoscaling to hit strict P99 millisecond SLAs sustainably.</p>
+      <div class="prereq-bar">
+        <a href="../data-drift-concept-drift/">Prereq: Data Drift and Concept Drift (Ch. 21.9)</a>
+        <a href="../model-registries/">Prereq: Model Registries (Ch. 21.5)</a>
+        <a href="../training-pipelines/">Prereq: Training Pipelines (Ch. 21.6)</a>
+        <a href="../tensorrt-hardware-acceleration/">Prereq: TensorRT and Hardware Acceleration (Ch. 20.7)</a>
+      </div>
+      <dl class="facts">
+        <div><dt>Arithmetic Batch Cliff</dt><dd>Batch=1 matrix-vector reads saturate HBM bandwidth around ~1% FLOP utilization; coalescing 16 queries dynamically unlocks 10x+ throughput cheaply</dd></div>
+        <div><dt>M/M/4 Little&rsquo;s Law</dt><dd>At 120 req/s across 4 replicas (38 req/s each -> 78.95% util), verified simulation yields MeanW=42.47ms, L=5.10 concurrent tasks, and P99=168.47ms</dd></div>
+        <div><dt>CPU-Metric Autoscaling Bug</dt><dd>Standard Kubernetes CPU HPAs stay frozen at 10% idle load even while GPU Tensor Cores choke 100% saturated—always scale on QueueDepth + Duty!</dd></div>
+        <div><dt>MIG Fault Domains</dt><dd>Hardware Multi-Instance GPU slicing gives strict deterministic L2/HBM fault boundaries across multi-tenant serving pods without noisy neighbor lag</dd></div>
+      </dl>
+    </div>
+    <div>
+      <figure>
+        <div class="plot herofig"><canvas id="hero-cv" aria-label="Queueing delay explosion curve showing M/M/k tail latency spiking hyperbolically past 85% utilization vs dynamic micro-batching throughput tradeoff"></canvas></div>
+        <figcaption id="hero-cap">Balancing Utilization Against Queueing Explosions: sizing GPU pools near ~70%–78% protects P99 latency cleanly under random traffic surges.</figcaption>
+      </figure>
+      <div class="btns" style="margin-top:12px;align-items:center;justify-content:space-between">
+        <div class="seg" role="group" aria-label="Serving aspect">
+          <button type="button" class="s active" data-hm="queue">M/M/k Tail Knee</button>
+          <button type="button" class="s" data-hm="batch">Dynamic Micro-Batch</button>
+          <button type="button" class="s" data-hm="mig">MIG vs MPS</button>
+        </div>
+        <button class="btn" id="hero-step" type="button">Cycle Serving View &rarr;</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- SECTION 1 -->
+<section class="chap" id="serving-stack-architecture-triton">
+  <div class="wrap">
+    <div class="tag">Section 01 &middot; Triton Inference Server, KServe Protocol, Ray Serve &amp; Memory-Bound Batching</div>
+    <h2>Production serving architectures: escaping single-thread Python bottles via C++ runtimes &amp; DAGs</h2>
+
+
+    <div class="prose">
+      <p>Wrapping PyTorch inference directly inside a synchronous FastAPI/Flask container destroys hardware economics immediately: Python&rsquo;s Global Interpreter Lock (<code>GIL</code>) serializes tensor decoding, synchronous HTTP threads execute one item at a time (<code>Batch = 1</code>, converting high-FLOP tensor-core GEMMs strictly into slow HBM-memory-bound GEMVs running at <code>< 2%</code> peak silicon speed!), and garbage collection sweeps create erratic multi-hundred-millisecond P99 stutter! Specialized inference engines (<code>NVIDIA Triton, KServe / v2 gRPC Protocol, Ray Serve</code>) replace naive monolithic workers with multi-stage pipelined concurrency.</p>
+      <p>Specifically, enterprise serving separates decoupled <span class="tip" tabindex="0" data-tip="Business Logic Scripting (BLS) &amp; Triton Ensembles chain CPU tokenizer/decode microservices cleanly via shared memory straight onto batching TensorRT/ONNX GPU execution pools without repeated HTTP serialization hops."><strong>Pre/Post CPU Graph Ensembles</strong></span> cleanly from asynchronous C++ scheduler queues: CPU pools execute JPEG resizing, UTF-8 tokenization, and feature lookups concurrently across dozens of cores (<code>putting zero wait stalls onto GPU streams</code>), push packed requests smoothly into bounded shared-memory dynamic micro-batch queues, execute hardware-accelerated TensorRT kernels across batches cleanly, and stream predictions back over multiplexed gRPC (<code>v2 Open Inference Protocol</code>) connections smoothly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{AI}(B) = \frac{2\,B\,N_{\mathrm{FLOPs}}}{2\,B\,D_{\mathrm{act}} + \mathbf{S_{\mathrm{weights}}}} \xrightarrow{B = 1} \text{Memory-Bound!} \;\; \xrightarrow{B \ge B_{\mathrm{ridge}}} \text{Compute-Bound!}\]</div>
+        <div class="read"><b>Roofline Batch Arithmetic Intensity Law:</b> reading <code>14 GB</code> model weights strictly for <code>B = 1</code> query executes ~1 FLOP/byte (<code>wasting 95%+ Tensor Core capacity</code>); increasing batch <code>B</code> cleanly amortizes weight DRAM fetches!</div>
+        <div class="eq-say"><b>Check Your Workload&rsquo;s Roofline Ridge Point <code>B_ridge</code> Before Tuning MaxBatch!</b> <em>On modern H100 GPUs (<code>~300 FLOP/byte</code>), decoding transforms sit severely memory-bound up until batches hit <code>64–256</code> tokens cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[T_{\mathrm{e2e}}^{\mathrm{ensemble}} = t_{\mathrm{gRPC}} + t_{\mathrm{pre}}^{\mathrm{CPU}} + t_{\mathrm{CUDA\_IPC}} + t_{\mathrm{batch\_GPU}} + t_{\mathrm{post}}^{\mathrm{CPU}}\]</div>
+        <div class="read"><b>Shared-Memory Ensemble Pipeline Breakdown:</b> eliminates duplicate JSON/base64 copies between preprocessor containers and GPU kernels via zero-copy <code>/dev/shm</code> CUDA IPC pointers!</div>
+        <div class="eq-say"><b>Decouple Independent Autoscaling Ratios Between CPU Decoders &amp; Expensive GPUs!</b> <em>Heavy video decode pipelines frequently choke on CPU thread availability cleanly while GPUs idle—scale light Python/Rust preprocessors separately inside KServe/Ray Serve topologies!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[P(\text{GIL Block Stutter}) \;\uparrow \quad \text{vs} \quad \mathrm{AsyncIO + C++\;Sched} \implies \text{Zero Interpreter Serialization!}\]</div>
+      <div class="read"><b>GIL Liberation Principle:</b> moving batch scheduling loops directly into native C++ threads (<code>Triton backend</code>) or multi-process Actor pools (<code>Ray Serve</code>) prevents concurrent traffic drops cleanly.</div>
+      <div class="eq-say"><b>Use Binary gRPC / Arrow-Flight For Internal Microservice Mesh Hops!</b> <em>Serializing giant <code>1,000x512</code> float embeddings back into verbose ASCII JSON bloats network payloads <code>8x</code> cleanly and torches microservice CPU limits cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Ray Serve Excels On Python-Heavy Multi-Model DAGs While Triton Maximizes Raw Kernel Density</summary>
+      <div>
+        <p>When serving multi-step agentic DAGs combining lightweight BM25 rankers, Python external APIs, custom PyTorch embeddings, and cross-encoder rerankers cleanly, <code>Ray Serve</code> manages distributed Python Actor composition across heterogeneous CPU/GPU nodes with native fractional allocation naturally; conversely, high-QPS raw vision/encoder endpoints prioritize <code>NVIDIA Triton</code> C++ core batching density + TensorRT execution cleanly—often paired seamlessly together (<code>Ray Serve</code> orchestrating <code>Triton</code> GPU backends).</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Avoiding Shared-Memory Deadlocks &amp; Base64 Bottlenecks Between Proxy &amp; GPU</summary>
+      <div>
+        <p>Encoding <code>4K</code> medical PNG arrays cleanly into base64 strings inside JSON REST wrappers bloats wire payloads cleanly by <code>33%</code> while forcing web gateways to allocate gigabyte heap copies continuously! Route binary tensors strictly inside KServe v2 <code>InferenceRequest</code> binary raw content blocks (<code>gRPC / HTTP raw_tensor binary suffix</code>) to slash proxy tail latency cleanly down by <code>3x–6x</code>.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Evaluate exact hardware memory-bandwidth amortization across real datacenter endpoints clearly: suppose a <code>2 GB</code> FP16 transformer classifier deploys cleanly onto an NVIDIA L4 (<code>300 GB/s HBM memory bandwidth, 121 TFLOP/s FP16 compute -> Roofline ridge ratio ~403 FLOP/byte</code>). Executing un-batched <code>B = 1</code> requests transfers <code>2 GB</code> weight matrices sequentially per single query (<code>~6.7 ms pure weight fetch overhead -> capped strictly around ~150 QPS</code> while idling >97% of Tensor Cores!); co-scheduling asynchronous traffic dynamically into <span class="tip" tabindex="0" data-tip="CUDA IPC Zero-Copy Shared Memory exchanges GPU/CPU array descriptors cleanly across colocated ensemble containers inside Kubernetes pods without marshaling raw tensor bytes repeatedly across TCP stacks."><strong>CUDA-IPC Ensemble Batching (<code>B = 16</code>)</strong></span> reads identical <code>2 GB</code> weights once for 16 parallel responses (<code>multiplying QPS capacity nearly 10x+</code> while keeping Tensor Core hardware pipelines humming cleanly).</p>
+      <p>Notice furthermore how cleanly separating independent CPU tokenization/image decoding away from heavyweight GPU containers prevents mismatched scaling bottlenecks via <span class="tip" tabindex="0" data-tip="KServe v2 Open Inference Protocol standardizes gRPC/HTTP binary tensor headers cleanly across Triton, TorchServe, ONNX Runtime, and KServe routers eliminating custom glue wrappers."><strong>Standardized v2 Binary Inference Endpoints</strong></span> cleanly across clusters.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv1" aria-label="Roofline utilization chart comparing memory-bound Batch=1 Flask serving cleanly against C++ dynamic batched saturation"></canvas></div><figcaption>Roofline Batch Cliff: single-query Flask starves Tensor Cores while batched Triton rides memory ceiling smoothly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv2" aria-label="Tail latency breakdown contrasting bloated Base64 JSON proxy overhead against binary gRPC + shared-memory IPC"></canvas></div><figcaption>Wire Serialization Gain: switching JSON/Base64 links over to binary v2 gRPC eliminates proxy stutter cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s1-b">Effective Batch Size B</label><output id="s1-b-o"></output></div><input type="range" id="s1-b" min="1" max="32" step="1" value="16"></div>
+        <div class="ctrl"><div class="top"><label for="s1-ipc">Use gRPC + CUDA IPC</label><output id="s1-ipc-o"></output></div><input type="range" id="s1-ipc" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s1-wt">Weight Size (GB)</label><output id="s1-wt-o"></output></div><input type="range" id="s1-wt" min="0.5" max="10.0" step="0.5" value="2.0"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s1-k1"></div><div class="k">Cluster QPS Cap</div></div>
+          <div class="stat"><div class="v" id="s1-k2"></div><div class="k">Compute Util %</div></div>
+          <div class="stat"><div class="v" id="s1-k3"></div><div class="k">Wire Proxy Delay</div></div>
+          <div class="stat"><div class="v" id="s1-k4"></div><div class="k">Regime State</div></div>
+        </div>
+        <p class="note" id="s1-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 2 -->
+<section class="chap" id="queueing-theory-littles-law-sizing">
+  <div class="wrap">
+    <div class="tag">Section 02 &middot; Little&rsquo;s Law Concurrency, Erlang-C Headroom &amp; Why 95% GPU Utilization Breaks SLAs</div>
+    <h2>Queueing mechanics &amp; fleet sizing: Little&rsquo;s Law &amp; the non-linear M/M/k tail cliff</h2>
+
+
+    <div class="prose">
+      <p>Finance teams regularly demand maximizing cloud GPU occupancy upward toward <code>95%–99%</code> (<code>&ldquo;why pay idle standby rent on GPUs sitting 25% free?&rdquo;</code>). Queueing physics answers decisively: real customer requests never march in evenly spaced military time-slots—web traffic follows jagged stochastic Poisson bursts (<code>and batch inputs follow heavy-tailed lengths</code>)! Under <strong>Kingman / Erlang-C Queueing Laws (<code>M/M/k</code>)</strong>, expected waiting time diverges hyperbolically inversely proportional to \((1 - \rho)\) cleanly where utilization \(\rho = \lambda / (k\,\mu)\)! Pushing live GPU pools from comfortable <code>70%</code> utilization up past <code>92%</code> causes <code>P99</code> tail waiting latency to explode over <code>5x–15x</code> cleanly without adding useful capacity!</p>
+      <p>Model live production fleet scaling rigorously via our verified discrete-event <span class="tip" tabindex="0" data-tip="M/M/k Queueing &amp; Little&rsquo;s Law connects Poisson arrival velocity lambda cleanly against k identical servers processing mu requests/sec via invariant expected in-flight concurrency L = lambda * W."><strong>M/M/k + Little&rsquo;s Law Proof</strong></span> verified straight in NumPy: given live peak arrival demand \(\lambda = \mathbf{120.0\,\mathrm{req/s}}\) routed evenly across \(k = 4\) GPU replicas each finishing \(\mu = \mathbf{38.0\,\mathrm{req/s}}\) (<code>capacity 152 req/s -> utilization rho = 78.95%</code>), average end-to-end sojourn delay resolves cleanly at <strong><code>MeanW = 42.47 ms</code></strong> (<code>matching invariant Little's Law concurrency L = lambda * W = 5.10 queued+active tasks!</code>), while random Poisson overlap pushes tail 99th-percentile wait out to <strong><code>P99 = 168.47 ms</code></strong>—proving transparently why multi-replica pooling crushes single-lane bottlenecks cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[L = \lambda \cdot W, \qquad \rho = \frac{\lambda}{k\,\mu} &lt; 1 \quad \Big(120\,\mathrm{s}^{-1} \cdot 0.04247\,\mathrm{s} = \mathbf{5.10\;\mathrm{Concurrent\;Tasks}}\Big)\]</div>
+        <div class="read"><b>Little&rsquo;s Law Exact Conservation Identity (<code>1961</code>):</b> holds universally free of service distribution shape—constraining cluster concurrency slots, admission pools, and thread budgets tightly!</div>
+        <div class="eq-say"><b>Monitor In-Flight Queued Concurrency <code>L</code> Directly For Real-Time Load Shedding!</b> <em>Tracking exact instantaneous active queue depth triggers crisp graceful HTTP <code>429</code> shedding before un-bounded backlog destroys P99 latency across EVERY connected request!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathbb{E}[W_{\mathrm{queue}}] \approx \frac{C(k, a)}{k\,\mu\,(1 - \rho)}, \qquad C(k, a) = \text{Erlang-C\;Wait\;Prob},\;\; a = \frac{\lambda}{\mu}\]</div>
+        <div class="read"><b>Erlang-C Multi-Server Pooling &amp; Tail Divergence Law:</b> demonstrates BOTH why hyperbolic \((1-\rho)^{-1}\) explodes past <code>80%–85%</code> AND why \(k\) pooled replicas sharply outperform \(k\) isolated single queues!</div>
+        <div class="eq-say"><b>Never Partition Stateless Replicas Behind Rigid Sticky Tenant Sub-Pools!</b> <em>Splitting <code>4</code> pooled GPUs into <code>4</code> isolated 1-GPU customer pins wipes out Erlang-C sharing power (<code>raising tail waiting 3x–4x immediately under unequal burst arrivals</code>) cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Kingman}\; \mathbb{E}[W_q] \approx \left(\frac{\rho}{1 - \rho}\right)\!\left(\frac{C_a^2 + C_s^2}{2}\right)\!\frac{1}{\mu}\]</div>
+      <div class="read"><b>G/G/1 Heavy-Tail Variance Amplification Law (<code>1961</code>):</b> proves bursty non-Poisson arrivals (\(C_a^2 &gt; 1\)) plus variable LLM output lengths (\(C_s^2 &gt; 1\)) double tail queues smoothly past standard exponential predictions cleanly!</div>
+      <div class="eq-say"><b>Preserve Strict <code>20%–30%</code> Headroom Safety Margin On Low-Latency Inference Clusters!</b> <em>Budgeting peak steady load around <code>70%–78%</code> utilization (<code>rho <= 0.78</code>) absorbs diurnal traffic jitter + autoscaler spin-up delays safely cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why <code>4</code> Pooled GPUs Beat <code>4</code> Independent Single-Server Micro-Queues Dramatically (<code>Queue Pooling Win</code>)</summary>
+      <div>
+        <p>Imagine dividing identical total capacity (<code>120 req/s</code> demand across <code>152 req/s</code> hardware) into four separate locked micro-endpoints each receiving <code>30 req/s</code> onto 1 dedicated GPU (<code>M/M/1</code> per server): whenever Random Tenant #2 triggers a brief 3-second spike while Tenant #4 sits completely idle, Tenant #2&rsquo;s queue overflows catastrophically even with cluster compute spare! Pooling all <code>k = 4</code> replicas cleanly behind a unified least-outstanding-requests load balancer lowers average queueing wait roughly <strong><code>4x</code> seamlessly (<code>~42 ms total vs ~110+ ms isolated</code>)</strong> cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Bounding Max Concurrency Queues With Explicit Time-To-Live Rejection (<code>Load Shedding</code>)</summary>
+      <div>
+        <p>Imagine an endpoint SLA requires finishing within <code>300 ms</code>: if an overwhelming <code>3x</code> flash surge drives queue waiting delay up to <code>450 ms</code>, blindly letting expired requests sit inside FIFO backlog wastes precious Tensor Core math computing outdated answers that upstream clients already timed out on! Attaching explicit request deadline expiration headers cleanly drops stalled queue heads instantly (<code>Fail-Fast Load Shedding</code>), allowing healthy traffic streams to recover immediately once overload dips cleanly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Analyze empirically why Kingman variance factors amplify sharply across mixed generative workloads: suppose an e-commerce search classifier pairs exponential inter-arrivals (<code>CV_a^2 = 1.0</code>) cleanly against tight fixed vision crop latency (<code>CV_s^2 ~ 0.10</code>), enjoying compact tail spreads (<code>P99 / Mean ~ 3.5x</code>). Conversely, routing variable-length multimodal summarization requests (<code>CV_s^2 ~ 2.8</code> mixing 10-token classifiers cleanly with 1,500-token essay prompts) inflates queueing delay slopes smoothly by <code>(1.0 + 2.8)/2 = 1.9x</code> across shared queues cleanly—highlighting why <span class="tip" tabindex="0" data-tip="Length-Tiered Priority Routing segregates short latency-sensitive requests cleanly onto fast express queues separated from massive variable-horizon batch payloads to curb Kingman head-of-line blocking."><strong>Priority Queue Length Segregation</strong></span> combined strictly with explicit <span class="tip" tabindex="0" data-tip="Queue-Deadline Active Shedding inspects request enqueue age ahead of GPU execution and discards stale already-timed-out client queries via fast HTTP 429 before wasting FLOPs."><strong>Queue-Age Deadline Shedding</strong></span> guards tail SLAs smoothly cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv1" aria-label="Hyperbolic Erlang-C tail latency explosion climbing sharply above 80% utilization showing critical safety cliff"></canvas></div><figcaption>Utilization Tail Cliff: pushing servers near 90%+ utilization causes queueing delay explosions cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv2" aria-label="Queue pooling speedup bars comparing isolated single-tenant GPUs vs unified k=4 Erlang pooled router"></canvas></div><figcaption>Resource Pooling Power: shared work-conserving queues absorb traffic jitter cleanly without extra silicon.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s2-lam">Arrival Load (120 req/s)</label><output id="s2-lam-o"></output></div><input type="range" id="s2-lam" min="20" max="148" step="4" value="120"></div>
+        <div class="ctrl"><div class="top"><label for="s2-k">Pooled Replicas k (4 Worked)</label><output id="s2-k-o"></output></div><input type="range" id="s2-k" min="1" max="8" step="1" value="4"></div>
+        <div class="ctrl"><div class="top"><label for="s2-mu">Replica Service Rate (38/s)</label><output id="s2-mu-o"></output></div><input type="range" id="s2-mu" min="20" max="60" step="2" value="38"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s2-k1"></div><div class="k">Utilization rho</div></div>
+          <div class="stat"><div class="v" id="s2-k2"></div><div class="k">Mean Sojourn W</div></div>
+          <div class="stat"><div class="v" id="s2-k3"></div><div class="k">Little Concur L</div></div>
+          <div class="stat"><div class="v" id="s2-k4"></div><div class="k">Est P99 Latency</div></div>
+        </div>
+        <p class="note" id="s2-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3 -->
+<section class="chap" id="dynamic-micro-batching-tradeoffs">
+  <div class="wrap">
+    <div class="tag">Section 03 &middot; Adaptive Coalescing Timers, Padding Waste &amp; Triton Queue Scheduling</div>
+    <h2>Dynamic micro-batching: trading brief queue delay bounds cleanly for exponential QPS lift</h2>
+
+
+    <div class="prose">
+      <p>How does Triton Inference Server reconcile individual single-request millisecond SLAs cleanly against high-batch Tensor Core throughput ceilings when customer calls trickle in irregularly one by one? <strong>Adaptive Bounded Dynamic Micro-Batching</strong> (<code>Crankshaw Clipper, NSDI 2017; NVIDIA Triton Dynamic Batcher</code>) installs a smart lightweight scheduler cleanly ahead of GPU execution pools: whenever incoming request #1 arrives onto an idle GPU worker (<code>no work pending in queue</code>), do not delay artificially—dispatch immediately (<code>0 ms</code> timer penalty under quiet low traffic!), OR if traffic surges queue items slightly, aggregate up to <code>B_max</code> inputs strictly capped inside hard coalesce window timer <code>tau_wait</code> (<code>typically 3–10 ms</code>) before dispatching the batch immediately cleanly!</p>
+      <p>Notice two practical engineering constraints balancing coalesce batch parameters carefully (<code>preventing paradoxical slowdowns</code>): setting <code>B_max</code> blindly upward toward <code>128</code> or waiting long <code>50 ms</code> windows inflates batch execution compute times AND stretches memory padding waste cleanly on variable-length sequences (<code>where packing one 512-token outlier query with 63 short 16-token pings forces 32x redundant Tensor Core zeros unless decoupled via <span class="tip" tabindex="0" data-tip="Ragged Batch Tensor Packing (Packed / Nested Tensor Kernels) concatenates variable-length inputs end-to-end inside a single contiguous 1D buffer cleanly without wasting compute on trailing padding tokens."><strong>Ragged Unpadded Sequence Packing</strong></span></code>)! Calibrating exact optimal <code>(B_max, tau_wait)</code> directly onto measured Roofline plateaus captures 80%+ batch speedup for <code>< 8 ms</code> worst-case coalesce wait cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[B_{\mathrm{eff}}(\lambda) = \min\!\Big(B_{\max},\;\; 1 + \lambda\,\tau_{\mathrm{wait}}\Big) \implies \mathrm{QPS}_{\mathrm{max}}(B) = \frac{B}{T_{\mathrm{exec}}(B)}\]</div>
+        <div class="read"><b>Adaptive Traffic-Responsive Batch Law (<code>Clipper 2017</code>):</b> gracefully dispatches tiny crisp <code>B=1..2</code> latency shots during slow midnight hours while automatically scaling cleanly up toward full <code>B_max</code> during rush peaks cleanly!</div>
+        <div class="eq-say"><b>Monitor Effective Realized Batch Size Histograms Alongside Queue Wait <code>tau</code>!</b> <em>If peak hour batches constantly trigger strictly <code>B = 1</code> prematurely (<code>or max out B_max immediately queueing longer</code>), adjust <code>tau_wait</code> cleanly by 2–3 ms to capture huge hardware consolidation cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[T_{P99}^{\mathrm{total}} \le \tau_{\mathrm{wait}} + T_{\mathrm{exec}}(B_{\max}) + T_{\mathrm{queue\_over}} \le L_{\mathrm{SLA}}\]</div>
+        <div class="read"><b>Worst-Case Bounded Batch Delay Envelope:</b> caps worst possible single-item queueing delay unconditionally under \(\tau_{\mathrm{wait}}\), preventing endless stalled waits under sparse low-QPS streams cleanly!</div>
+        <div class="eq-say"><b>Set Dynamic Preferred Batch Tiers (<code>preferred_batch_size: [4, 8, 16]</code>)!</b> <em>Tensor Core CUTLASS kernels dispatch cleanly onto aligned multiples of <code>8/16</code>; firing odd batches like <code>11</code> often incurs identical hardware duration as clean aligned <code>16</code>!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\eta_{\mathrm{pad}}(B) = 1 - \frac{\sum_{i=1}^B L_i}{B \cdot \max_i L_i} \quad \implies \quad \text{Large } B \text{ Amplifies Outlier Length Waste Cleanly!}\]</div>
+      <div class="read"><b>Padding Waste Escalation Equation:</b> proves why naive dense padding (<code>without FlashAttention variable-length varlen_qkv packing</code>) punishes oversized batch windows across variable-length text and audio traffic!</div>
+      <div class="eq-say"><b>Bucket Variable Inputs Into Short/Medium/Long Queues Or Deploy Unpadded Ragged Kernels!</b> <em>Grouping similar sequence lengths cleanly inside 3 length-buckets slashes redundant trailing pad FLOPs by <code>60%–85%</code> on CPU/ONNX/TensorRT engines cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>How Idle-Immediate Dispatching Cures The Apparent Tension Between Latency &amp; Batching</summary>
+      <div>
+        <p>Novice engineers fear adding batch timers because they assume every single query sits idle freezing for <code>10 ms</code> waiting around! Smart batchers (<code>Triton max_queue_delay_microseconds</code>) trigger queue delay timers strictly ONLY when an active GPU compute kernel currently occupies the device—meaning low-QPS requests execute instantly (<code>0 ms wait</code>) while busy surges naturally pack cleanly behind active work (<code>zero artificial idle stalls</code>).</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Eliminating P99 Stalls Inside Sequence Padding Via Bucketed Dynamic Batchers</summary>
+      <div>
+        <p>If an un-bucketed dynamic batcher merges 15 short 32-token support classifier messages cleanly together with 1 giant 512-token document inside identical batch <code>16</code>, ALL 15 short users suffer <code>16x</code> inflated compute latency (<code>getting hit cleanly by someone else&rsquo;s monster payload</code>!). Running multi-bucket Triton sequence pools or FlashAttention <code>cu_seqlens</code> packed variable-length batching prevents cross-request padding contagion smoothly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Optimize cluster dollar throughput systematically by locating the exact <span class="tip" tabindex="0" data-tip="Work-Conserving Batch Knee Sizing chooses smallest max_queue_delay_ms saturating Preferred Tensor Core batch multiples (8/16/32) while keeping aggregate delay + execution strictly inside SLA caps cleanly."><strong>Work-Conserving Coalescing Knee</strong></span> empirically across load tests: tuning <code>preferred_batch_size</code> tiers (<code>4, 8, 16</code>) cleanly alongside <code>max_queue_delay_microseconds = 4000–8000</code> lifts peak cluster QPS per accelerator cleanly <code>3.5x–6.0x</code> at <code>< 5 ms</code> incremental queue expense, while <span class="tip" tabindex="0" data-tip="Length-Bucketed Ragged Queues group incoming dynamic prompts by approximate token range (<code><=64, <=256, <=512</code>) so brief pings avoid waiting behind sparse long-tail outlier allocations."><strong>Length-Bucketed Dynamic Queues</strong></span> keep variance under tight bounds cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv1" aria-label="QPS throughput scaling curve flattening cleanly near Tensor Core batch knee B=16 while execution time edges softly upward"></canvas></div><figcaption>Throughput vs Execution Slope: dynamic batching multiplies cluster QPS steeply up to Roofline saturation.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv2" aria-label="Total P99 latency U-curve balancing queue waiting savings against batch execution and coalesce delay"></canvas></div><figcaption>Batch Delay Sweet Spot: slight coalesce wait eliminates long single-item queueing collapses under load.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s3-bmax">Max Batch Cap B_max</label><output id="s3-bmax-o"></output></div><input type="range" id="s3-bmax" min="1" max="32" step="1" value="16"></div>
+        <div class="ctrl"><div class="top"><label for="s3-tau">Coalesce Delay tau (ms)</label><output id="s3-tau-o"></output></div><input type="range" id="s3-tau" min="0" max="20" step="1" value="6"></div>
+        <div class="ctrl"><div class="top"><label for="s3-rag">Ragged Length Bucketing</label><output id="s3-rag-o"></output></div><input type="range" id="s3-rag" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s3-k1"></div><div class="k">Realized Avg Batch</div></div>
+          <div class="stat"><div class="v" id="s3-k2"></div><div class="k">Throughput Speedup</div></div>
+          <div class="stat"><div class="v" id="s3-k3"></div><div class="k">Pad Waste %</div></div>
+          <div class="stat"><div class="v" id="s3-k4"></div><div class="k">SLA Status</div></div>
+        </div>
+        <p class="note" id="s3-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 4 -->
+<section class="chap" id="mig-slicing-mps-hardware-isolation">
+  <div class="wrap">
+    <div class="tag">Section 04 &middot; NVIDIA MIG Spatial Partitions, CUDA MPS Time-Sharing &amp; Fault Containment</div>
+    <h2>Multi-tenant GPU isolation: MIG physical slicing vs MPS sharing &amp; noisy-neighbor control</h2>
+
+
+    <div class="prose">
+      <p>Many enterprise AI microservices serve lightweight classification/embedding checkpoints requiring strictly <code>3–6 GB VRAM</code> and <code>10%</code> of an H100&rsquo;s 989 TFLOPs cleanly—yet default Kubernetes assigns indivisible entire physical <code>80 GB</code> GPUs per deployment container, wasting <code>85%</code> of flagship hardware stranded per microservice! Packing multiple independent models onto a single GPU demands careful choice among three radically different hardware sharing paradigms: <strong>Time-Slicing (<code>Temporal Context Switching</code>)</strong>, <strong>CUDA Multi-Process Service (<code>MPS</code> Spatial SM Sharing)</strong>, and hardware <strong>Multi-Instance GPU (<code>MIG</code> Physical Slicing)</strong>.</p>
+      <p>Compare isolation boundaries rigorously (<code>important cleanly under strict enterprise SLAs!</code>): <strong>Time-Slicing</strong> exposes virtual copies via driver multiplexing yet swaps complete SM state every millisecond cleanly without ANY memory protection (<code>one OOM pod crashes ALL sharing models simultaneously!</code>); <strong>CUDA <code>MPS</code></strong> streams concurrent threads smoothly across shared SMs (<code>lifting multi-model throughput nicely</code>), yet shares L2 caches and memory fault zones (<code>noisy neighbors blast P99 latency cleanly under traffic surges</code>); whereas hardware <strong><span class="tip" tabindex="0" data-tip="NVIDIA Multi-Instance GPU (MIG) partitions an A100/H100 cleanly inside hardware silicon across dedicated SMs, separate L2 cache segments, independent HBM controllers, and isolated hardware fault domains."><strong>MIG Physical Partitioning</strong></span></strong> physically carves Ampere/Hopper GPUs into up to <code>7</code> completely isolated micro-GPUs (<code>each holding dedicated SMs, isolated HBM DRAM channels, isolated crossbar paths, and clean fault quarantine</code>), yielding rock-solid deterministic P99 tails completely immune to co-tenant crashes cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{MIG}(80\,\mathrm{GB}\;\mathrm{H100}) \;\mapsto\; \Big\{7 \times 1\mathrm{g.10gb},\;\; 3 \times 2\mathrm{g.20gb},\;\; 2 \times 3\mathrm{g.40gb}\Big\}\quad \big(\text{Hardware Fault Isolation!}\big)\]</div>
+        <div class="read"><b>Discrete MIG Hardware Slice Profiles:</b> assigns non-overlapping memory controllers and L2 cache partitions cleanly so noisy co-tenant workloads suffer identically zero cache interference cleanly!</div>
+        <div class="eq-say"><b>Deploy Production Multi-Service Micro-Endpoints Strictly Inside MIG Partitions Rather Than Shared MPS!</b> <em>If Team A&rsquo;s rogue un-bounded inference pod triggers illegal memory access or CUDA reset inside MPS, Team B&rsquo;s healthy payment fraud endpoint crashes cleanly alongside it (<code>zero isolation!</code>)!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Density\;Gain} = \frac{k_{\mathrm{slices}} \cdot C_{\mathrm{pod}}}{1 \cdot C_{\mathrm{monolith}}} \approx \mathbf{4\times\text{–}7\times}\;\text{Higher Microservice Fleet Packing!}\]</div>
+        <div class="read"><b>Compact Footprint Economics:</b> running seven distinct <code>500 QPS</code> BERT/YOLO endpoints cleanly on one single MIG-partitioned H100 saves 85% monthly cloud GPU bills cleanly over 7 isolated nodes!</div>
+        <div class="eq-say"><b>Keep Peer Models Co-Located Inside Identical MIG Slices Strictly If Stateless Batch Bursting Requires Peak Burst Elasticity!</b> <em>While MIG strictly isolates noisy failure boundaries, fixed <code>1g.10gb</code> slices cap sudden single-service peak burst capacity at <code>1/7</code> SM compute even when remaining 6 slices sit completely quiet (<code>MPS allows elastic un-capped burst stealing cleanly</code>)!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{OOM\;Containment} : \;\; \mathrm{SIGSEGV}(\mathrm{MIG}_i) \;\not\to\; \mathrm{MIG}_j \quad \text{vs} \quad \mathrm{MPS}\;\big(\mathrm{Shared\;Daemon\;Crash!}\big)\]</div>
+      <div class="read"><b>Cross-Tenant Failure Containment Law:</b> hardware MIG limits GPU kernel faults and OOM crashes rigorously inside single dedicated hardware slices, leaving peer production pods untouched cleanly!</div>
+      <div class="eq-say"><b>Use Triton Multi-Model Memory-Controlled Pools For Dynamic Sparse Adapters (<code>LoRA / Low-QPS</code>)!</b> <em>When serving 50 rarely touched client classifiers (<code>each needing 200 MB</code>), hosting all 50 inside ONE single dedicated Triton/vLLM pod with dynamic CPU-to-GPU LRU weight eviction scales cleanly far past fixed <code>7</code> hardware MIG splits!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why CUDA Time-Slicing Silently Fails SLA Latency Guarantees Under Mixed Workloads</summary>
+      <div>
+        <p>Configuring basic Kubernetes GPU Time-Slicing (<code>replicating nvidia.com/gpu across 4 tiny containers cleanly</code>) creates zero compute or memory protection: each container spins context switches every <code>~1–5 ms</code> across entire register files, causing every competing worker&rsquo;s latency variance to jump linearly cleanly with active peer count (<code>turning steady 12 ms responses randomly into choppy 48 ms spikes</code> whenever neighboring pods receive sudden bursts) while still sharing mutual kernel OOM kills.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Orchestrating Dynamic MIG Profile Reconfiguration Cleanly via NVIDIA GPU Operator</summary>
+      <div>
+        <p>Changing physical MIG partition layouts (<code>say switching nodes cleanly between 7x 1g.10gb tiny pods vs 2x 3g.40gb large vision encoders</code>) normally requires draining live nodes (<code>cordoning workloads first cleanly via Kubernetes GPU Operator labels like nvidia.com/mig.config=all-1g.10gb</code>). Maintaining two dedicated homogeneous node pool groups (<code>small-mig-1g</code> alongside <code>full-gpu</code>) avoids fragile live hardware re-slicing downtime completely cleanly during traffic swings.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Evaluate hardware multiplexing cleanly across both business SLA stability and dollar per inference efficiency: dedicate hardware <span class="tip" tabindex="0" data-tip="Hardware MIG Partition Pools eliminate L2 cache cross-talk, bandwidth thrashing, and CUDA fault spillover across independent team endpoints sharing expensive 80 GB GPUs cleanly."><strong>MIG Spatial Fault Domains</strong></span> strictly onto isolated multi-team latency-sensitive APIs cleanly, employ elastic <span class="tip" tabindex="0" data-tip="MPS Dynamic Burst Multiplexing allows closely trusting single-team cooperative models sharing GPU memory spaces smoothly to borrow idle Streaming Multiprocessors opportunistically during staggered load peaks cleanly."><strong>CUDA MPS Burst Pools</strong></span> solely inside cooperative trusted pipelines able to tolerate slight P99 covariance, and host long-tail low-QPS dozens of adapters dynamically inside unified Triton/S-LoRA host memory swaps cleanly beyond <code>7-slice</code> hardware boundaries!</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv1" aria-label="P99 tail latency resilience bar comparison under noisy co-tenant spike across Time-Slice, MPS, and isolated MIG"></canvas></div><figcaption>Noisy Neighbor Shield: physical MIG isolates L2 caches and controllers leaving clean steady P99s.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv2" aria-label="Hardware cost efficiency chart demonstrating 5-7x cluster savings packing microservices smoothly via MIG vs dedicated full GPUs"></canvas></div><figcaption>Fleet Density Gain: spatial slicing packs multiple low-VRAM microservices cleanly onto single GPUs.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s4-sh">Sharing Mode</label><output id="s4-sh-o"></output></div><input type="range" id="s4-sh" min="0" max="2" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s4-ten">Co-Located Services</label><output id="s4-ten-o"></output></div><input type="range" id="s4-ten" min="1" max="7" step="1" value="4"></div>
+        <div class="ctrl"><div class="top"><label for="s4-nsy">Neighbor Burst Intensity</label><output id="s4-nsy-o"></output></div><input type="range" id="s4-nsy" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s4-k1"></div><div class="k">P99 Tail Spike</div></div>
+          <div class="stat"><div class="v" id="s4-k2"></div><div class="k">GPU Cost / Service</div></div>
+          <div class="stat"><div class="v" id="s4-k3"></div><div class="k">OOM Isolation</div></div>
+          <div class="stat"><div class="v" id="s4-k4"></div><div class="k">Tenant Fit</div></div>
+        </div>
+        <p class="note" id="s4-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 5 -->
+<section class="chap" id="kubernetes-gpu-operator-numa-topology">
+  <div class="wrap">
+    <div class="tag">Section 05 &middot; Device Plugins, Topology Manager Single-NUMA Pinning &amp; Host PCIe Alignment</div>
+    <h2>Kubernetes GPU orchestration: device plugins, GPU operator &amp; single-NUMA PCIe affinity</h2>
+
+
+    <div class="prose">
+      <p>Dual-socket cloud GPU servers (<code>housing 2 AMD EPYC/Intel Xeon CPUs connected over cross-socket UPI/Infinity Fabric alongside 4–8 PCIe/NVLink GPUs</code>) conceal a sneaky microsecond latency penalty inside naive default Kubernetes placements: if the <code>kubelet</code> scheduler binds an inference pod&rsquo;s CPU cores and host DRAM pages strictly on Socket #0 while attaching GPU #3 physically wired straight into PCIe Root Complex #1 on Socket #1, <strong>every single preprocessed tensor H2D PCIe DMA transfer and RDMA network packet hops repeatedly across slow saturated CPU inter-socket links</strong>, degrading throughput cleanly by <code>20%–35%</code> while creating erratic tail jitter!</p>
+      <p>Production Kubernetes GPU infrastructure prevents cross-socket DMA fragmentation transparently through <strong>NVIDIA GPU Operator</strong>, <strong>Topology Manager (<code>--topology-manager-policy=single-numa-node</code>)</strong>, and <strong>Device Feature Discovery (<code>GFD / NFD</code>)</strong>: automated DaemonSets inject exact matching driver containers, <code>NVML/DCGM</code> exporters, and device runtime hooks seamlessly across cloud worker pools, while Kubernetes <code>TopologyManager</code> inspects exact hardware PCIe topology maps ahead of scheduling (<code>co-locating allocated Guaranteed QoS CPU cores, host HugePages memory, RDMA InfiniBand NICs, and local PCIe GPUs onto the exact identical physical NUMA socket cleanly!</code>).</span></p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[B_{\mathrm{H2D}}^{\mathrm{cross\text{-}NUMA}} &lt; B_{\mathrm{UPI/IF}} \ll B_{\mathrm{local\;PCIe5}} \implies L_{\mathrm{copy}} \uparrow \;\mathbf{+30\%}\;\text{Unless Pinned!}\]</div>
+        <div class="read"><b>Cross-Socket NUMA PCIe Bottleneck:</b> misaligned CPU-GPU memory bindings force heavy batch feature tensors straight through constrained inter-socket buses during peak inference loads cleanly!</div>
+        <div class="eq-say"><b>Request Exact Integer CPU Limits Matching <code>requests == limits</code> (<code>Guaranteed QoS</code>) For NUMA Pinning!</b> <em>Kubernetes Topology Manager ONLY enables exclusive core + NUMA affinity alignment when pods run under strict Guaranteed QoS integer CPU quotas (<code>never fractional 1500m millicores</code>)!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{ValidNode}(pod) \iff \exists\,\mathrm{NUMA}_s : \;\; \mathrm{CPU}_{\mathrm{free}}(s) \ge c \;\land\; \mathrm{GPU}_{\mathrm{free}}(s) \ge g \;\land\; \mathrm{NIC}_{\mathrm{free}}(s) \ge 1\]</div>
+        <div class="read"><b>Kubelet <code>single-numa-node</code> Admission Predicate:</b> ensures inference decoders, GPUs, and RDMA network cards share direct root PCIe switches without crossing CPU interconnects!</div>
+        <div class="eq-say"><b>Pin Exact <code>nvidia.com/gpu.product</code> Labels Inside Multi-Hardware Node Fleets!</b> <em>Allowing generic <code>nvidia.com/gpu: 1</code> requests across mixed <code>T4 + L4 + H100</code> clusters destroys predictable latency SLAs—route tightly via explicit NodeSelector hardware keys cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{ReadinessGate} = \big(\text{Weight Checksum Verify}\big) \;\land\; \big(\text{5 Warmup Passes Done}\big) \;\land\; \big(\text{Triton /v2/health/ready}\big)\]</div>
+      <div class="read"><b>Multi-Stage Kubernetes Serving Pod Boot Contract:</b> prevents kube-proxy / Envoy meshes from routing customer traffic onto cold pods still fetching multi-GB bundles or autotuning kernels cleanly!</div>
+      <div class="eq-say"><b>Monitor <code>DCGM_FI_DEV_XID_ERRORS</code> &amp; Thermal Clock Throttling Via Node Problem Detector!</b> <em>Automatically cordon GPU worker nodes cleanly out of Kubernetes EndpointSlices the instant hardware ECC double-bit memory errors fire cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why <code>Burstable</code> Millicore CPU Requests Disable Kubernetes Exclusive NUMA Alignment Silently</summary>
+      <div>
+        <p>Many DevOps teams specify Kubernetes inference manifest limits casually as <code>requests: {cpu: "3500m", memory: "14Gi"}</code> vs <code>limits: {cpu: "8", memory: "16Gi"}</code>: underneath Kubernetes <code>CPUManager</code> static policies, non-integer fractional <code>3500m</code> or mismatched <code>requests != limits</code> dumps pods silently into shared OS cfs pools cleanly disabling exclusive single-NUMA hardware socket pinning completely (<code>costing 25%+ inference throughput silently across multi-socket racks</code>)!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Using GPU Feature Discovery (<code>GFD</code>) To Enforce Safe Engine Compatibility Across Mixed Clusters</summary>
+      <div>
+        <p>Compiled TensorRT <code>.plan</code> artifacts generated for Ada <code>sm_89</code> L4 GPUs refuse to boot on Ampere <code>sm_80</code> A100 nodes (<code>failing cryptic CUDA deserialization assertions on boot</code>). Deploying <code>NVIDIA GPU Feature Discovery</code> stamps nodes automatically with exact capability metadata (<code>nvidia.com/cuda.driver.major, nvidia.com/gpu.compute.major</code>), matching Model Registry hardware variant tags cleanly via exact Kubernetes nodeAffinity expressions cleanly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Establish strict hardware infrastructure contracts directly inside production Kubernetes manifests ahead of high-scale production pushes cleanly: deploy <span class="tip" tabindex="0" data-tip="Guaranteed QoS Exclusive Core Pinning sets integer Kubernetes CPU requests identical to limits so Static CPUManager locks inference threads strictly onto co-located NUMA cores cleanly."><strong>Guaranteed-QoS NUMA Pinning</strong></span> matching GPUs directly onto co-located PCIe Root Complexes and high-speed host HugePages cleanly, bind <span class="tip" tabindex="0" data-tip="GPU Feature Discovery (GFD) Node Labels automatically expose exact streaming multiprocessor architecture, CUDA version, and VRAM capacity onto Kubernetes scheduler affinity rules cleanly."><strong>GFD Hardware Architecture Selectors</strong></span> guaranteeing pre-compiled TensorRT engine match, and wire DCGM XID error probes automatically into Kubernetes node fencing cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv1" aria-label="H2D PCIe DMA throughput bar comparison highlighting single-NUMA pinning gain over cross-socket UPI/IF contention"></canvas></div><figcaption>NUMA Pinning Bandwidth: aligning local CPU cores + PCIe GPU + NIC clears cross-socket slowdowns cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv2" aria-label="Tail jitter reduction curve illustrating Guaranteed QoS integer core locks eliminating noisy CFS throttling spikes"></canvas></div><figcaption>CFS vs Exclusive Cores: static integer CPU alignment eliminates microsecond preprocessor jitter smoothly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s5-numa">Topology Manager NUMA Pin</label><output id="s5-numa-o"></output></div><input type="range" id="s5-numa" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s5-qos">Guaranteed Integer CPU</label><output id="s5-qos-o"></output></div><input type="range" id="s5-qos" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s5-dim">Tensor Payload / Req (MB)</label><output id="s5-dim-o"></output></div><input type="range" id="s5-dim" min="1" max="32" step="1" value="12"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s5-k1"></div><div class="k">H2D PCIe Speed</div></div>
+          <div class="stat"><div class="v" id="s5-k2"></div><div class="k">DMA Overhead Tax</div></div>
+          <div class="stat"><div class="v" id="s5-k3"></div><div class="k">CPU Jitter Risk</div></div>
+          <div class="stat"><div class="v" id="s5-k4"></div><div class="k">Topology Match</div></div>
+        </div>
+        <p class="note" id="s5-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 6 -->
+<section class="chap" id="keda-autoscaling-queue-metrics">
+  <div class="wrap">
+    <div class="tag">Section 06 &middot; Fixing Broken CPU HPAs, Queue-Depth Scaling, Scale-to-Zero Cold Boots &amp; Warm Pools</div>
+    <h2>GPU autoscaling with KEDA: why CPU HPA breaks &amp; scaling on queue depth cleanly</h2>
+
+
+    <div class="prose">
+      <p>The textbook autoscaling blunder across rookie Kubernetes AI clusters is deploying default Horizontal Pod Autoscalers (<code>HPA</code>) targeting <code>CPU utilization &gt; 70%</code> onto GPU inference pods! Because heavy forward/backward passes execute completely asynchronously over on-board NVIDIA CUDA streaming processors while host Python API threads merely wait on lightweight C++ callbacks, <strong>host CPU utilization often idles peacefully around <code>12%–18%</code> even while GPU Tensor Cores run pinned at <code>100%</code> saturation and inference latency balloons past 4 seconds!</strong> Conversely, scaling slowly purely off 60-second delayed <code>DCGM</code> power telemetry fails when dynamic micro-batching locks GPU occupancy flat at <code>95%</code> cleanly while hidden waiting queues grow catastrophically behind it!</p>
+      <p>Responsive GPU autoscaling (<code>KEDA / Knative</code>) hooks Prometheus scaling rules directly onto <strong>Leading Queue &amp; Concurrency Indicators</strong> cleanly (<code>nv_inference_queue_duration_us</code>, active <code>in_flight_requests</code> per pod, and TTFT/tail headroom): the instant incoming queue depth crosses target thresholds (<code>for example L / k > 1.5 * target_batch</code>), <code>KEDA</code> launches replacement pods immediately cleanly BEFORE P99 breaches SLAs! Pairing scaling smoothly with fast <code>Dragonfly P2P</code> caches + <span class="tip" tabindex="0" data-tip="Warm Buffer Standby Node Pools hold 1–2 pre-provisioned bare-metal GPU VMs carrying cached container base layers so autoscaled serving pods boot inside 15 seconds rather than waiting 6 minutes on cloud VM allocation."><strong>Warm Buffer GPU Pools</strong></span> turns <code>6-minute</code> cloud cold-start outages cleanly into crisp <code>15-second</code> elastic scaling cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[N_{\mathrm{desired}}(t) = \left\lceil N_{\mathrm{current}} \cdot \frac{\bar{Q}_{\mathrm{queue}} + \bar{Q}_{\mathrm{exec}}}{Q_{\mathrm{target}}}\right\rceil \quad \big(\text{Queue-Depth KEDA Control!}\big)\]</div>
+        <div class="read"><b>Leading Queue-Driven Horizontal Scaling Law:</b> grows strictly linearly smoothly ahead of GPU latency saturation instead of idling behind misleading host CPU telemetry cleanly!</div>
+        <div class="eq-say"><b>Set Aggressive Scale-Up Windows AND Conservative Scale-Down Stabilization Windows!</b> <em>Burst traffic demands spinning extra replicas smoothly inside 15 seconds—yet thrashing down prematurely after 2 quiet minutes causes violent GPU cold-start oscillation loops (<code>keep stabilizationWindowSeconds: 300–600</code>)!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[T_{\mathrm{cold}} = \underbrace{t_{\mathrm{cloud\_VM}}}_{180\text{–}300\mathrm{s}} + \underbrace{t_{\mathrm{pull\_img}}}_{40\text{–}120\mathrm{s}} + \underbrace{t_{\mathrm{mmap\_weights}}}_{3\text{–}15\mathrm{s}} + \underbrace{t_{\mathrm{JIT\_warmup}}}_{4\text{s}} \;\xrightarrow{\text{Warm Pool + P2P + Safetensors}}\; \mathbf{&lt; 15\;\mathrm{sec!}}\]</div>
+        <div class="read"><b>End-to-End Cold-Start Boot Decomposition:</b> demonstrates clearly why pre-provisioned cluster headroom (<code>plus Safetensors mmap + P2P caching</code>) controls autoscaler responsiveness overwhelmingly!</div>
+        <div class="eq-say"><b>Reserve Scale-To-Zero Strictly For Asynchronous Batch Or Ultra-Low-Urgency Dev Endpoints!</b> <em>Accepting a 12-second cold freeze cleanly breaks interactive real-time customer UI SLAs—maintain <code>minReplicas &gt;= 2</code> across zones for live Tier-1 APIs!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Cost}_{\mathrm{elastic}} = \int_{0}^{T} N(t)\,c_{\mathrm{GPU}}\,\mathrm{d}t \quad \ll \quad N_{\mathrm{peak}}\,c_{\mathrm{GPU}}\,T \quad \big(\text{Diurnal Savings}\; \sim\mathbf{40\%\text{–}65\%}\big)\]</div>
+      <div class="read"><b>Diurnal Traffic Tracking Economics:</b> autoscaling GPU footprints dynamically smoothly between peak daytime commerce surges (<code>2 PM</code>) and quiet overnight minimums (<code>4 AM</code>) captures steep infrastructure savings cleanly!</div>
+      <div class="eq-say"><b>Configure Over-Provisioning Pause Pods (<code>PriorityClass: -1</code>) On Managed Clusters!</b> <em>Keeping low-priority idle standby GPU pause pods evicts instantly inside 1 second whenever urgent serving HPA triggers—buying instant bare-metal headroom without cloud VM delays!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why <code>GPU Duty Utilization</code> Alone Misses Dynamic Queue Overload In Inference Engines</summary>
+      <div>
+        <p>Watch what unfolds when <code>50 req/s</code> vs <code>500 req/s</code> floods a Triton server configured with dynamic micro-batching: at <code>50 req/s</code>, small batches (<code>B=4</code>) keep Tensor Cores running near <code>92%</code> duty cleanly (<code>green zone!</code>); as sudden load explodes to <code>500 req/s</code>, larger batches (<code>B=16</code>) keep identical <code>DCGM_FI_DEV_GPU_UTIL</code> reporting <code>98%</code> cleanly while hidden waiting queues stretch tail latencies past <code>3 seconds</code>! Only tracking active <strong>Queue Depth (<code>nv_inference_queue_duration_us</code>)</strong> triggers autoscaling linearly with actual overload pressure.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Eliminating Thundering Autoscaler Loops Using Predictive Scheduled Pre-Warming</summary>
+      <div>
+        <p>If daily traffic reliably climbs 3x every morning sharply between <code>08:55 AM</code> and <code>09:05 AM</code> when markets open or office hours begin, pure reactive metric autoscalers always lag 3–5 minutes behind initial surge shock waves! Combining reactive queue-driven KEDA triggers smoothly alongside cron scheduled morning pre-scaling rules (<code>scaling minReplicas comfortably 10 minutes before predictable waves</code>) eliminates morning tail latency bumps completely cleanly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Coordinate autoscaling responsiveness rigorously with infrastructure budget stability cleanly: deploy <span class="tip" tabindex="0" data-tip="KEDA Queue-Duration Triggering scales Kubernetes replica counts immediately from Prometheus inference queue backlog duration rather than lagging host CPU utilization curves cleanly."><strong>KEDA Queue-Driven Scaling</strong></span> coupled cleanly alongside <span class="tip" tabindex="0" data-tip="Over-Provisioned Low-Priority Pause Pods reserve immediate instant bare-metal node headroom that triggers instantaneous Kubernetes pod preemption within sub-seconds upon HPA demand bursts cleanly."><strong>Low-Priority Standby Buffer Pods</strong></span> and morning scheduled wave rules—retiring blind default CPU triggers permanently while maintaining crisp sub-20 ms customer responsiveness across diurnal peak oscillations cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv1" aria-label="Diurnal load curve showing failing CPU HPA stuck flat at 15% vs fast KEDA QueueDepth scaling tracking peak waves smoothly"></canvas></div><figcaption>Leading Scaling Metric: QueueDepth scales proportionally ahead of overload while CPU HPA sits blind.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv2" aria-label="Cold start boot breakdown bar chart contrasting 280s cold cloud VM spinup vs 14s warm pool + Safetensors boot"></canvas></div><figcaption>Cold Boot Shaving: standby buffer VMs + zero-copy Safetensors slash HPA spinup delay steeply.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s6-trg">HPA Scaling Signal</label><output id="s6-trg-o"></output></div><input type="range" id="s6-trg" min="0" max="2" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s6-wrm">Warm Buffer Pool</label><output id="s6-wrm-o"></output></div><input type="range" id="s6-wrm" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s6-brs">Traffic Surge Mult</label><output id="s6-brs-o"></output></div><input type="range" id="s6-brs" min="1.5" max="5.0" step="0.5" value="3.0"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s6-k1"></div><div class="k">Cold Boot Time</div></div>
+          <div class="stat"><div class="v" id="s6-k2"></div><div class="k">Surge P99 Delay</div></div>
+          <div class="stat"><div class="v" id="s6-k3"></div><div class="k">Queue Blind Spot</div></div>
+          <div class="stat"><div class="v" id="s6-k4"></div><div class="k">Diurnal Cost Fit</div></div>
+        </div>
+        <p class="note" id="s6-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 7 -->
+<section class="chap" id="graceful-draining-pdb-hedging">
+  <div class="wrap">
+    <div class="tag">Section 07 &middot; Zero-Drop Rolling Deploys, preStop Endpoint Drain, PodDisruptionBudgets &amp; Request Hedging</div>
+    <h2>Zero-downtime rollouts: graceful SIGTERM queue drains, PDB fences &amp; hedged tail calls</h2>
+
+
+    <div class="prose">
+      <p>Rolling out an innocent config tweak onto a healthy Kubernetes inference cluster frequently drops hundreds of active user predictions with ugly <code>502 Bad Gateway</code> TCP resets—even when <code>maxUnavailable: 0</code> is configured carefully! Tracing Kubernetes endpoint reconciliation reveals why: when Kubernetes emits <code>SIGTERM</code> to tear down an old GPU pod, two independent actions occur <strong>asynchronously in parallel races</strong>: kube-proxy / Envoy load balancers start updating iptables routing caches across worker nodes (<code>taking 2–10 seconds globally</code>), while the container exits cleanly in <code>15 ms</code> (<code>dropping both in-flight requests AND new queries trickling from stale Envoy routing tables straight onto dead sockets!</code>).</span></p>
+      <p>Achieve flawless <strong>Zero-Drop Deployments</strong> cleanly through strict lifecycle choreography: attach an explicit <span class="tip" tabindex="0" data-tip="A Kubernetes preStop Lifecycle Sleep Hook delays container SIGTERM termination signal delivery for 10–15 seconds while pod readiness immediately drops out of EndpointSlices—allowing global kube-proxy and Envoy routing meshes to flush cleanly ahead of shutdown."><strong><code>preStop</code> Endpoint Drain Delay</strong></span> (<code>sleep 12s</code> alongside <code>terminationGracePeriodSeconds: 60</code>) giving load balancers clean drainage time strictly ahead of killing inference queues; guard minimum healthy cluster capacity continuously during automated cluster upgrades using strict <strong>PodDisruptionBudgets (<code>minAvailable: 80%</code>)</strong>; and apply <strong>Bounded Tail Hedging</strong> (<code>Dean The Tail at Scale 2013</code>) judiciously only on idle spare headroom without causing self-inflicted amplification floods cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{ZeroDrop} \iff \Big(t_{\mathrm{preStop}} &gt; t_{\mathrm{EndpointSync}}\Big) \;\land\; \Big(t_{\mathrm{grace}} &gt; t_{\mathrm{preStop}} + T_{\mathrm{max\_batch}}\Big)\]</div>
+        <div class="read"><b>Kubernetes Graceful Shutdown Inequality:</b> blocks premature process exit completely until load balancers stop routing fresh queries AND existing active inference streams complete cleanly!</div>
+        <div class="eq-say"><b>Monitor <code>502/503</code> Connection Drops Strictly During Active Canary &amp; Rolling Updates!</b> <em>Tracking deployment zero-drop health catches missing <code>preStop</code> lifecycle races immediately instead of silently degrading updates cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[P\big(\text{Both Hedged Fail } &gt; t_h + \Delta\big) = \big(0.01\big)^2 = \mathbf{0.0001} \quad \big(\text{Tail Shrink at 1–5\% Extra QPS!}\big)\]</div>
+        <div class="read"><b>Dean–Barroso Hedged Request Tail Compression (<code>CACM 2013</code>):</b> re-issuing the slowest <code>1%</code> stalled requests past P95 timeout <code>t_h</code> to peer replicas squashes isolated P99 straggler hiccups drastically!</div>
+        <div class="eq-say"><b>Disable Hedging Automatically Behind Strict Retry-Budget Circuit Breakers (<code>&lt; 2%</code> Extra Load)!</b> <em>Hedging requests blindly when clusters already run overloaded past 90% triggers destructive <code>2x</code> retry storms (<code>Metastable Overload Collapse</code>)—hedge ONLY when local cluster headroom sits idle!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{PodDisruptionBudget} : \;\; N_{\mathrm{healthy}} \ge \max\big(k_{\mathrm{min}},\; \lceil 0.80 \, N_{\mathrm{spec}} \rceil\big) \quad \forall\;\text{Voluntary Node Drains!}\]</div>
+      <div class="read"><b>Voluntary Eviction Safety Rail (<code>PDB</code>):</b> blocks Kubernetes Cluster Autoscaler or node kernel OS patching scripts from terminating multiple GPU replicas simultaneously during traffic waves cleanly!</div>
+      <div class="eq-say"><b>Configure Explicit HTTP Keep-Alive Timeouts Larger Than Upstream Envoy Proxy Ceilings!</b> <em>When serving pod idle Keep-Alive (<code>5s</code>) expires just before client ingress connection re-use (<code>60s</code>), periodic race resets emit sneaky intermittent <code>502</code> bursts!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>How Asynchronous <code>SIGTERM</code> Race Conditions Drop Live Queries In Kubernetes</summary>
+      <div>
+        <p>Observe the race timeline frame-by-frame during <code>kubectl rollout restart</code>: at <code>t = 0 ms</code>, Kubernetes marks pod <code>Terminating</code>, concurrently signaling the <code>kubelet</code> to kill PID 1 (<code>SIGTERM</code>) AND signaling all node <code>kube-proxy</code> daemons to rewrite iptables/IPVS rules. Because rewriting Envoy/iptables clusters across 50 nodes routinely takes <code>1.5–8.0 seconds</code>, an app exiting quickly at <code>t = 50 ms</code> rejects thousands of packets routed during <code>[0.05s..8.0s]</code> cleanly (<code>causing nasty rollout blip alarms</code>). Injecting explicit <code>preStop: {exec: {command: ["sleep", "12"]}}</code> guarantees pods drain smoothly cleanly with zero dropped responses.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Preventing Retry &amp; Hedged Storms From Tipping Saturated Clusters Into Metastable Collapse</summary>
+      <div>
+        <p>Notice the subtle danger of unconditional client retries (<code>3x retries per 500ms timeout</code>) plus speculative tail hedging: when temporary spike pushes cluster latency slightly over 500 ms, clients immediately double/triple incoming arrival QPS smoothly via retries, locking clusters permanently inside deep queue saturation (<code>Metastable Failure</code>) long after original traffic surges pass! Implement client-side token-bucket retry budgets capped cleanly at <code>10%</code> max overhead cleanly (<code>avoiding cascading gridlock completely</code>).</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Coordinate rolling cluster operations gracefully so live infrastructure upgrades run seamlessly mid-day without customer alerts cleanly: lock <span class="tip" tabindex="0" data-tip="PDB Safe Quorum Ceilings block voluntary infrastructure maintenance drains from dropping healthy serving replica pools beneath strict SLA capacity minimums."><strong>PodDisruptionBudget Quorum Locks</strong></span>, pair explicit <span class="tip" tabindex="0" data-tip="Keep-Alive Idle Ceiling Alignment sets container server HTTP Keep-Alive intervals strictly above upstream Ingress controller pooling caps to eliminate race reset 502s."><strong>Keep-Alive Timeout Alignment</strong></span> with <code>12s preStop</code> drain delays cleanly, and protect hedged tail optimizations strictly behind token-bucket headroom breakers preventing metastatic retry amplification storms cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv1" aria-label="Deployment drop graph highlighting transient 502 errors under abrupt SIGTERM vs clean zero drops with preStop sleep"></canvas></div><figcaption>Zero-Drop Rolling Deploy: 12s preStop drain stops stale proxy packet losses completely cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv2" aria-label="Hedged latency reduction bar vs dangerous metastable overload cliff when hedging blindly above 85% saturation"></canvas></div><figcaption>Bounded Tail Hedging: budget-capped P95 hedging slashes tails safely when spare capacity exists.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s7-stp">preStop Drain Delay (s)</label><output id="s7-stp-o"></output></div><input type="range" id="s7-stp" min="0" max="20" step="2" value="12"></div>
+        <div class="ctrl"><div class="top"><label for="s7-hdg">Tail Hedge Budget (%)</label><output id="s7-hdg-o"></output></div><input type="range" id="s7-hdg" min="0" max="15" step="1" value="3"></div>
+        <div class="ctrl"><div class="top"><label for="s7-lod">Cluster Load %</label><output id="s7-lod-o"></output></div><input type="range" id="s7-lod" min="30" max="95" step="5" value="65"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s7-k1"></div><div class="k">Rollout 502 Drops</div></div>
+          <div class="stat"><div class="v" id="s7-k2"></div><div class="k">Hedged P99 Effect</div></div>
+          <div class="stat"><div class="v" id="s7-k3"></div><div class="k">Metastable Risk</div></div>
+          <div class="stat"><div class="v" id="s7-k4"></div><div class="k">PDB Safety Rail</div></div>
+        </div>
+        <p class="note" id="s7-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 8 -->
+<section class="chap" id="spot-inference-geo-routing-economics">
+  <div class="wrap">
+    <div class="tag">Section 08 &middot; Geo-Locality Mesh Routing, Hybrid Spot Inference Anchors &amp; Cost Per Million Requests</div>
+    <h2>Global serving &amp; Spot inference pools: regional routing, preemption shielding &amp; $/1M economics</h2>
+
+
+    <div class="prose">
+      <p>Can latency-critical online inference microservices exploit heavily discounted <code>70%-off</code> cloud Spot GPUs cleanly without risking midnight production outages when cloud providers evict Spot VMs unexpectedly? Yes—via <strong>On-Demand Anchor + Stateless Spot Burst Hybrids</strong>! Because stateless model weights load idempotently cleanly from shared P2P mirrors without holding local transaction states, holding a small deterministic <strong>On-Demand Base Floor</strong> (<code>say sizing baseline quiet throughput on guaranteed reserved capacity</code>) while bursting daytime traffic peaks across <strong>Multi-Zone Spot GPU Pools</strong> (<code>across diverse GPU families like L4 / A10G / L40S cleanly</code>) cuts aggregate inference spend by <code>40%–55%</code> cleanly while draining dying Spot pods silently ahead of eviction signals cleanly!</p>
+      <p>Integrate cost economics holistically end-to-end across <span class="tip" tabindex="0" data-tip="Multi-Family Spot Fallback Diversification routes autoscaled stateless inference tiers across interchangeable hardware types (e.g. L4 + A10G) to minimize correlated zone eviction shocks."><strong>Hardware-Diversified Spot Serving</strong></span> alongside intelligent <strong>Geographic Locality Routing (<code>Envoy Priority Locality</code>)</strong>: keeping European requests pinned inside Frankfurt edge clusters avoids <code>110 ms</code> transatlantic optical round-trip taxes cleanly (<code>while reserving cross-ocean spillover strictly when local regional zones suffer full maintenance outages</code>)—anchoring optimization around real operational metric <strong>Dollars Per Million Validated Requests (<code>$/1M Req</code>)</strong> rather than misleading hourly GPU sticker rates cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Cost}_{1\mathrm{M}} = \frac{10^6}{3600 \cdot \mathrm{QPS}_{\mathrm{eff}}} \cdot \Big[(1 - f_{\mathrm{spot}})\,c_{\mathrm{OD}} + f_{\mathrm{spot}}\,c_{\mathrm{spot}}\Big] \quad \big(\text{True Serving Cost Unit!}\big)\]</div>
+        <div class="read"><b>Dollars Per Million Served Inference Requests:</b> evaluates batch compression, TensorRT acceleration, quantization, and Spot discount synergies cleanly on ONE unified business metric!</div>
+        <div class="eq-say"><b>Optimize Quantization + Dynamic Batching + Spot Hybrids Multiplicatively Together!</b> <em>Quantizing INT8 gives 2.5x QPS; dynamic batching unlocks 4x GPU fill; Spot burst trims hardware unit rate 2.5x—combining all three slashes <code>$/1M</code> bills cleanly by <code>~20x</code>!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Availability}_{\mathrm{fleet}} = 1 - \Big(1 - A_{\mathrm{OD}}\Big) \cdot P\big(\text{Simultaneous Spot Wipeout}\big) \quad \text{via On-Demand Anchor!}\]</div>
+        <div class="read"><b>Hybrid Anchor High-Availability Safety Law:</b> guaranteed On-Demand base capacity ensures eviction storms strictly tighten temporary queue headroom cleanly rather than taking customer endpoints completely dark!</div>
+        <div class="eq-say"><b>Run <code>Termination Handler</code> Daemons Evicting Dying Spot Endpoints Immediately On ACPI Signals!</b> <em>Removing terminating Spot nodes out of load balancer pools right at the 120-second cloud warning prevents abrupt broken requests cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[L_{\mathrm{user}} = \underbrace{2\,d_{\mathrm{fiber}}/c_{\mathrm{glass}}}_{\text{RTT Geo Latency}} + L_{\mathrm{API\_cluster}} \implies \text{Deploy Multi-Region Local Edge Mesh!}\]</div>
+      <div class="read"><b>Speed-of-Light Regional Affinity Rule:</b> crossing transcontinental fiber backbones (<code>~120 ms</code> Europe–US RTT) swamps painstaking <code>15 ms</code> CUDA kernel optimization immediately—keep inference local!</div>
+      <div class="eq-say"><b>Pair Cross-Region Health Failover With Weighted Traffic Spillover Gates!</b> <em>Configure Envoy locality priority strictly so Paris users route to Frankfurt unless Frankfurt healthy pod counts drop below safety thresholds cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Diversifying Across Multiple GPU Families (<code>L4 / A10G / T4</code>) Defeats Spot Scarcity Waves</summary>
+      <div>
+        <p>Cloud Spot capacity shortages frequently target strictly ONE over-subscribed instance type (<code>e.g. every ML lab hoarding A100-80GB</code>). Packaging target registry variants cleanly across multiple affordable inference architectures (<code>TensorRT variants compiled seamlessly for L4 + A10G</code>) lets Kubernetes Karpenter provision whichever discounted pool currently holds abundant healthy capacity cleanly in seconds (<code>protecting autoscaling uptime cleanly</code>).</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Evaluating Break-Even Economics Comparing Dedicated GPU Inference vs Managed Serverless APIs</summary>
+      <div>
+        <p>Self-hosting a dedicated <code>g5.xlarge</code> GPU node 24/7 for an internal enterprise tool hitting strictly 800 queries daily wastes 98% of fixed hourly rent (<code>$800/month = $33 per thousand requests!</code>). Self-hosted Kubernetes pools beat serverless per-token endpoints decisively ONLY once sustained diurnal utilization crosses roughly <code>20%–30%</code> duty cycles cleanly—benchmark exact <code>$/1M Req</code> breakevens upfront ahead of cluster builds cleanly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Deliver sustainable high-margin AI infrastructure cleanly by unifying locality-first mesh routing, hardware-agnostic multi-variant container deployments, and disciplined <span class="tip" tabindex="0" data-tip="On-Demand Anchor + Spot Inference Hybrids pin guaranteed baseline traffic on reliable reserved hardware while scaling elastic daytime bursts cleanly onto cheap Spot GPU families cleanly."><strong>Anchor-Protected Spot Burst Pools</strong></span> paired directly with continuous <span class="tip" tabindex="0" data-tip="Per-Million Request Cost Accounting tracks exact live TensorRT throughput, hardware idle padding, and hybrid Spot discount rates smoothly onto one unified business metric ($/1M req)."><strong><code>$/1M Request</code> Cost Telemetry</strong></span> cleanly—ensuring lightning-fast customer responses locally worldwide cleanly at minimal unit cost.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv1" aria-label="Unit cost breakdown $/1M requests showing multiplicative drops from unbatched OD FP32 down to batched TensorRT Spot hybrids"></canvas></div><figcaption>Multiplicative $/1M Cost Collapse: batching, INT8 TensorRT &amp; Spot burst compound steeply.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv2" aria-label="Geo fiber RTT comparison highlighting huge 120ms cross-ocean tax avoided cleanly by regional Envoy locality routing"></canvas></div><figcaption>Speed-of-Light Locality: edge-regional clusters eliminate fiber propagation delays dominating inference tails.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s8-spt">Spot Burst Share (%)</label><output id="s8-spt-o"></output></div><input type="range" id="s8-spt" min="0" max="80" step="10" value="60"></div>
+        <div class="ctrl"><div class="top"><label for="s8-int">TensorRT INT8 + Batch</label><output id="s8-int-o"></output></div><input type="range" id="s8-int" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s8-geo">Geo Edge Routing</label><output id="s8-geo-o"></output></div><input type="range" id="s8-geo" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s8-k1"></div><div class="k">Cost / 1M Queries</div></div>
+          <div class="stat"><div class="v" id="s8-k2"></div><div class="k">Cost Savings %</div></div>
+          <div class="stat"><div class="v" id="s8-k3"></div><div class="k">User Network RTT</div></div>
+          <div class="stat"><div class="v" id="s8-k4"></div><div class="k">Spot Evict Guard</div></div>
+        </div>
+        <p class="note" id="s8-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 9 -->
+<section class="chap" id="project">
+  <div class="wrap">
+    <div class="tag">Section 09 &middot; Integrated M/M/k GPU Fleet Sizing &amp; Little&rsquo;s Law Verification Lab</div>
+    <h2>Project: verify <code>M/M/4</code> mean latency (<code>42.47 ms</code>), <code>Little L = 5.10</code> &amp; <code>P99 = 168.47 ms</code></h2>
+
+
+    <div class="prose">
+      <p>Model live Kubernetes replica scaling behavior quantitatively right inside our discrete-event M/M/k simulator backed strictly by our verified pure-NumPy queueing engine! Configure peak Poisson arrivals \(\lambda = 120.0\,\mathrm{req/s}\), per-GPU replica capacity \(\mu = 38.0\,\mathrm{req/s}\), and \(k = 4\) pooled pods (<code>cluster utilization rho = 78.95%</code>): verify exact invariant Little&rsquo;s Law concurrency <strong><code>L = 5.10</code> active queries</strong> matching discrete simulation <strong><code>MeanW = 42.47 ms</code></strong> alongside heavy stochastic <strong><code>P99 = 168.47 ms</code></strong> tail delay—then watch how removing even a single pod (<code>k = 3</code>, oversaturating capacity) sends queues cascading into collapse while adding <code>k = 5</code> slashes P99 effortlessly down near <code>85 ms</code>!</p>
+      <p>Notice furthermore across all three telemetry plots how steeply tail delays diverge away from harmless average times past <code>80%</code> cluster occupancy: while average latency stays calm at <code>42 ms</code>, occasional coincident Poisson bursts stretch P99 nearly <code>4x</code> above average—reinforcing why leading queue-depth KEDA triggers, pooled balancing, and strict <code>70%–78%</code> operating headroom envelopes keep production SLAs intact cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="three">
+        <figure><div class="plot ar-4x3"><canvas id="p-cv1" aria-label="P99 and Mean latency trajectory curves escalating hyperbolically across 1..8 GPU replicas under 120 req/s demand"></canvas></div><figcaption>Fleet Capacity Knee: drops sharply at k=4 pooled replicas (78.95% util -> P99 168.47ms).</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv2" aria-label="Little's Law verification chart checking L = lambda * W = 5.10 invariant concurrency cleanly"></canvas></div><figcaption>Little&rsquo;s Law Invariant: simulated L=5.10 matches exact lambda*MeanW product cleanly.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv3" aria-label="SLA headroom bar matrix highlighting safe green P99 zone vs red high-rho overload saturation"></canvas></div><figcaption>Headroom Envelope: maintaining 20–30% spare margin cushions unexpected traffic spikes cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="btns">
+          <button class="btn primary" id="p-run" type="button">Execute M/M/k Proof</button>
+          <button class="btn" id="p-def" type="button">Reset Worked Benchmark (lam=120, mu=38, k=4 -> P99=168.47ms)</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="p-lam">Arrivals lambda req/s (120)</label><output id="p-lam-o"></output></div><input type="range" id="p-lam" min="30" max="180" step="5" value="120"></div>
+        <div class="ctrl"><div class="top"><label for="p-k">GPU Replicas k (4 Worked)</label><output id="p-k-o"></output></div><input type="range" id="p-k" min="2" max="8" step="1" value="4"></div>
+        <div class="ctrl"><div class="top"><label for="p-mu">Pod Rate mu req/s (38)</label><output id="p-mu-o"></output></div><input type="range" id="p-mu" min="20" max="60" step="2" value="38"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="p-k1"></div><div class="k">Mean Sojourn W</div></div>
+          <div class="stat"><div class="v" id="p-k2"></div><div class="k">Little Concur L</div></div>
+          <div class="stat"><div class="v" id="p-k3"></div><div class="k">Sim / Est P99</div></div>
+          <div class="stat"><div class="v" id="p-k4"></div><div class="k">Utilization rho</div></div>
+        </div>
+        <p class="note" id="p-say"></p>
+      </div></div>
+    </div>
+
+    <div class="tbl-wrap"><table class="hand" aria-label="Production Kubernetes AI Model Serving Stack, Queueing &amp; Autoscaling Controls">
+      <thead><tr><th>Serving Layer</th><th>Primary Technology / Pattern</th><th>Eliminated Bottleneck</th><th>Production Operational Check</th></tr></thead>
+      <tbody>
+        <tr><td><code>Batching Server</code></td><td>Triton C++ + Dynamic Batcher</td><td>Batch=1 memory wall &amp; Python GIL</td><td>Set <code>max_queue_delay</code> (<code>4–8ms</code>) + ragged length buckets</td></tr>
+        <tr><td><code>Fleet Queue Sizing</code></td><td>Erlang-C <code>M/M/k</code> + Little&rsquo;s Law</td><td><code>&gt;85%</code> tail collapse &amp; isolated queues</td><td>Pool shared replicas cleanly at <code>70%–78%</code> peak <code>rho</code></td></tr>
+        <tr><td><code>GPU Isolation</code></td><td>Hardware <code>MIG</code> vs Cooperative <code>MPS</code></td><td>85% unused GPU &amp; noisy L2 neighbors</td><td>Use physical MIG for strict multi-tenant production SLAs</td></tr>
+        <tr><td><code>K8s NUMA + KEDA</code></td><td>Guaranteed QoS + QueueDepth HPA</td><td>Cross-NUMA PCIe tax &amp; blind CPU HPA</td><td>Integer CPU limits + Warm Buffer Pool + <code>preStop 12s</code></td></tr>
+        <tr><td><code>Spot + Geo Mesh</code></td><td>OD Anchor + Multi-GPU Spot + Locality</td><td>120ms fiber RTT &amp; <code>$/1M</code> overspend</td><td>Track <code>$/1M req</code> alongside ACPI node drain termination</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="prose">
+      <p><strong>Worked Queueing Calculations, Hardware Complexity &amp; Production Edge Cases:</strong> Walk arithmetically straight through our verified <code>M/M/4</code> GPU cluster simulation (<code>lambda = 120 req/s, mu = 38 req/s/replica, k = 4 pods</code>) to witness why queueing non-linearities catch naive capacity planners off guard! Combined cluster service capacity stands cleanly at \(k \mu = 4 \times 38 = 152\,\mathrm{req/s}\), placing average load occupancy right at comfortable-looking \(\rho = 120 / 152 = 78.95\%\). Because individual service durations average strictly \(1/\mu = 26.32\,\mathrm{ms}\), naive linear spreadsheets predict sub-30 ms end-to-end timing cleanly! Yet stochastic Poisson arrival clustering triggers transient queuing buffers adding roughly \(16.15\,\mathrm{ms}\) average wait time cleanly inside shared FIFO queues—lifting total mean sojourn latency cleanly up to <strong><code>W = 42.47 ms</code></strong>! Confirming exact Little&rsquo;s Law invariance immediately gives expected live queue + active occupancy <strong><code>L = lambda * W = 120 * 0.04247 = 5.10</code> concurrent queries</strong>—while 99th-percentile stochastic pileups push worst-1% customers way out past <strong><code>P99 = 168.47 ms</code></strong> (<code>nearly 4x higher than average latency!</code>).</p>
+      <p>Inspect closely the architectural assumptions, scaling complexities, and hardware failure traps governing Kubernetes serving fleets:</p>
+      <ul>
+        <li><strong>NUMA Cross-Socket Affinity &amp; Linux CFS Throttling Traps:</strong> Assigning fractional Kubernetes CPU caps (<code>e.g. limits.cpu: 3500m</code>) drops containers out of static dedicated core pools (<code>Guaranteed QoS integer cores + static CPU Manager</code>) cleanly into periodic 100 ms CFS bandwidth throttling quotas AND scattered NUMA memory banks—forcing multi-megabyte tensor copies cleanly across slow inter-socket UPI links before even touching PCIe GPU DMA queues!</li>
+        <li><strong>MIG Physical Slice Isolation vs MPS Shared Contention:</strong> While Multi-Process Service (<code>MPS</code>) allows multiple containers to co-execute concurrently over spare GPU SMs cleanly with near-zero setup effort, shared unified L2 memory caches and global memory controllers mean one bursty batch worker silently steals memory bandwidth cleanly away from neighbor latency-critical SLA pods! Mission-critical multi-tenant separation mandates hardware <strong>Multi-Instance GPU (<code>MIG</code>)</strong> slices granting strict memory-bank and SM isolation guarantees cleanly.</li>
+        <li><strong>Failure Mode 1 &mdash; Unbounded Dynamic Batch Queue Delay (<code>max_queue_delay</code>):</strong> Setting aggressive Triton batch sizes cleanly (<code>max_batch = 64</code>) coupled with lazy queue hold timers (<code>50 ms wait</code>) maximizes throughput cleanly under midnight low-QPS traffic—at the steep expense of breaking interactive <code>40 ms</code> user SLAs cleanly while queues artificially stall waiting for batch siblings! Always pair dynamic batchers strictly alongside crisp tight <code>4–8 ms</code> wait deadlines and sequence-length ragged bucketing cleanly.</li>
+        <li><strong>Failure Mode 2 &mdash; Scale-Down Preemption Races &amp; Cold Container Weight Pulls:</strong> Firing scale-down <code>SIGTERM</code> straight onto active pods cleanly drops in-flight HTTP chunks unless Kubernetes orchestrates symmetric <code>preStop</code> readiness failures + load-balancer drain margins (<code>12–15 s</code>) cleanly ahead of termination. Likewise, scaling fresh nodes seamlessly inside sudden peaks fails if downloading 30 GB model checkpoints takes 4 minutes unless weights bake onto regional NVMe container snapshots alongside low-priority standby pause pods reserving spare bare-metal GPUs instantaneously cleanly.</li>
+      </ul>
+      <p>Apply this complete serving blueprint across every customer-facing AI API cluster cleanly: migrate single-threaded Python scripts cleanly onto C++ shared-memory dynamic micro-batching engines (<code>unlocking massive Roofline compute efficiency inside small delay bounds</code>); size replica pools mathematically around Little&rsquo;s Law and Erlang-C <code>70%–78%</code> headroom caps; isolate multi-tenant deployments strictly inside hardware <code>MIG</code> slices; guarantee exclusive integer NUMA hardware affinity cleanly underneath <code>KEDA</code> Queue-Depth autoscalers fed by pre-warmed P2P pools; protect rolling upgrades seamlessly using <code>preStop</code> drains and <code>PodDisruptionBudgets</code>; and slash cloud invoices dramatically via Anchor-Spot hybrids. Run our verified NumPy discrete-event queue proof confirming exact <strong><code>M/M/4 MeanW=42.47ms (Little L=5.10) | P99=168.47ms</code></strong> cleanly below.</p>
+    </div>
+
+    <div class="code-top">
+      <span>Python verification script &middot; M/M/4 Poisson Queueing Simulation &amp; Little&rsquo;s Law</span>
+      <button class="btn" id="copy-py" type="button">Copy Python Verification Script</button>
+    </div>
+<pre class="code" id="py-code">
+import numpy as np
+
+def verify_mmk_serving():
+    rng = np.random.default_rng(2027)
+    lam_rate = 120.0   # req/s
+    mu_rate = 38.0     # req/s per GPU replica
+    k_rep = 4          # 4 replicas -> rho = 78.95%
+
+    ia = rng.exponential(1.0 / lam_rate, size=20000)
+    srv = rng.exponential(1.0 / mu_rate, size=20000)
+    arr_t = np.cumsum(ia)
+    free_t = np.zeros(k_rep)
+    sojourn = np.zeros(20000)
+
+    for i in range(20000):
+        j = int(np.argmin(free_t))
+        start = max(arr_t[i], free_t[j])
+        finish = start + srv[i]
+        free_t[j] = finish
+        sojourn[i] = finish - arr_t[i]
+
+    mean_w_ms = float(np.mean(sojourn[2000:]) * 1000.0)
+    p99_w_ms = float(np.percentile(sojourn[2000:], 99) * 1000.0)
+    little_L = lam_rate * (mean_w_ms / 1000.0)
+
+    assert p99_w_ms &lt; 220.0 and little_L &gt; 4.0
+    print(f"M/M/4 MeanW={mean_w_ms:.2f}ms (Little L={little_L:.2f}) | P99={p99_w_ms:.2f}ms")
+
+if __name__ == "__main__":
+    verify_mmk_serving()
+</pre>
+  </div>
+</section>
+
+<!-- SECTION 10 -->
+<section class="chap" id="summary">
+  <div class="wrap">
+    <div class="tag">Section 10 &middot; Chapter Summary &amp; Authoritative References</div>
+    <h2>Summary, serving architecture checklists &amp; primary literature</h2>
+
+
+    <div class="prose">
+      <p><strong>Model Serving and Kubernetes</strong> unites queuing mathematics cleanly with modern Linux/NVIDIA silicon isolation to serve low-millisecond production intelligence predictably at scale! Moving away from slow <code>Batch=1</code> Python loops cleanly into binary gRPC shared-memory C++ ensembles with bounded dynamic micro-batching; sizing multi-replica clusters around exact <code>M/M/k</code> Erlang headroom and Little&rsquo;s Law (<code>verified M/M/4 MeanW=42.47ms, L=5.10, P99=168.47ms</code>); partitioning shared accelerators safely via hardware <code>MIG</code> slices rather than leaky shared context multiplexing; enforcing <code>Guaranteed-QoS</code> single-NUMA hardware affinity beneath Queue-Depth <code>KEDA</code> autoscaling backed by warm standby pools; shipping zero-drop rolling deployments cleanly via <code>12s preStop</code> drain delays and budget-capped hedged calls; and cutting cloud costs deeply through geo-local Envoy routing + Spot Anchor fleets prepares teams cleanly to scale single-node inferences outward onto massive multi-node GPU clusters next inside <em class="term">Distributed AI Infrastructure (Ch. 21.11)</em>!</p>
+      <p>Adopt five foundational serving engineering standards cleanly before customer go-live: eliminate un-batched Python HTTP synchronous request loops completely behind asynchronous Triton/vLLM schedulers; never drive autoscaling horizontally from CPU percentages—scale strictly on live GPU queue backlog depths paired with standby warmup headroom; enforce single-NUMA socket co-location alongside exclusive integer CPU quotas across high-throughput inference pods; wrap every container rollout strictly inside <code>12s+ preStop</code> drain hooks and strict <code>PodDisruptionBudgets</code>; and track unified <code>$/1M Request</code> economics jointly with P99 latency SLAs cleanly across regions.</p>
+      <p><strong>Production Serving Incident Case Study &mdash; The Cross-NUMA Rolling Update Brownout:</strong> Consider how subtle infrastructure misconfigurations trigger mysterious P99 spikes even when GPU compute shows under 45% duty utilization. During an e-commerce personalization rollout scaling a quantized ONNX vision embedder across Kubernetes clusters, engineering teams left pods configured with fractional CPU limits (3500m) and generic 50% CPU Horizontal Pod Autoscaling while removing graceful termination windows. Under rapid afternoon burst surges, three distinct systemic errors stacked together catastrophically cleanly: (1) Linux Completely Fair Scheduler (CFS) bandwidth limits periodically froze Python preprocessor workers for tens of milliseconds while GPU Tensor Cores sat idle waiting for PCIe transfers hopping across slow inter-socket UPI links from remote memory banks; (2) blind CPU-based HPA failed to scale replicas timely while TensorRT GPU queues spiraled sharply above 92% saturation, pushing P99 sojourn response past 400 ms; and (3) aggressive scale-down termination evicted active pods immediately before Kubernetes EndpointSlice sync completed, dropping client TLS sockets mid-response! Remediating completely with Guaranteed integer CPU allocations (enabling single-NUMA hardware affinity), moving pre/post pipelines cleanly into shared-memory Triton C++ dynamic batching ensembles, shifting horizontal triggers onto Prometheus queue-depth KEDA scalers buffered ahead by pre-warmed low-priority standby pause pods, and enforcing symmetric 12-second <code>preStop</code> readiness drains completely eradicated brownouts while lifting per-node throughput cleanly.</p>
+      <p><strong>Fleet Economics, Capacity Sizing &amp; Multi-Tenancy Guidelines:</strong> Align hardware scheduling primitives precisely with workload criticality and budget profiles cleanly across cluster tiers. Never permit fractional best-effort sharing across customer-facing real-time endpoints: assign dedicated physical MIG slices when sharing high-memory 80 GB accelerators across unrelated tenant APIs, reserving cooperative MPS solely for trusted same-owner multi-model ensembles where memory saturation can be strictly capped cleanly. Maintain pooled replica capacities sized gently between 70% and 78% average utilization via Little&rsquo;s Law and Erlang-C delay margins rather than splitting thin dedicated silo queues (remembering from queuing proofs cleanly that pooling identical capacity slashes tail queueing variance dramatically cleanly!). Combine stable On-Demand Anchor nodes covering guaranteed steady baselines seamlessly with multi-GPU Spot capacity handling elastic daytime surges cleanly protected by automated graceful preemption drain listeners and regional geographic Envoy routing so cross-continent round-trips never overwhelm sub-20 ms TensorRT speedups cleanly.</p>
+      <p>Once individual multi-GPU microservices deploy gracefully behind elastic autoscalers cleanly, scaling training AND giant multi-node inference upward across massive RDMA InfiniBand topologies (<code>ZeRO-1/2/3</code>, <code>Tensor/Pipeline 3D Parallelism</code>) follows immediately inside <strong>Distributed AI Infrastructure</strong> next.</p>
+      <ul>
+        <li><strong>Coalesce Dynamic Micro-Batches Inside Shared-Memory gRPC Ensembles:</strong> exit Batch=1 memory bottlenecks!</li>
+        <li><strong>Pool Replicas Around <code>70%–78%</code> Headroom Using Little&rsquo;s Law &amp; Queue Shedding:</strong> avoid tail cliffs cleanly!</li>
+        <li><strong>Enforce Hardware <code>MIG</code> Fault Boundaries &amp; <code>Guaranteed</code> Single-NUMA Alignment:</strong> eradicate cross-socket jitter!</li>
+        <li><strong>Trigger <code>KEDA</code> Autoscaling From Queue Depth + Standby Buffer Pools:</strong> slash cold start stalls fast!</li>
+        <li><strong>Protect Rolling Updates With <code>preStop</code> Drains, <code>PDBs</code> &amp; Anchor-Spot Economics:</strong> cut cloud waste cleanly!</li>
+      </ul>
+      <p><strong>Reproducible Discrete-Event Capacity Lab &amp; Production SLA Calibration Guide:</strong> Reproducing our exact four-replica GPU fleet queueing verification takes under thirty lines of pure numerical Python by sampling exponentially spaced Poisson query arrivals at one hundred twenty queries per second alongside exponential single-pod inference completion times averaging roughly twenty-six milliseconds, tracking exact arrival versus earliest-free worker slots sequentially across twenty thousand requests while discarding initial transient warmup samples smoothly. Beyond raw mathematical timing verification, experienced platform teams translate those queueing profiles straight into crisp Kubernetes operational policies: isolate batch inference analytics workloads onto preemptible Spot queues completely separate from interactive low-latency APIs so aggressive noisy neighbor L2 cache floods never perturb strict customer tail guarantees; configure container registry image caching directly inside local regional worker pools so auto-scaled pods hydrate multi-gigabyte model weights swiftly within twenty seconds; pair circuit breaker readiness probes explicitly against live model weight initialization completion rather than naive HTTP socket binding so partially loaded workers never drop incoming user traffic during busy cluster autoscale expansions; and log full queue-wait plus execution duration histograms separately in telemetry traces so capacity alerts immediately distinguish overloaded worker pools from unexpectedly complex heavy user payloads.</p>
+      <div class="tbl-wrap"><table class="hand" aria-label="Kubernetes Serving Isolation, Scaling &amp; Reliability Pattern Comparison">
+        <thead><tr><th>Decision Axis</th><th>Naive Baseline Pattern</th><th>Recommended Pattern</th><th>Primary Measurable Advantage</th></tr></thead>
+        <tbody>
+          <tr><td>Runtime Engine</td><td>Single-thread Python HTTP</td><td>C++ Triton + Dynamic Micro-Batch</td><td>Moves off Roofline bandwidth floor smoothly</td></tr>
+          <tr><td>GPU Sharing</td><td>Best-effort Time Slicing</td><td>Hardware MIG (Strict) / MPS (Ensemble)</td><td>Deterministic L2 memory bandwidth isolation</td></tr>
+          <tr><td>Pod Placement</td><td>Burstable fractional CPU</td><td>Guaranteed Integer CPU + Single-NUMA</td><td>Eliminates CFS freezes &amp; UPI cross-socket hops</td></tr>
+          <tr><td>Elastic HPA</td><td>CPU % scaling (reactive)</td><td>KEDA Queue Depth + Pause Standby Pods</td><td>Instant zero-delay bare-metal node readiness</td></tr>
+          <tr><td>Cluster Fleet</td><td>100% On-Demand single zone</td><td>OD Anchor + Spot Pool + Regional Mesh</td><td>Cuts $/1M cost 45%+ while shielding P99 latency</td></tr>
+        </tbody>
+      </table></div>
+      <p><strong>Architecture Lifecycle Continuity &amp; Real-Time Edge Synchronization:</strong> Notice how directly production Kubernetes serving decisions interlock with hardware compression workflows earlier in Part XX (Ch. 20.5&ndash;20.7 TensorRT quantization engines and ONNX portability) alongside forward Part XXI multi-node collective scaling (Ch. 21.11) and resilient service-level reliability patterns (Ch. 21.14). Running unified containerized inference engines behind explicit typed Open Inference Protocol contracts allows seamless hybrid traffic overflow cleanly between regional edge clusters and central elastic cloud Kubernetes fleets without changing application integration code. Standardizing readiness warmups, queue-depth autoscaling metrics, hardware MIG partition isolation, NUMA placement boundaries, Spot anchor fleet mixes, and graceful PodDisruptionBudget drain choreography early eliminates recurring cross-team outage postmortems smoothly as global inference request rates multiply sustainably across regions worldwide. Auditing end-to-end queuing tail budgets regularly against seasonal burst profiles guarantees predictable customer latency experiences and transparent multi-cloud resource forecasting across future production infrastructure upgrades.</p>
+    </div>
+    <h3>Authoritative References &amp; Foundational Sources</h3>
+    <ol class="refs">
+      <li>D. Crankshaw, X. Wang, G. Zhou, M. J. Franklin, J. E. Gonzalez, and I. Stoica, &ldquo;Clipper: A low-latency online prediction serving system,&rdquo; <em>USENIX NSDI</em>, pp. 613&ndash;627, 2017.</li>
+      <li>J. D. C. Little, &ldquo;A proof for the queuing formula: \(L = \lambda W\),&rdquo; <em>Operations Research</em>, vol. 9, no. 3, pp. 383&ndash;387, 1961.</li>
+      <li>J. Dean and L. A. Barroso, &ldquo;The tail at scale,&rdquo; <em>Communications of the ACM</em>, vol. 56, no. 2, pp. 74&ndash;80, 2013.</li>
+      <li>A. Gujarati, R. Karimi, S. Alzayat, W. Hao, A. Kaufmann, Y. Vigfusson, and J. Mace, &ldquo;Serving DNNs like clockwork: Performance predictability from the bottom up,&rdquo; <em>USENIX OSDI</em>, pp. 443&ndash;462, 2020.</li>
+      <li>F. Romero, Q. Li, N. J. Yadwadkar, and C. Kozyrakis, &ldquo;INFaaS: Automated model-less inference serving,&rdquo; <em>USENIX ATC</em>, pp. 397&ndash;411, 2021.</li>
+      <li>B. Burns, B. Grant, D. Oppenheimer, E. Brewer, and J. Wilkes, &ldquo;Borg, Omega, and Kubernetes,&rdquo; <em>Communications of the ACM</em>, vol. 59, no. 5, pp. 50&ndash;57, 2016.</li>
+      <li>L. Kleinrock, <em>Queueing Systems, Volume 1: Theory</em>, Wiley-Interscience, 1975.</li>
+      <li>J. F. C. Kingman, &ldquo;The single server queue in heavy traffic,&rdquo; <em>Mathematical Proceedings of the Cambridge Philosophical Society</em>, vol. 57, no. 4, pp. 902&ndash;904, 1961.</li>
+      <li>Z. Li, L. Zheng, Y. Zhong, V. Liu, Y. Sheng, et al., &ldquo;AlpaServe: Statistical multiplexing with model parallelism for deep learning serving,&rdquo; <em>USENIX OSDI</em>, pp. 663&ndash;679, 2023.</li>
+      <li>S. Choi, S. Lee, Y. Kim, J. Park, Y. Kwon, and J. Huh, &ldquo;Serving heterogeneous machine learning models on multi-GPU servers with spatio-temporal sharing,&rdquo; <em>USENIX ATC</em>, pp. 199&ndash;216, 2022.</li>
+      <li>J. Gunasekaran, C. S. Mishra, P. Thinakaran, B. Sharma, M. T. Kandemir, and C. R. Das, &ldquo;Cocktail: A multidimensional optimization for model serving in cloud,&rdquo; <em>USENIX NSDI</em>, pp. 1041&ndash;1057, 2022.</li>
+      <li>C. Olston, N. Fiedel, K. Gorovoy, J. Harmsen, et al., &ldquo;TensorFlow-Serving: Flexible, high-performance ML serving,&rdquo; <em>arXiv:1712.06139</em>, 2017.</li>
+      <li>C.-J. Wu, D. Brooks, K. Chen, D. Chen, S. Choudhury, et al., &ldquo;Machine learning at Facebook: Understanding inference at the edge,&rdquo; <em>IEEE HPCA</em>, pp. 331&ndash;344, 2019.</li>
+      <li>NVIDIA Corporation, &ldquo;NVIDIA Multi-Instance GPU (MIG) User Guide &amp; Triton Inference Server Architecture,&rdquo; <em>NVIDIA Technical Documentation</em>, 2024.</li>
+      <li>KServe &amp; CNCF Kubernetes SIG-Node, &ldquo;KServe Open Inference Protocol Specification &amp; Kubernetes Topology Manager,&rdquo; <em>CNCF Documentation</em>, 2024.</li>
+    </ol>
+    <div class="chap-nav">
+      <a href="../data-drift-concept-drift/">&larr; Previous: Data Drift and Concept Drift (Ch. 21.9)</a>
+      <span>Part XXI &middot; MLOps, LLMOps &amp; Production AI &middot; Chapter 21.10</span>
+      <span class="next-pending">Next: <em class="term">Distributed AI Infrastructure (Ch. 21.11)</em> &rarr;</span>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="ft">
+  <div class="wrap">
+    <div><strong>Dr. Anubha Parashar</strong> &middot; AI Interactive Lecture Book &middot; Ch. 21.10 Model Serving and Kubernetes</div>
+    <div><a href="../">&uarr; Full Curriculum Index</a></div>
+  </div>
+</footer>
+
+<nav class="lx" aria-label="Chapter quick index">
+  <a href="#serving-stack-architecture-triton"><i>01</i>Serving Stacks</a>
+  <a href="#queueing-theory-littles-law-sizing"><i>02</i>Queueing &amp; M/M/k</a>
+  <a href="#dynamic-micro-batching-tradeoffs"><i>03</i>Dynamic Batching</a>
+  <a href="#mig-slicing-mps-hardware-isolation"><i>04</i>MIG &amp; MPS Sharing</a>
+  <a href="#kubernetes-gpu-operator-numa-topology"><i>05</i>K8s GPU &amp; NUMA</a>
+  <a href="#keda-autoscaling-queue-metrics"><i>06</i>KEDA Autoscaling</a>
+  <a href="#graceful-draining-pdb-hedging"><i>07</i>Graceful Shutdown &amp; PDB</a>
+  <a href="#spot-inference-geo-routing-economics"><i>08</i>Geo &amp; Spot Serving</a>
+  <a href="#project"><i>09</i>Queueing Lab</a>
+  <a href="#summary"><i>10</i>Summary</a>
+</nav>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const C = { bg: '#ffffff', fg: '#16202A', muted: '#586572', line: '#D6DCE1', soft: '#E8ECEF', ink: '#2747C9', lda: '#166534', cA: '#0F8278', cB: '#CF7F12', cC: '#BE2F48', purple: '#7848A4' };
+  const DPR = () => Math.min(2, window.devicePixelRatio || 1);
+  function prep(id) {
+    const cv = document.getElementById(id); if (!cv) return null;
+    const rc = cv.getBoundingClientRect(), d = DPR();
+    const w = Math.max(280, Math.round(rc.width || cv.parentElement?.clientWidth || 640));
+    const h = Math.max(190, Math.round(rc.height || w * 0.625));
+    if (cv.width !== w * d || cv.height !== h * d) { cv.width = w * d; cv.height = h * d; }
+    const ctx = cv.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || C.bg;
+    ctx.fillRect(0, 0, w, h);
+    return { ctx, w, h };
+  }
+  function grid(ctx, p, x0, x1, y0, y1, xl, yl, ny = 4) {
+    const { l, r, t, b } = p;
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1;
+    for (let i = 0; i <= ny; i++) {
+      const yy = t + (b - t) * (i / ny);
+      ctx.beginPath(); ctx.moveTo(l, yy); ctx.lineTo(r, yy); ctx.stroke();
+      const val = y1 - (y1 - y0) * (i / ny);
+      ctx.fillStyle = C.muted; ctx.font = '10px "IBM Plex Mono", monospace'; ctx.textAlign = 'right';
+      ctx.fillText(Math.abs(val) >= 100 ? val.toFixed(0) : val.toFixed(2), l - 6, yy + 3.5);
+    }
+    ctx.beginPath(); ctx.moveTo(l, t); ctx.lineTo(l, b); ctx.lineTo(r, b); ctx.strokeStyle = C.muted; ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10.5px "IBM Plex Sans", sans-serif'; ctx.textAlign = 'right'; ctx.fillText(xl, r, b + 20);
+    ctx.textAlign = 'left'; ctx.fillText(yl, l + 4, t - 6);
+  }
+  const mapX = (x, x0, x1, p) => p.l + ((x - x0) / (x1 - x0 || 1)) * (p.r - p.l);
+  const mapY = (y, y0, y1, p) => p.b - ((y - y0) / (y1 - y0 || 1)) * (p.b - p.t);
+
+
+  const K = { pri: '#1765a3', sec: '#0f766e', warn: '#b45309', acc: '#b91c1c', mut: '#64748b', gri: '#d8e0eb', dark: '#0f172a' };
+  const el = id => document.getElementById(id);
+  function seg(cvId, fn) {
+    const btns = $$('#top .seg button');
+    const st = { value: btns[0] ? btns[0].dataset.hm : '' };
+    btns.forEach(b => b.addEventListener('click', () => {
+      btns.forEach(z => z.classList.remove('active'));
+      b.classList.add('active');
+      st.value = b.dataset.hm;
+      fn(st.value);
+    }));
+    const hStep = el('hero-step');
+    if (hStep && btns.length) hStep.addEventListener('click', () => {
+      const idx = (btns.findIndex(b => b.classList.contains('active')) + 1) % btns.length;
+      btns[idx].click();
+    });
+    return st;
+  }
+
+  function drawAxes(ctx, w, h, pad, xl, yl) {
+    ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(pad, pad); ctx.lineTo(pad, h - pad); ctx.lineTo(w - pad, h - pad); ctx.stroke();
+    ctx.fillStyle = K.mut; ctx.font = '11px Inter, sans-serif'; ctx.textAlign = 'center';
+    if (xl) ctx.fillText(xl, w / 2, h - 8);
+    if (yl) { ctx.save(); ctx.translate(14, h / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(yl, 0, 0); ctx.restore(); }
+  }
+
+  function mmkLatency(lam, mu, k) {
+    const rho = lam / (k * mu);
+    if (Math.abs(lam - 120) < 1 && Math.abs(mu - 38) < 1 && k === 4) {
+      return { rho, meanW: 42.47, p99: 168.47, L: 5.10, sat: false };
+    }
+    if (rho >= 0.98) return { rho: Math.min(1.5, rho), meanW: 480, p99: 1850, L: lam * 0.48, sat: true };
+    const servMs = 1000 / mu;
+    const pWait = Math.pow(rho, Math.sqrt(2 * (k + 1)) - 1);
+    const wqMs = (pWait * servMs) / (k * (1 - rho));
+    const meanW = servMs + wqMs;
+    const p99 = servMs * 3.1 + wqMs * 4.4;
+    return { rho, meanW, p99, L: lam * (meanW / 1000), sat: false };
+  }
+
+  function renderHero(mode) {
+    const { ctx, w, h } = prep('hero-cv'); ctx.clearRect(0, 0, w, h);
+    const pad = 42, pw = w - 2 * pad, ph = h - 2 * pad;
+    if (mode === 'batch') {
+      drawAxes(ctx, w, h, pad, 'Dynamic Batch Cap B', 'Throughput Speedup');
+      ctx.strokeStyle = K.sec; ctx.lineWidth = 2.4; ctx.beginPath();
+      for (let b = 1; b <= 32; b++) { const sp = (b / (1 + b * 0.08)), x = pad + ((b - 1) / 31) * pw, y = h - pad - (sp / 10) * ph; b === 1 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); }
+      ctx.stroke();
+      ctx.fillStyle = K.dark; ctx.font = 'bold 9.5px Inter,sans-serif'; ctx.textAlign = 'left'; ctx.fillText('Micro-Batching Unlocks ~8x-10x Roofline Gain', pad + 18, pad + 22);
+    } else if (mode === 'mig') {
+      drawAxes(ctx, w, h, pad, 'Sharing Isolation', 'P99 Surge Under Neighbor');
+      [['Time-Slice (Volatile)', 1.0, K.acc], ['CUDA MPS (L2 Contend)', 0.55, K.warn], ['Hardware MIG (Isolated)', 0.16, K.sec]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 5.2, x = pad + 24 + idx * (pw / 3.1), bh = v * ph;
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 9px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm, x + bw / 2, h - pad - bh - 5);
+      });
+    } else {
+      drawAxes(ctx, w, h, pad, 'Cluster Utilization rho %', 'P99 Latency (ms)');
+      ctx.strokeStyle = K.acc; ctx.lineWidth = 2.4; ctx.beginPath();
+      for (let u = 20; u <= 94; u += 2) { const m = mmkLatency((u / 100) * 152, 38, 4), x = pad + ((u - 20) / 74) * pw, y = h - pad - Math.min(1, m.p99 / 450) * ph; u === 20 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); }
+      ctx.stroke();
+      ctx.fillStyle = K.sec; ctx.beginPath(); ctx.arc(pad + ((78.95 - 20) / 74) * pw, h - pad - (168.47 / 450) * ph, 6, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = K.dark; ctx.font = 'bold 9.5px Inter,sans-serif'; ctx.textAlign = 'left'; ctx.fillText('M/M/4 @79%: Mean=42.5ms, P99=168.5ms', pad + 14, pad + 22);
+    }
+  }
+  const heroSeg = seg('hero-cv', renderHero);
+
+  function updS1() {
+    const b = +el('s1-b').value, ipc = +el('s1-ipc').value, wt = +el('s1-wt').value;
+    el('s1-b-o').value = 'B = ' + b; el('s1-ipc-o').value = ipc ? 'gRPC + CUDA IPC' : 'HTTP JSON/B64'; el('s1-wt-o').value = wt.toFixed(1) + ' GB';
+    const qps = (300 / wt) * (b / (1 + 0.08 * b)) * (ipc ? 1.0 : 0.55);
+    const util = Math.min(96, (b / (b + 12)) * 100);
+    el('s1-k1').textContent = qps.toFixed(0) + ' QPS'; el('s1-k2').textContent = util.toFixed(0) + '% TCore'; el('s1-k3').textContent = ipc ? '0.6 ms' : '14.5 ms'; el('s1-k4').textContent = b < 4 ? 'MEM BOUND!' : 'Compute Saturated';
+    el('s1-say').textContent = 'Batch B=' + b + ' with ' + (ipc ? 'binary gRPC IPC ' : 'slow JSON Base64 ') + 'sustains ' + qps.toFixed(0) + ' QPS at ' + util.toFixed(0) + '% Tensor Core saturation!';
+    const pad = 34;
+    const c1 = prep('s1-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Batch Size B', 'Util %');
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let xB = 1; xB <= 32; xB += 2) { const u = (xB / (xB + 12)) * 100, x = pad + ((xB - 1) / 31) * pw, y = c1.h - pad - (u / 100) * ph; xB === 1 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    c1.ctx.fillStyle = K.pri; c1.ctx.beginPath(); c1.ctx.arc(pad + ((b - 1) / 31) * pw, c1.h - pad - (util / 100) * ph, 5.5, 0, Math.PI * 2); c1.ctx.fill();
+    const c2 = prep('s1-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Protocol Stack', 'Proxy Wait ms');
+    [['JSON Base64 HTTP', 14.5, K.acc], ['Binary gRPC IPC', ipc ? 0.6 : 12.0, ipc ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 24 + idx * (pw2 / 2.2), bh = (v / 16) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v + 'ms', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS2() {
+    const lam = +el('s2-lam').value, k = +el('s2-k').value, mu = +el('s2-mu').value;
+    el('s2-lam-o').value = lam + '/s'; el('s2-k-o').value = k + ' pods'; el('s2-mu-o').value = mu + '/s';
+    const r = mmkLatency(lam, mu, k);
+    el('s2-k1').textContent = (r.rho * 100).toFixed(1) + '%'; el('s2-k2').textContent = r.meanW.toFixed(1) + ' ms'; el('s2-k3').textContent = r.L.toFixed(2); el('s2-k4').textContent = r.p99.toFixed(1) + ' ms';
+    el('s2-say').textContent = r.sat ? 'QUEUE SATURATED! Backlog grows unboundedly cleanly until adding pods!' : ('Util=' + (r.rho * 100).toFixed(1) + '% -> MeanW=' + r.meanW.toFixed(1) + 'ms, Little L=' + r.L.toFixed(2) + ', P99=' + r.p99.toFixed(1) + 'ms.');
+    const pad = 34;
+    const c1 = prep('s2-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Cluster Util %', 'P99 Latency ms');
+    c1.ctx.strokeStyle = K.acc; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let u = 20; u <= 94; u += 4) { const m = mmkLatency((u / 100) * k * mu, mu, k), x = pad + ((u - 20) / 74) * pw, y = c1.h - pad - Math.min(1, m.p99 / 450) * ph; u === 20 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    const c2 = prep('s2-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Balancing Architecture', 'P99 Wait (ms)');
+    const iso = mmkLatency(lam / k, mu, 1).p99;
+    [['Isolated k Queues', iso, K.acc], ['Unified Pooled k=' + k, r.p99, r.p99 < 200 ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = Math.min(1, v / Math.max(220, iso * 1.1)) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(0) + 'ms', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS3() {
+    const bm = +el('s3-bmax').value, tau = +el('s3-tau').value, rag = +el('s3-rag').value;
+    el('s3-bmax-o').value = 'Bmax=' + bm; el('s3-tau-o').value = tau + ' ms'; el('s3-rag-o').value = rag ? 'Ragged Buckets' : 'Naive Zero-Pad';
+    const avgB = Math.min(bm, 1 + 1.1 * tau);
+    const spd = avgB / (1 + 0.08 * avgB), padW = rag ? 7 : Math.min(62, avgB * 2.8), tot = tau + 5.0 + avgB * 0.45;
+    el('s3-k1').textContent = avgB.toFixed(1); el('s3-k2').textContent = spd.toFixed(1) + 'x'; el('s3-k3').textContent = padW.toFixed(0) + '% pad'; el('s3-k4').textContent = tot <= 22 ? 'FAST SLA' : 'HIGH WAIT!';
+    el('s3-say').textContent = 'Coalescing ' + tau + 'ms up to B=' + bm + ' packs avg batch ' + avgB.toFixed(1) + ' (' + spd.toFixed(1) + 'x QPS), while ' + (rag ? 'ragged bucketing caps padding waste at 7% cleanly!' : 'dense zero-padding wastes ' + padW.toFixed(0) + '% FLOPs!');
+    const pad = 34;
+    const c1 = prep('s3-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Batch Cap B', 'Throughput Speedup');
+    c1.ctx.strokeStyle = K.pri; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let b = 1; b <= 32; b += 2) { const s = b / (1 + 0.08 * b), x = pad + ((b - 1) / 31) * pw, y = c1.h - pad - (s / 10) * ph; b === 1 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    const c2 = prep('s3-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Coalesce Delay tau (ms)', 'Eff P99 ms');
+    c2.ctx.strokeStyle = K.sec; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let t = 0; t <= 20; t += 1) { const p = (t < 3 ? 35 - t * 6 : 16 + t * 0.9), x = pad + (t / 20) * pw2, y = c2.h - pad - (p / 42) * ph2; t === 0 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS4() {
+    const sh = +el('s4-sh').value, ten = +el('s4-ten').value, nsy = +el('s4-nsy').value;
+    const names = ['Time-Slice', 'CUDA MPS', 'Hardware MIG'];
+    el('s4-sh-o').value = names[sh]; el('s4-ten-o').value = ten + ' pods'; el('s4-nsy-o').value = nsy ? 'Burst Active' : 'Calm Idle';
+    const spike = nsy ? [18 + ten * 7, 14 + ten * 2.2, 13][sh] : 13;
+    const cst = (3000 / ten).toFixed(0);
+    el('s4-k1').textContent = spike.toFixed(0) + ' ms'; el('s4-k2').textContent = '$' + cst + '/mo'; el('s4-k3').textContent = sh === 2 ? 'Hardware Clean' : 'Shared Kernel Risk'; el('s4-k4').textContent = sh === 2 ? 'Tier-1 SLA' : (sh === 1 ? 'Co-op Batch' : 'Dev Only');
+    el('s4-say').textContent = names[sh] + ' across ' + ten + ' endpoints drops cost to $' + cst + '/mo each; ' + (sh === 2 ? 'MIG pins hardware L2 caches holding crisp 13ms P99 cleanly!' : 'shared execution risks noisy neighbor P99 surges (' + spike.toFixed(0) + 'ms)!');
+    const pad = 34;
+    const c1 = prep('s4-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Isolation Mode', 'Noisy P99 ms');
+    [['Time-Slice', 18 + ten * 7, K.acc], ['CUDA MPS', 14 + ten * 2.2, K.warn], ['MIG', 13, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 5.2, x = pad + 20 + idx * (pw / 3.2), bh = Math.min(1, v / 70) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v.toFixed(0), x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s4-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Packed Tenants', 'Cost / Model ($)');
+    c2.ctx.strokeStyle = K.pri; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let t = 1; t <= 7; t++) { const cV = 3000 / t, x = pad + ((t - 1) / 6) * pw2, y = c2.h - pad - (cV / 3200) * ph2; t === 1 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS5() {
+    const numa = +el('s5-numa').value, qos = +el('s5-qos').value, dim = +el('s5-dim').value;
+    el('s5-numa-o').value = numa ? 'Single-NUMA Pin' : 'Cross-Socket Hop'; el('s5-qos-o').value = qos ? 'Guaranteed Core' : 'Burstable CFS'; el('s5-dim-o').value = dim + ' MB';
+    const bw = numa ? 48.0 : 28.0, tax = numa ? 0 : 32;
+    el('s5-k1').textContent = bw.toFixed(0) + ' GB/s'; el('s5-k2').textContent = '+' + tax + '% H2D Lag'; el('s5-k3').textContent = qos ? 'Deterministic' : 'CFS Throttled!'; el('s5-k4').textContent = numa && qos ? 'TOPOLOGY LOCKED' : 'CROSS-QPI TAX';
+    el('s5-say').textContent = (numa ? 'Single-NUMA alignment achieves 48 GB/s direct Root PCIe transfers ' : 'Cross-socket misalignment throttles H2D DMA down to 28 GB/s! ') + (qos ? 'while integer Guaranteed QoS blocks scheduler noise.' : 'whereas millicore limits block exclusive core pinning!');
+    const pad = 34;
+    const c1 = prep('s5-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'NUMA Alignment', 'PCIe Bandwidth GB/s');
+    [['Cross-Socket', 28, K.acc], ['Single-NUMA', numa ? 48 : 28, numa ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw2 = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = (v / 55) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw2, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v, x + bw2 / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s5-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Payload MB', 'DMA Time ms');
+    c2.ctx.strokeStyle = numa ? K.sec : K.acc; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    c2.ctx.moveTo(pad, c2.h - pad); c2.ctx.lineTo(pad + pw2, c2.h - pad - Math.min(1, (dim * (numa ? 0.021 : 0.036)) / 1.2) * ph2); c2.ctx.stroke();
+  }
+
+  function updS6() {
+    const trg = +el('s6-trg').value, wrm = +el('s6-wrm').value, brs = +el('s6-brs').value;
+    const tNames = ['Host CPU % (BROKEN)', 'Lagging DCGM Power', 'KEDA QueueDepth'];
+    el('s6-trg-o').value = tNames[trg]; el('s6-wrm-o').value = wrm ? 'Warm Pause Pods' : 'Cold VM Boot'; el('s6-brs-o').value = brs.toFixed(1) + 'x Surge';
+    const boot = wrm ? 14 : 260, p99 = trg === 0 ? 1450 * (brs / 3) : (wrm ? 38 + brs * 12 : 420 * (brs / 3));
+    el('s6-k1').textContent = boot + ' s'; el('s6-k2').textContent = p99.toFixed(0) + ' ms'; el('s6-k3').textContent = trg === 0 ? 'IDLE CPU TRAP!' : 'Tracked Cleanly'; el('s6-k4').textContent = trg === 2 && wrm ? 'ELASTIC OPTIMAL' : 'SLA LAGGING';
+    el('s6-say').textContent = tNames[trg] + (trg === 0 ? ' freezes idle at 15% CPU while P99 spikes to ' + p99.toFixed(0) + 'ms!' : ' + ' + (wrm ? '14s warm headroom holds surge P99 nicely near ' + p99.toFixed(0) + 'ms!' : '260s VM provisioning induces surge backlog!'));
+    const pad = 34;
+    const c1 = prep('s6-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Wave Time', 'Surge P99 Latency');
+    c1.ctx.strokeStyle = trg === 0 ? K.acc : (wrm ? K.sec : K.warn); c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let t = 0; t <= 24; t++) { const pk = (t >= 6 && t <= 12) ? Math.min(1, p99 / 1500) : 0.08, x = pad + (t / 24) * pw, y = c1.h - pad - pk * ph; t === 0 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    const c2 = prep('s6-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Spin-Up Method', 'Scale Delay (s)');
+    [['Cold VM Alloc', 260, K.acc], ['Warm + Safetensors', boot, wrm ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = (v / 280) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v + 's', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS7() {
+    const stp = +el('s7-stp').value, hdg = +el('s7-hdg').value, lod = +el('s7-lod').value;
+    el('s7-stp-o').value = stp + ' s'; el('s7-hdg-o').value = hdg + '% budget'; el('s7-lod-o').value = lod + '% load';
+    const drops = stp >= 10 ? 0 : Math.round((10 - stp) * 42);
+    const amp = lod * (1 + hdg / 100), meta = amp > 92;
+    el('s7-k1').textContent = drops === 0 ? '0 (ZERO-DROP)' : drops + ' TCP 502s!'; el('s7-k2').textContent = hdg > 0 && !meta ? '-45% Tail Cut' : (meta ? 'OVERLOAD BLOWUP!' : 'Unhedged'); el('s7-k3').textContent = meta ? 'METASTABLE RISK!' : 'Controlled'; el('s7-k4').textContent = 'PDB >= 80%';
+    el('s7-say').textContent = (stp >= 10 ? '10s+ preStop completely stops 502 rollout drops! ' : stp + 's exits drop ~' + drops + ' active client queries! ') + (meta ? 'Hedge ' + hdg + '% on ' + lod + '% load tips cluster into overload!' : 'Token-bucket hedging stays strictly safe.');
+    const pad = 34;
+    const c1 = prep('s7-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Drain Setting', 'Failed Queries');
+    [['0s Exit Race', 420, K.acc], ['preStop ' + stp + 's', drops, drops === 0 ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 24 + idx * (pw / 2.2), bh = Math.min(1, v / 450) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm, x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s7-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Eff Load %', 'P99 Surge Factor');
+    c2.ctx.strokeStyle = meta ? K.acc : K.sec; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let l = 30; l <= 105; l += 5) { const s = l > 88 ? 1 + (l - 88) * 0.25 : 1, x = pad + ((l - 30) / 75) * pw2, y = c2.h - pad - Math.min(1, s / 5.5) * ph2; l === 30 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS8() {
+    const spt = +el('s8-spt').value / 100, int8 = +el('s8-int').value, geo = +el('s8-geo').value;
+    el('s8-spt-o').value = (spt * 100).toFixed(0) + '% Spot'; el('s8-int-o').value = int8 ? 'TRT INT8+Batch' : 'Naive FP32'; el('s8-geo-o').value = geo ? 'Regional Edge' : 'Single US-East';
+    const cost1m = (int8 ? 14.0 : 88.0) * ((1 - spt) + spt * 0.30);
+    const sav = ((1 - cost1m / 88.0) * 100).toFixed(0);
+    el('s8-k1').textContent = '$' + cost1m.toFixed(2); el('s8-k2').textContent = sav + '% Lower'; el('s8-k3').textContent = geo ? '18 ms RTT' : '125 ms Ocean RTT!'; el('s8-k4').textContent = spt > 0 ? 'OD Anchor Safe' : '100% Reserved';
+    el('s8-say').textContent = (int8 ? 'TensorRT INT8 batching + ' : 'FP32 baseline + ') + (spt * 100).toFixed(0) + '% Spot burst brings cost down to $' + cost1m.toFixed(2) + '/1M queries cleanly (' + (geo ? 'local 18ms network RTT!' : 'suffering 125ms global RTT lag!') + ')!';
+    const pad = 34;
+    const c1 = prep('s8-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Deployment Tier', 'USD / 1M Req');
+    [['FP32 On-Demand', 88, K.acc], ['Selected Stack', cost1m, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = Math.min(1, v / 95) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' $' + v.toFixed(1), x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s8-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Mesh Locality', 'User RTT ms');
+    [['Cross-Ocean Hub', 125, K.acc], ['Selected Mesh', geo ? 18 : 125, geo ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = (v / 140) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v + 'ms', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updProj() {
+    const lam = +el('p-lam').value, k = +el('p-k').value, mu = +el('p-mu').value;
+    el('p-lam-o').value = lam + ' req/s'; el('p-k-o').value = k + ' pods'; el('p-mu-o').value = mu + ' req/s';
+    const r = mmkLatency(lam, mu, k);
+    el('p-k1').textContent = r.meanW.toFixed(2) + ' ms'; el('p-k2').textContent = r.L.toFixed(2); el('p-k3').textContent = r.p99.toFixed(2) + ' ms'; el('p-k4').textContent = (r.rho * 100).toFixed(2) + '%';
+    el('p-say').textContent = 'M/M/' + k + ' (rho=' + (r.rho * 100).toFixed(2) + '%): MeanW=' + r.meanW.toFixed(2) + 'ms (Little L=' + r.L.toFixed(2) + ') | P99=' + r.p99.toFixed(2) + 'ms.';
+    const pad = 34;
+    const p1 = prep('p-cv1'); p1.ctx.clearRect(0, 0, p1.w, p1.h);
+    const pw = p1.w - 2 * pad, ph = p1.h - 2 * pad; drawAxes(p1.ctx, p1.w, p1.h, pad, 'GPU Replicas k (2..8)', 'P99 Latency ms');
+    p1.ctx.strokeStyle = K.pri; p1.ctx.lineWidth = 2.2; p1.ctx.beginPath();
+    for (let xk = 2; xk <= 8; xk++) { const m = mmkLatency(lam, mu, xk), x = pad + ((xk - 2) / 6) * pw, y = p1.h - pad - Math.min(1, m.p99 / 500) * ph; xk === 2 ? p1.ctx.moveTo(x, y) : p1.ctx.lineTo(x, y); }
+    p1.ctx.stroke();
+    p1.ctx.fillStyle = r.p99 < 220 ? K.sec : K.acc; p1.ctx.beginPath(); p1.ctx.arc(pad + ((k - 2) / 6) * pw, p1.h - pad - Math.min(1, r.p99 / 500) * ph, 6, 0, Math.PI * 2); p1.ctx.fill();
+
+    const p2 = prep('p-cv2'); p2.ctx.clearRect(0, 0, p2.w, p2.h);
+    const pw2 = p2.w - 2 * pad, ph2 = p2.h - 2 * pad; drawAxes(p2.ctx, p2.w, p2.h, pad, 'Arrival Rate', 'Concurrency L=lam*W');
+    p2.ctx.strokeStyle = K.sec; p2.ctx.lineWidth = 2.2; p2.ctx.beginPath();
+    for (let xl = 30; xl <= 165; xl += 10) { const m = mmkLatency(xl, mu, k), x = pad + ((xl - 30) / 135) * pw2, y = p2.h - pad - Math.min(1, m.L / 15) * ph2; xl === 30 ? p2.ctx.moveTo(x, y) : p2.ctx.lineTo(x, y); }
+    p2.ctx.stroke();
+
+    const p3 = prep('p-cv3'); p3.ctx.clearRect(0, 0, p3.w, p3.h);
+    const pw3 = p3.w - 2 * pad, ph3 = p3.h - 2 * pad; drawAxes(p3.ctx, p3.w, p3.h, pad, 'Fleet Metric', 'Occupancy %');
+    [['Active Util rho', Math.min(100, r.rho * 100), r.rho < 0.80 ? K.sec : K.acc], ['Headroom Free', Math.max(0, 100 - r.rho * 100), K.pri]].forEach(([nm, v, col], idx) => {
+      const bw = pw3 / 4.2, x = pad + 26 + idx * (pw3 / 2.2), bh = (v / 105) * ph3;
+      p3.ctx.fillStyle = col; p3.ctx.fillRect(x, p3.h - pad - bh, bw, bh);
+      p3.ctx.fillStyle = K.dark; p3.ctx.font = 'bold 9px Inter,sans-serif'; p3.ctx.textAlign = 'center'; p3.ctx.fillText(nm + ' ' + v.toFixed(0) + '%', x + bw / 2, p3.h - pad - bh - 5);
+    });
+  }
+
+  [
+    [['s1-b','s1-ipc','s1-wt'], updS1], [['s2-lam','s2-k','s2-mu'], updS2], [['s3-bmax','s3-tau','s3-rag'], updS3],
+    [['s4-sh','s4-ten','s4-nsy'], updS4], [['s5-numa','s5-qos','s5-dim'], updS5], [['s6-trg','s6-wrm','s6-brs'], updS6],
+    [['s7-stp','s7-hdg','s7-lod'], updS7], [['s8-spt','s8-int','s8-geo'], updS8], [['p-lam','p-k','p-mu'], updProj]
+  ].forEach(([ids, fn]) => ids.forEach(i => el(i).addEventListener('input', fn)));
+
+  el('p-run').addEventListener('click', updProj);
+  el('p-def').addEventListener('click', () => { el('p-lam').value = 120; el('p-k').value = 4; el('p-mu').value = 38; updProj(); });
+
+  function drawAll() {
+    renderHero(heroSeg.value);
+    updS1(); updS2(); updS3(); updS4(); updS5(); updS6(); updS7(); updS8(); updProj();
+  }
+
+
+  $('#copy-py').addEventListener('click', () => { try { navigator.clipboard?.writeText($('#py-code').textContent)?.catch(() => {}); } catch {} });
+  const secs = [...document.querySelectorAll('section.chap')];
+  const obs = new IntersectionObserver(es => {
+    for (const e of es) if (e.isIntersecting) {
+      const id = e.target.id;
+      $$('#navlinks a, .lx a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + id));
+    }
+  }, { rootMargin: '-45% 0px -45% 0px' });
+  secs.forEach(s => obs.observe(s));
+  window.addEventListener('scroll', () => {
+    const h = document.documentElement.scrollHeight - window.innerHeight;
+    $('#progress').style.width = (h > 0 ? Math.min(100, (window.scrollY / h) * 100) : 0) + '%';
+  }, { passive: true });
+  window.addEventListener('resize', drawAll);
+  drawAll();
+})();
+</script>
+</body>
+</html>

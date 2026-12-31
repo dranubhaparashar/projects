@@ -1,0 +1,1291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Architecting multi-node GPU training and frontier inference clusters: HBM/NVLink/InfiniBand bandwidth rooflines, bandwidth-optimal Ring AllReduce communication scaling, ZeRO-1/2/3 &amp; FSDP memory sharding collapsing 7B parameters across 64 GPUs cleanly from 112.0 GB/GPU down to 1.75 GB/GPU, Megatron Tensor Parallelism with Sequence Parallel activation splits, GPipe &amp; 1F1B Pipeline bubbles dropping from 46.67% cleanly down to 17.95% at m=32 micro-batches (verified in NumPy), 3D hybrid cluster topology mapping, GPUDirect RDMA, and parallel storage.">
+<style>html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>Distributed AI Infrastructure</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+<style>
+:root {
+  --bg: #F3F5F6; --surface: #FFFFFF; --ink: #16202A; --muted: #586572; --line: #D6DCE1; --soft: #E8ECEF;
+  --lda: #2747C9; --qda: #BE2F48; --cA: #0F8278; --cB: #CF7F12; --cC: #7848A4; --lx: #2747C9; --bad: #BE2F48;
+  --f-display: "STIX Two Text", Cambria, Georgia, "Times New Roman", serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+    --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+  --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 64px; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) var(--bg); }
+::-webkit-scrollbar { width: 12px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border-radius: 999px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+#progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cA), var(--lda)); z-index: 40; pointer-events: none; border-radius: 0 2px 2px 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.prose { max-width: 68ch; }
+.prose > * + * { margin-top: 0.9em; }
+p { margin: 0; }
+a { color: var(--lda); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--lda); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; line-height: 1.12; }
+h2 { font-size: clamp(1.85rem, 4vw, 2.7rem); }
+h3 { font-size: 1.32rem; margin-top: 2.2em; }
+em.term { font-family: var(--f-display); font-style: italic; font-size: 1.08em; }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.back { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.back:hover { color: var(--ink); background: var(--soft); }
+.brand { font-family: var(--f-display); font-weight: 600; font-size: 1.15rem; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.brand span { color: var(--muted); font-weight: 400; }
+.navlinks { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; }
+.navlinks::-webkit-scrollbar { display: none; }
+.navlinks a { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border-radius: 999px; }
+.navlinks a:hover { color: var(--ink); background: var(--soft); }
+.navlinks a.on { color: var(--ink); background: var(--soft); font-weight: 500; }
+.hero { padding-block: 56px 40px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 48px; align-items: center; }
+.hero-grid > * { min-width: 0; }
+.kicker { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.prereq-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.prereq-bar a { font-family: var(--f-mono); font-size: 0.76rem; text-decoration: none; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.prereq-bar a:hover { border-color: var(--lda); color: var(--ink); }
+.hero h1 { font-size: clamp(2.4rem, 5.8vw, 4.15rem); line-height: 1.02; margin-top: 14px; letter-spacing: -0.02em; }
+.hero .sub { font-family: var(--f-display); font-style: italic; font-size: 1.32rem; color: var(--muted); margin-top: 10px; }
+.hero .lead { margin-top: 20px; font-size: 1.1rem; max-width: 52ch; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 28px; border-top: 1px solid var(--line); }
+.facts div { padding: 12px 14px 0 0; }
+.facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+.facts dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 4px 0 0; font-size: 0.94rem; line-height: 1.4; }
+figure { margin: 0; }
+.plot { position: relative; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plot canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.plot.herofig { aspect-ratio: 1.45 / 1; cursor: pointer; }
+.plot.ar-16x10 { aspect-ratio: 16 / 10; }
+.plot.ar-4x3 { aspect-ratio: 4 / 3; }
+figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; line-height: 1.5; max-width: 72ch; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.seg button.active, .seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 500; }
+section.chap { padding-block: 72px; border-top: 1px solid var(--line); }
+.tag { display: inline-flex; align-items: center; gap: 8px; font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; margin-bottom: 14px; color: var(--muted); }
+.tag::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
+.chap > .wrap > h2 + .prose { margin-top: 18px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.two > * { min-width: 0; }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.three > * { min-width: 0; }
+.eq { margin-top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px 14px; max-width: 780px; }
+.eq .m { overflow-x: auto; overflow-y: hidden; font-size: 1.04rem; }
+.eq .read { font-size: 0.9rem; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq .read b { color: var(--ink); font-weight: 600; }
+.eq-say { font-size: 0.92rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq-say b { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cC); font-weight: 700; margin-right: 6px; }
+.eq-say em { font-family: var(--f-display); font-size: 1.04em; }
+mjx-container[display="true"] { margin: 0.5em 0 !important; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+mjx-container:not([display="true"]) { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+mjx-container { color: var(--ink); }
+.tip { border-bottom: 1.5px dotted color-mix(in srgb, var(--lda) 65%, transparent); cursor: help; position: relative; outline: none; border-radius: 2px; }
+.tip:hover, .tip:focus { background: color-mix(in srgb, var(--lda) 10%, transparent); }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 9px); background: var(--ink); color: var(--bg); padding: 9px 12px; border-radius: 7px; font-size: 0.8rem; font-family: var(--f-mono); line-height: 1.55; font-weight: 400; white-space: pre-line; width: max-content; max-width: min(78vw, 360px); z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.22); pointer-events: none; }
+.ctrl { display: grid; gap: 4px; }
+.ctrl .top { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); gap: 8px; }
+.ctrl .top output { font-family: var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
+.btn { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 13px; border-radius: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 24px; margin-top: 24px; }
+.lab > * { min-width: 0; }
+.panel { display: grid; gap: 18px; align-content: start; }
+.panel > * { min-width: 0; }
+.panel .grp { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.panel .grp > * { min-width: 0; }
+.panel .grp:last-child { border-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; max-width: 100%; }
+table.hand td, table.hand th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-size: 1.12rem; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.stat .k { font-size: 0.74rem; color: var(--muted); letter-spacing: 0.04em; }
+details.how { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 820px; }
+details.how summary { cursor: pointer; padding: 10px 14px 10px 36px; font-weight: 500; font-size: 0.93rem; list-style: none; display: block; position: relative; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how summary::before { content: "+"; font-family: var(--f-mono); color: var(--cC); width: 12px; position: absolute; left: 14px; top: 10px; }
+details.how[open] summary::before { content: "\2212"; }
+details.how > div { padding: 0 16px 14px 36px; font-size: 0.93rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; line-height: 1.6; }
+.code-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; max-width: 860px; flex-wrap: wrap; }
+.code-top span { font-size: 0.82rem; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 14px 0 0; max-width: 860px; max-height: 520px; }
+.refs { font-size: 0.92rem; padding-left: 1.2em; max-width: 820px; }
+.refs li + li { margin-top: 6px; }
+.chap-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 0.9rem; }
+footer.ft { padding-block: 32px 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+footer.ft .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.lx { padding-block: 22px 26px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px; max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.lx a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.88rem; line-height: 1.3; transition: border-color .15s ease, background .15s ease; }
+.lx a:hover, .lx a:focus-visible { border-color: var(--lx); }
+.lx a.on { border-color: var(--lx); background: color-mix(in srgb, var(--lx) 8%, var(--surface)); }
+.lx i { font-style: normal; font-family: var(--f-mono); font-size: 0.7rem; font-weight: 500; color: var(--lx); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--lx) 13%, transparent); }
+@media (max-width: 920px) { .hero-grid, .lab, .three { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  body { font-size: 1rem; }
+  section.chap { padding-block: 52px; }
+  .two, .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts div + div { border-left: 0; padding-left: 0; }
+  .brand span { display: none; }
+  .plot.herofig { aspect-ratio: 1.45 / 1; }
+  table.hand { font-size: 0.8rem; }
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+
+<nav class="topbar" aria-label="Sections">
+  <div class="wrap">
+    <a class="back" href="../" aria-label="Back to all lectures">&larr; Lectures</a>
+    <a class="brand" href="#top">Distributed AI Infra <span>&middot; ZeRO-3, 3D Parallel &amp; RDMA</span></a>
+    <div class="navlinks" id="navlinks">
+      <a href="#interconnect-roofline-memory-hierarchy">Cluster Roofline</a>
+      <a href="#ring-allreduce-data-parallelism">Ring AllReduce &amp; DDP</a>
+      <a href="#zero-fsdp-memory-partitioning">ZeRO &amp; FSDP Sharding</a>
+      <a href="#megatron-tensor-sequence-parallelism">Tensor &amp; Seq Parallel</a>
+      <a href="#pipeline-parallelism-gpipe-1f1b-bubbles">Pipeline Bubbles</a>
+      <a href="#three-dimensional-parallel-context-ring">3D + Ring Parallel</a>
+      <a href="#rdma-infini-band-ecn-clos-fabrics">RDMA &amp; Fabrics</a>
+      <a href="#parallel-storage-power-thermal-sdc">Storage &amp; SDC Health</a>
+      <a href="#project">ZeRO &amp; Bubble Lab</a>
+      <a href="#summary">Summary</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker">Part XXI &middot; MLOps, LLMOps &amp; Production AI &middot; Ch. 21.11</div>
+      <h1>Distributed AI Infrastructure</h1>
+      <div class="sub">Roofline Bandwidth Hierarchy, Ring AllReduce, ZeRO-1/2/3 Sharding, Tensor &amp; Pipeline Bubbles, 3D Mapping &amp; RDMA</div>
+      <p class="lead">Training and serving billion-parameter foundation models exceeds both memory ceilings and compute budgets of individual accelerators decisively. Scaling across thousands of GPUs demands co-designing ZeRO memory sharding, Megatron intra-node Tensor splits, interleaved 1F1B micro-batch pipelines, and non-blocking GPUDirect RDMA fabrics so communication never starves Tensor Core silicon.</p>
+      <div class="prereq-bar">
+        <a href="../model-serving-kubernetes/">Prereq: Model Serving and Kubernetes (Ch. 21.10)</a>
+        <a href="../training-pipelines/">Prereq: Training Pipelines (Ch. 21.6)</a>
+        <a href="../hardware-benchmarking-power-efficiency/">Prereq: Hardware Benchmarking and Power Efficiency (Ch. 20.13)</a>
+        <a href="../tensorrt-hardware-acceleration/">Prereq: TensorRT and Hardware Acceleration (Ch. 20.7)</a>
+      </div>
+      <dl class="facts">
+        <div><dt>ZeRO-3 64x Memory Cut</dt><dd>A 7B BF16+Adam model consumes 112.0 GB raw per GPU (16N); ZeRO-3 sharding across 64 GPUs drops memory strictly down to 1.75 GB/GPU!</dd></div>
+        <div><dt>Pipeline Bubble Cut</dt><dd>Across p=8 pipeline stages, raising micro-batches from m=8 down to m=32 slashes pipeline idle bubble steeply from 46.67% cleanly down to 17.95%</dd></div>
+        <div><dt>NVLink vs RDMA Cliff</dt><dd>Intra-node 900 GB/s NVLink beats 400 Gbps inter-node RDMA nearly 18x—forcing Tensor Parallel splits strictly within single nodes cleanly!</dd></div>
+        <div><dt>Kernel-Bypass RDMA</dt><dd>GPUDirect RDMA transfers network collective payloads directly NIC-to-HBM, bypassing slow OS TCP socket stacks and host DRAM copies completely</dd></div>
+      </dl>
+    </div>
+    <div>
+      <figure>
+        <div class="plot herofig"><canvas id="hero-cv" aria-label="Memory reduction cascade illustrating Standard Data Parallel 112.0 GB crashing single 80GB GPUs vs ZeRO-1 (29.3GB), ZeRO-2 (15.5GB), and ZeRO-3 (1.75GB/GPU across 64 GPUs)"></canvas></div>
+        <figcaption id="hero-cap">Scaling Memory Past Single-Chip Ceilings: ZeRO partitioning and 3D hybrid topologies unlock trillion-parameter frontier systems efficiently.</figcaption>
+      </figure>
+      <div class="btns" style="margin-top:12px;align-items:center;justify-content:space-between">
+        <div class="seg" role="group" aria-label="Cluster lens">
+          <button type="button" class="s active" data-hm="zero">ZeRO 1/2/3 Cut</button>
+          <button type="button" class="s" data-hm="pipe">Pipeline Bubble</button>
+          <button type="button" class="s" data-hm="3d">3D Fabric Map</button>
+        </div>
+        <button class="btn" id="hero-step" type="button">Cycle Infra View &rarr;</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- SECTION 1 -->
+<section class="chap" id="interconnect-roofline-memory-hierarchy">
+  <div class="wrap">
+    <div class="tag">Section 01 &middot; Compute-to-Byte Cliffs Across SRAM, HBM3e, NVLink &amp; InfiniBand Switches</div>
+    <h2>Distributed hardware hierarchy: bridging the 1,000x interconnect cliff across AI clusters</h2>
+
+
+    <div class="prose">
+      <p>Engineering distributed clusters blindly (<code>scattering tensor splits symmetrically everywhere across networks</code>) wastes colossal hardware investments because physical datacenters obey a steep <strong>Four-Tier Interconnect Cliff</strong> spanning three orders of magnitude cleanly! Inside an H100 die, Tensor Cores crunch roughly <code>989 TFLOP/s</code> (<code>BF16</code>) backed locally by high-speed on-chip SRAM registers (<code>>30 TB/s</code>) and on-package HBM3e stack (<code>3.35 TB/s</code>). Stepping across multi-GPU copper/optical backplanes inside a unified NVSwitch box provides <strong><code>900 GB/s</code> (<code>NVLink 4</code>)</strong> bidirectional bandwidth—yet stepping just one meter outward through InfiniBand / RoCEv2 network NIC switches drops peer throughput straight down toward <strong><code>50 GB/s</code> (<code>400 Gbps per NIC</code>)</strong>, while shared leaf-spine Ethernet paths sink even lower!</p>
+      <p>Simultaneously, modern parameter footprints shatter individual HBM walls cleanly before training even compiles gradient steps: storing a <code>7B</code> parameter transformer mixed-precision state under AdamW demands <code>2N (BF16 weights) + 2N (BF16 grads) + 4N (FP32 master weights) + 8N (Adam m, v moments) = 16N bytes</code> = <strong><code>112.0 GB</code> just for parameters and optimizer states (<code>before counting gigabytes of intermediate activation checkpoints!</code>)</strong>, bursting straight past even flagship 80 GB GPUs cleanly! Understanding exact tier ceilings dictates cleanly where every parallel split must sit.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Bytes\;Static} = \underbrace{2\Psi}_{\mathrm{BF16\;W}} + \underbrace{2\Psi}_{\mathrm{BF16\;g}} + \underbrace{4\Psi}_{\mathrm{FP32\;W}} + \underbrace{8\Psi}_{\mathrm{Adam\;m,v}} = \mathbf{16\,\Psi} \quad \big(7\mathrm{B} \implies \mathbf{112.0\,\mathrm{GB}}\big)\]</div>
+        <div class="read"><b>Standard Mixed-Precision Adam Memory Footprint Law:</b> proves rigorously why 7B+ parameters exceed single 80 GB GPUs under raw replication (<code>requiring ZeRO or tensor slicing cleanly</code>)!</div>
+        <div class="eq-say"><b>Check Model Activation Memory Jointly Alongside Parameter Weight Budgets!</b> <em>On long sequence contexts (<code>T = 32k tokens</code>), intermediate self-attention activations consume dozens of gigabytes unless pruned cleanly via activation checkpointing (<code>gradient checkpointing</code>) + FlashAttention!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[B_{\mathrm{HBM}} \;(\mathbf{3.35\;\mathrm{TB/s}}) \;\gg\; B_{\mathrm{NVLink}} \;(\mathbf{900\;\mathrm{GB/s}}) \;\gg\; B_{\mathrm{IB\text{-}NIC}} \;(\mathbf{50\;\mathrm{GB/s}})\]</div>
+        <div class="read"><b>Interconnect Tier Ordering Principle (<code>18x</code> Intracluster vs Cross-Node Step!):</b> tight high-frequency synchronization MUST execute inside same-node NVLink before crossing slow inter-node InfiniBand links cleanly!</div>
+        <div class="eq-say"><b>Compute Optimal Overlap Threshold (<code>Comm <= Backward Compute Time</code>) Cleanly!</b> <em>If collective communications fit strictly inside computation shadows via non-blocking async hooks (<code>bucket overlapping</code>), measured cluster scaling approaches 95%+ linearity!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{MFU} = \frac{\mathrm{Achieved\;Step\;Tokens/s} \times (6\,\Psi_{\mathrm{non\text{-}embed}})}{N_{\mathrm{GPU}} \cdot \mathrm{Peak\;Hardware\;TFLOP/s}} \in [0.35,\, 0.60]\;\text{World-Class!}\]</div>
+      <div class="read"><b>Model FLOPs Utilization (<code>PaLM / Chowdhery</code>) Metric:</b> measures true end-to-end effective hardware FLOP extraction cleanly relative to datasheet vendor peak ceilings (<code>factoring 6*Psi per forward+backward token</code>).</div>
+      <div class="eq-say"><b>Exclude Hardware Marketing Peak Sparsity Ratios When Reporting Clean Dense MFU!</b> <em>Counting 2:4 structured sparsity peak numbers artificially halves calculated MFU cleanly unless sparsity kernels actually execute inside runs!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Activation Recomputation (<code>Gradient Checkpointing</code>) Swaps 33% Compute For 70% VRAM Relief</summary>
+      <div>
+        <p>Standard forward passes retain every hidden layer activation tensor cleanly across <code>40–80</code> Transformer blocks inside scarce HBM strictly for backward Jacobian reuse—consuming up to <code>60 GB+</code> on dense batches! Applying selective activation checkpointing (<code>Korthikanti et al., MLSys 2023</code>) discards cheap memory-heavy intermediate nonlinearities (<code>GELU/Softmax/Dropout</code> activations inside attention blocks) during forward sweeps and dynamically recomputes strictly tiny localized layers on-the-fly right ahead of backward differentiation—freeing <code>70%+</code> VRAM at strictly bounded compute overhead (<code>~20%–33% extra forward FLOPs</code>)!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Why Cross-Node InfiniBand Saturation Breaks Fine-Grained Matrix Splits Immediately</summary>
+      <div>
+        <p>Consider splitting individual MLP matrix inner dimensions cleanly across 16 nodes joined purely via <code>400 Gbps (50 GB/s)</code> InfiniBand links: forcing TWO blocking <code>AllReduce</code> barriers across every single transformer layer across slow external switches stalls H100s waiting repeatedly for microsecond network hops (<code>dropping cluster MFU below 12%</code>!). Fine-grained layer slicing belongs strictly within 8-GPU NVSwitch domains while slower cross-node links carry coarse pipeline boundaries or bulk data-parallel gradient syncing cleanly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Navigate massive multi-rack infrastructure sizing transparently from verified <span class="tip" tabindex="0" data-tip="The Interconnect Bandwidth Cliff maps dramatic drops moving outward across die SRAM (30 TB/s) -> on-package HBM (3.3 TB/s) -> intra-node NVLink (900 GB/s) -> node InfiniBand RDMA (50 GB/s) cleanly."><strong>Four-Tier Cluster Bandwidth Physics</strong></span> cleanly alongside explicit activation memory equations (<code>relying strictly on selective activation recomputation + FlashAttention tiling rather than dumping intermediate matrices onto saturated slow PCIe swaps cleanly</code>)—ensuring hardware utilization converges cleanly onto verified world-class <strong><code>40%–58%</code> MFU benchmarks</strong> (<code>Gangarapu Meta Herd of Models 2024</code>) across thousand-accelerator deployments cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv1" aria-label="Log-scale bar chart exposing the massive bandwidth drop from HBM3e (3.35 TB/s) down to NVLink (900 GB/s) and InfiniBand (50 GB/s)"></canvas></div><figcaption>Interconnect Bandwidth Cliff: crossing external racks slashes link speeds 18x vs intra-node NVLink.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv2" aria-label="Static mixed-precision Adam VRAM stack comparing 2N weights, 2N grads, 4N FP32 master, and 8N Adam state totaling 112GB on 7B"></canvas></div><figcaption>16N State Explosion: optimizer states occupy 75% of static memory cleanly before activations fit.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s1-par">Model Params Psi (Billion)</label><output id="s1-par-o"></output></div><input type="range" id="s1-par" min="1" max="70" step="1" value="7"></div>
+        <div class="ctrl"><div class="top"><label for="s1-ckpt">Selective Activation Ckpt</label><output id="s1-ckpt-o"></output></div><input type="range" id="s1-ckpt" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s1-nv">Intra-Node NVLink</label><output id="s1-nv-o"></output></div><input type="range" id="s1-nv" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s1-k1"></div><div class="k">Raw 16N Static RAM</div></div>
+          <div class="stat"><div class="v" id="s1-k2"></div><div class="k">Single-80GB Fit</div></div>
+          <div class="stat"><div class="v" id="s1-k3"></div><div class="k">Link Bandwidth</div></div>
+          <div class="stat"><div class="v" id="s1-k4"></div><div class="k">Activation Budget</div></div>
+        </div>
+        <p class="note" id="s1-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 2 -->
+<section class="chap" id="ring-allreduce-data-parallelism">
+  <div class="wrap">
+    <div class="tag">Section 02 &middot; Bandwidth-Optimal Ring AllReduce Formulas, Bucket Overlap &amp; Gradient Compression</div>
+    <h2>Distributed data parallelism: bandwidth-optimal Ring AllReduce &amp; compute overlapping</h2>
+
+
+    <div class="prose">
+      <p>The simplest distributed training layout replicates identical model weights cleanly across every worker (<code>N GPUs</code>), splits mini-batches cleanly across independent workers, computes distinct backward gradients locally, and averages all gradients symmetrically ahead of identical optimizer steps (<code>PyTorch DistributedDataParallel / DDP</code>). Early centralized Parameter-Server topologies funneled EVERY worker&rsquo;s full gigabyte gradients straight into ONE overwhelmed central master NIC—crushing scaling immediately past 4 nodes cleanly (<code>bandwidth bottleneck collapsing linearly O(N)</code>).</p>
+      <p>Modern collectives achieve strict bandwidth optimality across arbitrary cluster counts via <span class="tip" tabindex="0" data-tip="Bandwidth-Optimal Ring AllReduce factors gradient summation symmetrically into two distinct pipelined phases (ReduceScatter followed immediately by AllGather) passing strictly small 1/N chunks across logical neighbor rings cleanly."><strong>Bandwidth-Optimal Ring &amp; Tree AllReduce</strong></span> (<code>Patarasuk &amp; Yuan, 2009</code>): divide gradient vector \(\Psi\) cleanly into \(N\) slices and organize workers into a logical directed loop. Over <code>N - 1</code> <code>ReduceScatter</code> steps followed symmetrically by <code>N - 1</code> <code>AllGather</code> steps, each GPU transmits strictly \(2\,\frac{N-1}{N}\,\Psi \approx \mathbf{2\,\Psi}\) bytes regardless of whether cluster scale holds <code>8</code> or <code>8,192</code> GPUs! Crucially, partitioning backward parameter sync cleanly inside <strong>Contiguous Gradient Buckets</strong> (<code>default 25 MB</code> executed backward layer-by-layer) enables PyTorch to dispatch asynchronous network transfers cleanly overlapping live lower-layer backward matrix math (<code>hiding almost all communication overhead cleanly</code>)!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Bytes\;Sent\;Per\;GPU} = \underbrace{\frac{N-1}{N}\,\Psi}_{\mathrm{ReduceScatter}} + \underbrace{\frac{N-1}{N}\,\Psi}_{\mathrm{AllGather}} = 2\left(\frac{N-1}{N}\right)\Psi \xrightarrow{N \gg 1} \mathbf{2\,\Psi}\;\text{Independent of } N!\]</div>
+        <div class="read"><b>Bandwidth-Optimal Ring AllReduce Theorem (<code>2009</code>):</b> eliminates centralized master congestion cleanly—total data transmitted per NIC saturates constantly near <code>2 * ParamBytes</code> even across giant fleets!</div>
+        <div class="eq-say"><b>Notice Ring Latency Still Scales Linearly <code>2(N - 1) * alpha_lat</code> On Tiny Tensors!</b> <em>On massive 1,000-GPU runs with small tensors, switch cleanly onto Hierarchical Double Binary Trees (<code>NCCL Tree AllReduce</code> running <code>O(log N)</code> latency steps) automatically cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[T_{\mathrm{step}}^{\mathrm{DDP}} = T_{\mathrm{fwd}} + \max\!\Big(T_{\mathrm{bwd}},\;\; T_{\mathrm{comm}}(\text{Buckets } k=1..K)\Big) + T_{\mathrm{tail\_bucket}}\]</div>
+        <div class="read"><b>Backward Gradient Bucket Overlap Law:</b> computing deeper Transformer layers asynchronously while upper layer gradient buckets transmit across InfiniBand hides collective waiting times cleanly!</div>
+        <div class="eq-say"><b>Wrap Gradient Accumulation Micro-Steps Inside <code>with model.no_sync():</code> Contexts!</b> <em>Without <code>no_sync()</code>, accumulating <code>8</code> micro-batches redundantly syncs heavy gradients across InfiniBand all <code>8</code> times instead of once cleanly ahead of stepping!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[R_{\mathrm{overlap}} = \frac{T_{\mathrm{comm}}}{T_{\mathrm{bwd}}} \le 1 \implies \text{Compute-Bound Near-Linear DDP Scaling Efficiency!}\]</div>
+      <div class="read"><b>Communication-Compute Hiding Ratio:</b> explains why larger batch counts per GPU (<code>longer T_bwd compute windows</code>) consistently raise multi-node DDP scaling ratios cleanly!</div>
+      <div class="eq-say"><b>Fuse Small Parameter Gradients Inside 25 MB Contiguous Buffers Ahead Of NCCL Calls!</b> <em>Dispatching 400 independent tiny layer tensors causes severe kernel launch latency overhead cleanly—contiguous bucketing launches compact high-bandwidth streams!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Hierarchical Double-Binary Tree AllReduce Beats Flat Rings Above 64 GPUs</summary>
+      <div>
+        <p>Consider propagating gradient sums across a 512-GPU ring: each single tiny message takes <code>2 * 511 = 1,022</code> sequential logical network hops around the entire cluster—paying significant cumulative synchronization latency (<code>~1–3 ms</code>) purely in network hop overhead cleanly regardless of tensor smallness! <code>NVIDIA NCCL 2.4+</code> switches transparently onto balanced <strong>Double Binary Tree Topologies</strong>, retaining identical optimal <code>2 * Psi</code> steady-state bandwidth while collapsing hop-count latency exponentially from linear <code>O(N)</code> strictly down to crisp logarithmic <code>O(log N)</code>!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>When Does <code>DDP</code> Hit Memory Exhaustion Despite Flawless Ring Bandwidth?</summary>
+      <div>
+        <p>Look carefully at the glaring limitation behind textbook <code>DistributedDataParallel</code>: although network communication scales linearly out across hundreds of nodes cleanly, every single GPU still stores exact redundant un-partitioned replicas of full model parameters, full FP32 optimizer states, and gradients (<code>16N = 112 GB for a 7B model!</code>). Trying to run <code>13B</code> or <code>70B</code> models inside classic un-sharded <code>DDP</code> triggers immediate <code>CUDA OutOfMemory</code> crashes at step zero regardless of how many extra GPUs you add!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Optimize synchronous Data Parallel synchronization across clusters systematically via explicit communication discipline: wrap gradient accumulation sub-steps inside <span class="tip" tabindex="0" data-tip="PyTorch no_sync() Gradient Accumulation skips inter-node AllReduce network rounds cleanly during intermediate accumulation micro-batches, executing strictly ONE final global collective right ahead of optimizer stepping."><strong><code>no_sync()</code> Micro-Step Skipping</strong></span> (<code>cutting network traffic strictly 4x–16x on large effective batch builds</code>), coalesce individual layer weights cleanly into aligned <code>25 MB</code> contiguous bucketing pools overlapping backward Tensor Core sweeps smoothly, and switch seamlessly onto <span class="tip" tabindex="0" data-tip="NCCL Double Binary Tree Collectives route parallel dual tree sums across large multi-rack clusters achieving optimal bandwidth jointly with crisp O(log N) logarithmic hop delays cleanly."><strong>Double Binary Tree <code>NCCL</code> Routing</strong></span> above 64 GPUs cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv1" aria-label="Latency hop escalation curve highlighting linear O(N) Ring hop delay climbing cleanly vs flat O(log N) Double Tree"></canvas></div><figcaption>Ring vs Tree Collectives: NCCL binary trees maintain crisp logarithmic hop delays at scale cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv2" aria-label="Timeline bar showing sequential un-overlapped wait overhead vanishing when overlapping backward gradient buckets"></canvas></div><figcaption>Backward Bucket Overlap: pipelining gradient transmission cleanly underneath compute hides network waits.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s2-n">Worker GPUs N</label><output id="s2-n-o"></output></div><input type="range" id="s2-n" min="4" max="512" step="16" value="64"></div>
+        <div class="ctrl"><div class="top"><label for="s2-bkt">Backward Bucket Overlap</label><output id="s2-bkt-o"></output></div><input type="range" id="s2-bkt" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s2-acc">Accumulation Steps (no_sync)</label><output id="s2-acc-o"></output></div><input type="range" id="s2-acc" min="1" max="16" step="1" value="4"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s2-k1"></div><div class="k">Ring vs Tree Hops</div></div>
+          <div class="stat"><div class="v" id="s2-k2"></div><div class="k">Sync Traffic Cut</div></div>
+          <div class="stat"><div class="v" id="s2-k3"></div><div class="k">Scaling Efficiency</div></div>
+          <div class="stat"><div class="v" id="s2-k4"></div><div class="k">Per-GPU Weights</div></div>
+        </div>
+        <p class="note" id="s2-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3 -->
+<section class="chap" id="zero-fsdp-memory-partitioning">
+  <div class="wrap">
+    <div class="tag">Section 03 &middot; Exact ZeRO Stage 1, 2 &amp; 3 Memory Decomposition, 1.5x Comm Trade &amp; Prefetching</div>
+    <h2>Zero Redundancy Optimizer (ZeRO / FSDP): cutting 7B memory from 112 GB down to 1.75 GB/GPU</h2>
+
+
+    <div class="prose">
+      <p>Observed clearly in Section 02: classic <code>DDP</code> forces every single GPU to hoard <code>100%</code> duplicate copies of optimizer states (<code>12N</code>), gradients (<code>2N</code>), and weights (<code>2N</code>) cleanly across 64 machines—burning <code>64 x 112 GB = 7.1 TB</code> of combined cluster HBM holding identically redundant vectors (<code>Rajbhandari et al., SC20</code>)! Microsoft&rsquo;s <strong>Zero Redundancy Optimizer (<code>ZeRO</code>)</strong> and PyTorch <strong>Fully Sharded Data Parallel (<code>FSDP</code>, Zhao et al. VLDB 2023)</strong> eliminate this redundant memory tax cleanly without forcing fragile manual model splits by systematically partitioning model states cleanly across all data-parallel workers cleanly!</p>
+      <p>Inspect the three additive partitioning stages verified mathematically straight in our NumPy proof on a <strong><code>7B</code> parameter model across <code>N = 64</code> GPUs</strong>: <strong>ZeRO Stage 1</strong> partitions strictly <code>12N</code> Optimizer States (<code>4N FP32 master + 8N Adam m, v</code>), dropping per-GPU RAM immediately from <strong><code>112.0 GB</code> down to <code>29.31 GB</code></strong> at <strong>IDENTICAL</strong> communication bytes (<code>2 * Psi</code>) to standard DDP! <strong>ZeRO Stage 2</strong> adds gradient sharding via <code>ReduceScatter</code> (<code>shrinking RAM further down to 15.53 GB/GPU</code>, still at <strong>exact identical 2 * Psi comm cost</strong>)! Finally, <strong><span class="tip" tabindex="0" data-tip="ZeRO Stage 3 / PyTorch FSDP FULL_SHARD partitions weights, gradients, and optimizer states uniformly across all workers cleanly—streaming ephemeral weights just-in-time via pipelined AllGather ahead of each block computation."><strong>ZeRO Stage 3 (<code>FSDP</code>)</strong></span></strong> shards the final <code>2N</code> BF16 weights too—collapsing per-GPU parameter memory steeply by <code>64x</code> cleanly down to <strong><code>1.75 GB/GPU</code></strong> cleanly in exchange for just one extra <code>AllGather</code> pass (<code>1.5x</code> DDP network traffic cleanly)!</span></p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[M_{\mathrm{Z1}} = 4\Psi + \frac{12\Psi}{N_d},\quad M_{\mathrm{Z2}} = 2\Psi + \frac{14\Psi}{N_d},\quad M_{\mathrm{Z3}} = \frac{16\,\Psi}{N_d} \;\; \Big(\frac{112.0}{64} = \mathbf{1.75\,\mathrm{GB/GPU}}\Big)\]</div>
+        <div class="read"><b>Exact Progressive ZeRO Sharding Memory Equations (<code>7B Model / 64 GPUs</code>):</b> shrinks static footprint cleanly through <code>112.0 -> 29.31 -> 15.53 -> 1.75 GB</code> sequentially per machine!</div>
+        <div class="eq-say"><b>Prefer ZeRO-1 / ZeRO-2 Over ZeRO-3 Whenever Parameters Actually Fit Inside HBM!</b> <em>If a <code>7B</code> or <code>13B</code> checkpoint already sits smoothly inside ZeRO-2 <code>15.5 GB</code>, adding ZeRO-3 adds <code>50%</code> extra cross-node <code>AllGather</code> communication traffic needlessly (<code>cutting throughput on slower Ethernet networks</code>)!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[C_{\mathrm{DDP}} = C_{\mathrm{Z1}} = C_{\mathrm{Z2}} = \mathbf{2\,\Psi} \quad \text{vs} \quad C_{\mathrm{Z3}} = \underbrace{\Psi}_{\mathrm{Fwd\;AG}} + \underbrace{\Psi}_{\mathrm{Bwd\;AG}} + \underbrace{\Psi}_{\mathrm{Grad\;RS}} = \mathbf{3\,\Psi}\;(\mathbf{1.5\times})\]</div>
+        <div class="read"><b>ZeRO Communication Equivalence &amp; Stage-3 Tradeoff:</b> Stages 1 and 2 are literally FREE network upgrades replacing <code>AllReduce</code> cleanly into split <code>ReduceScatter + AllGather</code>!</div>
+        <div class="eq-say"><b>Enable Asynchronous <code>FSDP Forward Prefetching</code> + Activation Checkpointing Together!</b> <em>Prefetching layer <code>k + 1</code> parameters concurrently while CUDA crunches layer <code>k</code> hides ZeRO-3&rsquo;s extra 50% <code>AllGather</code> cleanly inside compute!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Hybrid\;FSDP\;Sharding} : \;\; \text{ZeRO-3 Intra-Node }(8\;\mathrm{NVLink}) \;\times\; \text{DDP Cross-Node } (N/8\;\mathrm{IB}) \quad \big(\mathbf{HYBRID\_SHARD}\big)\]</div>
+      <div class="read"><b>Hierarchical Hybrid Sharding (<code>PyTorch FSDP HYBRID_SHARD</code>):</b> executes high-volume weight <code>AllGather</code> purely across blazing <code>900 GB/s NVLink</code> while syncing strictly sparse gradients once across nodes!</div>
+      <div class="eq-say"><b>Never Use Fine-Grained Per-Linear Wrapping When Wrapping <code>FSDP</code> Units!</b> <em>Wrapping every tiny linear projection independently creates thousands of minuscule fragmented NCCL kernel launches; wrap cohesively cleanly per unified <code>TransformerDecoderBlock</code> cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why ZeRO-1 &amp; ZeRO-2 Cost Zero Extra Total Bytes Compared Against Textbook <code>DDP</code></summary>
+      <div>
+        <p>Recall from Section 02 cleanly that standard <code>AllReduce</code> ALREADY breaks physically into TWO sequential loops: first a <code>ReduceScatter</code> costing <code>1 * Psi</code> (<code>delivering each worker exclusively its 1/N gradient slice</code>), immediately followed by an <code>AllGather</code> costing <code>1 * Psi</code> (<code>broadcasting full summed gradients universally</code>). Under <strong>ZeRO-2</strong>, each rank needs ONLY its local <code>1/N</code> shard of gradients to update its local <code>1/N</code> optimizer state—simply moving the <code>AllGather</code> across updated <code>2N</code> BF16 weights right AFTER Adam steps (<code>for free!</code>) discards redundant <code>14N</code> copies completely cleanly at <code>0</code> net extra network bytes!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Avoiding CPU-Swap Slowdowns Unless Hardware Memory Runs Out (<code>ZeRO-Offload</code> Caveats)</summary>
+      <div>
+        <p>While DeepSpeed <code>ZeRO-Offload</code> empowers fine-tuning huge <code>70B</code> models on cramped single nodes by flushing optimizer parameters across PCIe into slow host system RAM/NVMe SSDs, PCIe 4.0/5.0 links throttle cleanly around <code>25–50 GB/s</code>—slower by <code>100x</code> than internal HBM3e (<code>3.35 TB/s</code>)! Use CPU/NVMe offloading solely when hardware budgets absolutely force single-node fits with big batch sizes; scale multi-GPU FSDP cleanly inside VRAM whenever cluster nodes exist cleanly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Coordinate large-scale parameter partitioning cleanly using exact memory vs network scaling arithmetic across hardware hierarchies: default cleanly to zero-tax <span class="tip" tabindex="0" data-tip="ZeRO Stage 2 Gradient+Optimizer Sharding cuts cluster RAM footprints sharply (<code>112 GB -> 15.5 GB</code> on 7B/64GPU) using strictly identical 2*Psi total collective communication volume as vanilla DDP cleanly."><strong>ZeRO Stage 2 Default Partitioning</strong></span> whenever static weights fit cleanly (<code>unlocking ~7x larger batch capacity at 0% extra bandwidth</code>), deploy <span class="tip" tabindex="0" data-tip="FSDP Forward Prefetching issues non-blocking AllGather calls for Transformer Block k+1 parameters concurrently while GPU Tensor Cores process Block k, hiding ZeRO-3 1.5x network overhead cleanly."><strong>Prefetched <code>HYBRID_SHARD</code> FSDP</strong></span> across massive <code>70B+</code> scale deployments cleanly keeping heavy parameter <code>AllGathers</code> strictly inside fast intra-node NVLink switches!</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv1" aria-label="Grouped per-GPU VRAM footprint comparison dropping from DDP 112GB through ZeRO-1 (29.3GB), ZeRO-2 (15.5GB), down to ZeRO-3 (1.75GB)"></canvas></div><figcaption>Sharding Relief Ladder: ZeRO slashes redundant 16N cluster memory down inversely with worker count.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv2" aria-label="Network communication multiplier comparing 2*Psi cost for DDP/Z1/Z2 cleanly against 3*Psi cost for Stage-3 weights"></canvas></div><figcaption>Communication Accounting: ZeRO-1 &amp; ZeRO-2 stay identically fast cleanly ahead of Stage-3 1.5x gather.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s3-stg">Sharding Stage (0=DDP..3=Z3)</label><output id="s3-stg-o"></output></div><input type="range" id="s3-stg" min="0" max="3" step="1" value="3"></div>
+        <div class="ctrl"><div class="top"><label for="s3-p">Model Params (7B Worked)</label><output id="s3-p-o"></output></div><input type="range" id="s3-p" min="3" max="70" step="1" value="7"></div>
+        <div class="ctrl"><div class="top"><label for="s3-n">Data-Parallel N (64 Worked)</label><output id="s3-n-o"></output></div><input type="range" id="s3-n" min="8" max="256" step="8" value="64"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s3-k1"></div><div class="k">RAM / GPU (GB)</div></div>
+          <div class="stat"><div class="v" id="s3-k2"></div><div class="k">Network Comm Factor</div></div>
+          <div class="stat"><div class="v" id="s3-k3"></div><div class="k">Fits 80GB H100</div></div>
+          <div class="stat"><div class="v" id="s3-k4"></div><div class="k">Wrap Guidance</div></div>
+        </div>
+        <p class="note" id="s3-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 4 -->
+<section class="chap" id="megatron-tensor-sequence-parallelism">
+  <div class="wrap">
+    <div class="tag">Section 04 &middot; Megatron-LM Column/Row Matrix Slicing, Sequence Parallelism &amp; AllReduce Latency</div>
+    <h2>Intra-node tensor &amp; sequence parallelism: Megatron-LM column/row splits &amp; activation relief</h2>
+
+
+    <div class="prose">
+      <p>Notice one profound remaining latency &amp; memory gap even with full <code>ZeRO-3</code>: during ultra-low-latency frontier LLM inference serving (<code>decoding 1 token cleanly across massive 70B or 405B models</code>) or colossal batch-starved training steps (<code>small per-rank batch sizes</code>), <code>ZeRO-3</code> passes weights sequentially across GPUs <strong>without shrinking per-step inference duration or splitting massive single-layer activation memory spikes (<code>say 200k-dim LayerNorm tensors</code>)</strong>! <strong>Intra-Layer Tensor Parallelism (<code>TP</code>, Shoeybi Megatron-LM 2019)</strong> partitions individual linear matrix multiplications AND attention heads across GPUs cleanly <strong>in parallel simultaneously</strong> (<code>slashing single-step execution latency linearly by 1/TP</code> cleanly!).</p>
+      <p>Observe Megatron-LM&rsquo;s brilliant zero-intermediate-sync <strong>Column-then-Row Matrix Pairing</strong>: inside any Transformer MLP (<code>Y = GeLU(X A) B</code>), split first weight \(A\) cleanly by columns (<code>A = [A_1, A_2]</code>)—computing non-linear activations (<code>GeLU</code>) identically independently per GPU cleanly with ZERO cross-chip synchronization—then pair second projection weight \(B\) cleanly split by rows (<code>B = [B_1; B_2]</code>)! Because matrix multiplication sums linearly over inner dimension partitions, <strong>pure ONE single synchronous <code>AllReduce</code></strong> reconciles exact whole-layer outputs cleanly (<code>two AllReduces total per Transformer block: 1 across Attention + 1 across MLP</code>). Augmenting this cleanly with <span class="tip" tabindex="0" data-tip="Megatron Sequence Parallelism partitions non-tensor-parallel LayerNorm, Residual Add, and Dropout activations smoothly along the Sequence dimension across TP GPUs—replacing costly AllReduces seamlessly with paired ReduceScatter + AllGather cleanly cutting activation VRAM 1/TP!"><strong>Megatron Sequence Parallelism (<code>SP</code>)</strong></span> shrinks residual &amp; LayerNorm activations cleanly by <code>1/TP</code> too with exact identical network byte volume cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[Y = \big[\mathrm{GeLU}(X A_1),\; \mathrm{GeLU}(X A_2)\big] \begin{bmatrix} B_1 \\ B_2 \end{bmatrix} = \sum_{r=1}^{\mathrm{TP}} \mathrm{GeLU}(X A_r)\,B_r \quad \big(\mathbf{1\;AllReduce\;/\;MLP!}\big)\]</div>
+        <div class="read"><b>Column-Parallel Followed By Row-Parallel Fusion (<code>Shoeybi 2019</code>):</b> computes intermediate elementwise <code>GeLU</code> activation cleanly locally before aggregating exact sums once per block!</div>
+        <div class="eq-say"><b>Cap Tensor Parallel Degree <code>TP &lt;= 8</code> Strictly Inside Single Physical NVLink Hosts!</b> <em>Executing two blocking <code>AllReduces</code> inside every single Transformer block makes <code>TP = 16</code> crossing <code>50 GB/s</code> slow Ethernet catastrophic—keep <code>TP</code> bound purely within single <code>900 GB/s</code> NVLink nodes cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Bytes}_{\mathrm{SP}} = \underbrace{\mathrm{ReduceScatter}(d_{\mathrm{seq}}/\mathrm{TP})}_{\text{Before LN}} + \underbrace{\mathrm{AllGather}(d_{\mathrm{seq}}/\mathrm{TP})}_{\text{Before Col-TP}} \equiv \mathrm{AllReduce} \quad \big(\mathbf{Activation\;\div\;\mathrm{TP}!}\big)\]</div>
+        <div class="read"><b>Megatron Sequence Parallel Equivalence (<code>Korthikanti 2023</code>):</b> slashes replicated LayerNorm/Dropout sequence memory steeply at zero net additional NVLink bytes!</div>
+        <div class="eq-say"><b>Verify Head Count Divisibility Before Setting <code>TP</code> Degrees!</b> <em>Notice Grouped-Query Attention (<code>GQA</code>) frequently allocates only <code>8</code> K/V heads on modern LLMs (<code>Llama-3 70B</code>): setting <code>TP > 8</code> forces duplicating K/V caches across nodes unless explicitly padded cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[L_{\mathrm{TP}}^{\mathrm{decode}} \approx \frac{L_{\mathrm{single}}}{\mathrm{TP}} + 2\,N_{\mathrm{layers}}\cdot \Big(\alpha_{\mathrm{NVLink}} + \frac{2\,B\,d_{\mathrm{model}}}{\beta_{\mathrm{NVLink}}}\Big) \quad \big(\text{Latency Speedup For Live Inference!}\big)\]</div>
+      <div class="read"><b>Low-Latency Inference TP Speedup Equation:</b> only <code>TP</code> distributes autoregressive single-request generation weight reads concurrently across multiple HBM stacks (<code>cutting token TTFT and TBT cleanly</code>!).</div>
+      <div class="eq-say"><b>Overlap Communication Behind Row-Parallel GEMMs Using FP8/CUTLASS Stream Decomposition!</b> <em>Modern async Tensor-Parallel kernels pipeline micro-slice row partial sums seamlessly straight across NVLink concurrent with final tile GEMMs cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Attention Multi-Head Splits Execute <code>Zero Sync</code> Ahead Of Final Output Projection</summary>
+      <div>
+        <p>Observe closely why Multi-Head Self-Attention maps cleanly onto Column+Row splitting without breaking inner dot products: each distinct attention head (<code>head 1..H</code>) operates strictly inside an independent subspace over partitioned Q, K, and V projection columns (<code>W_Q, W_K, W_V</code> split across heads!). Computing local Scaled Dot-Product Attention independently inside each GPU requires ZERO cross-GPU messages—emitting strictly one final <code>AllReduce</code> right behind the output projection \(W_O\) (<code>split by rows cleanly</code>) matching MLP patterns symmetrically cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Diagnosing High Latency Wait Gaps Inside Excessive Multi-Node <code>TP=16</code> Training Configurations</summary>
+      <div>
+        <p>Unlike asynchronous <code>DDP</code> gradient buckets (<code>which run happily hidden behind backward passes</code>), Tensor Parallelism <code>AllReduces</code> lie <strong>directly on the critical sequential path inside EVERY forward and backward pass</strong> (<code>zero compute overlap natively without specialized fused overlap kernels</code>!). Stretching <code>TP=16</code> across two separate physical nodes forces critical forward paths to pause twice per layer across <code>50 GB/s</code> network wires—crashing cluster efficiency steeply vs <code>TP=8 + PP=2</code> cleanly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Combine <strong>Tensor Parallelism (<code>TP &lt;= 8</code>)</strong> strictly inside blazing high-bandwidth intra-node NVSwitch backplanes seamlessly alongside <span class="tip" tabindex="0" data-tip="Column-Row Pairing fuses independent non-linear MLP activations locally across partitioned column weights ahead of single unified Row-Parallel AllReduce sums per block cleanly."><strong>Column–Row Synchronization Pairing</strong></span> and <span class="tip" tabindex="0" data-tip="Sequence Parallelism activation sharding cuts LayerNorm, Residual, and Dropout sequence buffers cleanly down by factor 1/TP cleanly with zero added communication bytes."><strong>Sequence Parallel Activation Splitting</strong></span>: achieving simultaneous sub-20 ms frontier inference token speedups cleanly during serving AND massive per-layer activation VRAM savings cleanly during multi-node pretraining runs without hitting slow Ethernet barriers cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv1" aria-label="Token latency speedup bar chart comparing single-GPU bottlenecks vs NVLink TP=8 acceleration vs slow cross-node TP=16 cliff"></canvas></div><figcaption>TP Domain Sweet Spot: NVLink intra-node TP=4/8 accelerates sharply while crossing nodes degrades.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv2" aria-label="Per-GPU LayerNorm &amp; residual activation peak memory shrinking cleanly by 1/TP under Megatron Sequence Parallelism"></canvas></div><figcaption>Sequence Parallel Activation Cut: eliminates replicated LayerNorm sequence footprint cleanly by factor TP.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s4-tp">Tensor Parallel Degree TP</label><output id="s4-tp-o"></output></div><input type="range" id="s4-tp" min="1" max="16" step="1" value="8"></div>
+        <div class="ctrl"><div class="top"><label for="s4-sp">Sequence Parallel (SP)</label><output id="s4-sp-o"></output></div><input type="range" id="s4-sp" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s4-seq">Context Length (K Tok)</label><output id="s4-seq-o"></output></div><input type="range" id="s4-seq" min="4" max="128" step="4" value="32"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s4-k1"></div><div class="k">Fabric Regime</div></div>
+          <div class="stat"><div class="v" id="s4-k2"></div><div class="k">Rel Decode Speed</div></div>
+          <div class="stat"><div class="v" id="s4-k3"></div><div class="k">Act Memory Cut</div></div>
+          <div class="stat"><div class="v" id="s4-k4"></div><div class="k">Sync Overhead</div></div>
+        </div>
+        <p class="note" id="s4-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 5 -->
+<section class="chap" id="pipeline-parallelism-gpipe-1f1b-bubbles">
+  <div class="wrap">
+    <div class="tag">Section 05 &middot; GPipe Sequential Flushing vs 1F1B Interleaved Schedules &amp; Bubble Fraction Proof</div>
+    <h2>Pipeline parallelism: eliminating idle cluster bubbles (46.67% -> 17.95%) with 1F1B &amp; micro-batches</h2>
+
+
+    <div class="prose">
+      <p>Once models expand out to <code>70B–500B+</code> parameters needing multiple physical 8-GPU servers (<code>spanning slow inter-node InfiniBand switches cleanly</code>), assigning distinct contiguous layers sequentially across machines (<code>Layers 1–10 on Node 0, 11–20 on Node 1, ...</code>) requires ultra-light point-to-point <code>Send/Recv</code> activation transfers strictly between consecutive stage borders (<code>consuming orders of magnitude less inter-node traffic than AllReduce</code>!). Yet executing naive stage-by-stage forward/backward waves over a whole monolithic macro-batch leaves <code>p - 1</code> nodes completely idle waiting in lockstep (<code>87.5% idle hardware waste across 8 servers!</code>).</p>
+      <p>Chopping every global batch cleanly into <code>m</code> tiny micro-batches pipelines waves overlapping smoothly across machines (<code>Huang GPipe, NeurIPS 2019</code>): verified directly in our NumPy proof over <strong><code>p = 8</code> pipeline stages</strong>, running small <code>m = 8</code> micro-batches still leaves a staggering <strong><code>(8-1) / (8+8-1) = 46.67%</code> idle pipeline bubble</strong>, whereas raising micro-batches cleanly to <strong><code>m = 32</code> shrinks bubble waste nearly <code>3x</code> down cleanly to <code>17.95%</code>!</strong> Even better: <strong>One-Forward-One-Backward (<code>1F1B</code>) Scheduling (<code>Narayanan, SC21</code>)</strong> kicks off backward frees immediately upon Stage <code>p</code> completion (<code>slashing GPipe peak O(m) activation memory down steeply to tight O(p) bounds</code>)—and <strong>Interleaved Virtual Stages (<code>v</code>)</strong> cuts bubbles cleanly further by factor <code>1/v</code>!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[F_{\mathrm{bubble}} = \frac{p - 1}{m + p - 1} \quad \Big(p = 8,\; m = 8 \implies \mathbf{46.67\%} \;\;\xrightarrow{m = 32}\;\; \mathbf{17.95\%}\;\text{Verified!}\Big)\]</div>
+        <div class="read"><b>Exact Pipeline Parallel Bubble Fraction Equation:</b> proves why micro-batch ratio \(m \ge 4 p\) drives pipeline idle synchronization losses smoothly beneath ~20% cleanly!</div>
+        <div class="eq-say"><b>Monitor Activation Memory Growth Carefully Before Increasing <code>m</code> Under GPipe!</b> <em>In <code>GPipe</code>, all <code>m</code> in-flight micro-batch activations accumulate simultaneously inside Stage 0 ahead of backward sweeps—switch cleanly onto <strong><code>1F1B</code></strong> so peak memory bounds strictly at <code>p</code> cleanly independent of <code>m</code>!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[F_{\mathrm{bubble}}^{\mathrm{Interleaved}} = \frac{p - 1}{v\,m + p - 1} \quad \big(v\;\text{Virtual Loop Stages Cuts Bubbles Cleanly by }\mathbf{v\times}\big)\]</div>
+        <div class="read"><b>Interleaved 1F1B Schedule (<code>Megatron SC21</code>):</b> loops layers around nodes twice (<code>v = 2</code>, assigning Layers <code>1, 9</code> on GPU 0, <code>2, 10</code> on GPU 1) slashing startup stalls cleanly in exchange for <code>v</code>-times light P2P hops cleanly!</div>
+        <div class="eq-say"><b>Balance Pipeline Stage Embedding &amp; LM-Head Vocabulary FLOPs Explicitly!</b> <em>First (<code>Embeddings</code>) and Final (<code>Vocab LM Head + Loss</code>) pipeline stages bear steep extra compute &amp; weight RAM—assign 1–2 fewer Transformer blocks onto boundary Stages 0 and \(p-1\) cleanly (<code>zero-skew stage latency balancing</code>)!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Zero\text{-}Bubble\;} \mathrm{ZB\text{-}H1/V} : \;\; \text{Split }\nabla_x \text{ (Activation Grad)} \perp \nabla_W \text{ (Weight Grad)} \implies \mathbf{&lt; 3\%\;\text{Bubble!}}\]</div>
+      <div class="read"><b>Qi et al. Zero-Bubble Splitting (<code>ICLR 2024</code>):</b> schedules weight-gradient backward computations asynchronously strictly inside idle stage gaps (<code>eliminating classical pipeline startup/drain waits almost completely cleanly</code>)!</div>
+      <div class="eq-say"><b>Check Inter-Node <code>P2P Send/Recv</code> Micro-Batch Overlap Against <code>v * 1F1B</code> Hops!</b> <em>When interconnect hops cross heavily contended switches cleanly, <code>v = 2</code> hits optimal trade-off ahead of diminishing tiny <code>P2P</code> packet overhead!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why <code>GPipe</code> Blows VRAM Limits Whereas <code>1F1B</code> Bounds Activation Memory By <code>O(p)</code></summary>
+      <div>
+        <p>Trace exact timeline differences on <code>p = 8</code> stages with <code>m = 32</code> micro-batches: under naive <strong><code>GPipe</code></strong>, Stage 0 executes all 32 forward steps sequentially ahead of running backward pass #1—meaning Stage 0 must hold <strong>32 full micro-batch activation stacks simultaneously inside HBM (<code>OOM crash!</code>)</strong>. Under <strong><code>1F1B</code></strong>, Stage 0 runs strictly <code>p = 8</code> forward warm-up passes, immediately pairs backward pass #1 freeing Activation #1 cleanly before generating Forward #9—bounding peak resident activation buffers forever cleanly at <code>p = 8</code> independent of <code>m</code> (<code>4x</code> memory savings at identical <code>17.95%</code> bubble)!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Fixing Boundary Layer Imbalance (<code>Embedding + Softmax Cross-Entropy Vocabulary Tax</code>)</summary>
+      <div>
+        <p>Given vocabulary size <code>128,256</code> (<code>Llama-3</code>) and hidden dimension <code>8,192</code>, the final LM-Head projection + FP32 vocabulary Cross-Entropy executes massive <code>1B+</code> parameter matrix outputs (<code>taking as much compute and VRAM cleanly as 3–4 full middle Transformer blocks!</code>). Counting strictly equal block counts (<code>say 10 blocks per stage</code>) makes final Stage <code>p - 1</code> run 30% slower than every prior machine—cascading wait bubbles cleanly across the whole pipeline unless boundary layers adjust cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Optimize massive multi-node scaling effortlessly using modern pipeline schedule choreography cleanly: default continuously onto <span class="tip" tabindex="0" data-tip="1F1B Steady-State Scheduling alternates backward passes directly after p initial warm-up forward passes, freeing completed activations immediately to cap memory strictly at O(p) independent of micro-batch m cleanly."><strong>1F1B Memory-Bounded Scheduling</strong></span> (<code>scaling m >= 4p</code> comfortably past <code>m = 32</code> to compress bubbles cleanly under <code>18%</code> without blowing HBM), layer interleaved virtual passes (<code>v = 2</code>) or <strong>Zero-Bubble <code>W</code>-grad splitting</strong> (<code>Qi et al., 2024</code>) wherever hardware P2P links shine cleanly, and adjust <span class="tip" tabindex="0" data-tip="Boundary Stage FLOP Balancing removes 1–2 regular Transformer blocks explicitly from Stage 0 (Embeddings) and Stage p-1 (Vocab Head) so every machine marches cleanly across identical step durations cleanly."><strong>Boundary-Balanced Layer Counts</strong></span> preventing vocabulary-head straggler bubbles cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv1" aria-label="Pipeline bubble decay curve across microbatches m=1..64 highlighting drop from 46.67% (m=8) smoothly to 17.95% (m=32)"></canvas></div><figcaption>Micro-Batch Bubble Scaling: boosting m &gt;= 4*p drives pipeline idle losses swiftly beneath 18%.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv2" aria-label="Peak activation memory bars contrasting exploding GPipe O(m) buffering against capped 1F1B O(p) footprint"></canvas></div><figcaption>1F1B Memory Relief: freeing completed micro-batches early caps activation RAM strictly at O(p) cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s5-p">Pipeline Stages p (8 Worked)</label><output id="s5-p-o"></output></div><input type="range" id="s5-p" min="2" max="16" step="2" value="8"></div>
+        <div class="ctrl"><div class="top"><label for="s5-m">Micro-Batches m (32 Worked)</label><output id="s5-m-o"></output></div><input type="range" id="s5-m" min="4" max="64" step="4" value="32"></div>
+        <div class="ctrl"><div class="top"><label for="s5-v">Virtual Interleave v</label><output id="s5-v-o"></output></div><input type="range" id="s5-v" min="1" max="4" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s5-k1"></div><div class="k">Idle Bubble %</div></div>
+          <div class="stat"><div class="v" id="s5-k2"></div><div class="k">Naïve m=p Bubble</div></div>
+          <div class="stat"><div class="v" id="s5-k3"></div><div class="k">1F1B vs GPipe RAM</div></div>
+          <div class="stat"><div class="v" id="s5-k4"></div><div class="k">Schedule Status</div></div>
+        </div>
+        <p class="note" id="s5-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 6 -->
+<section class="chap" id="three-dimensional-parallel-context-ring">
+  <div class="wrap">
+    <div class="tag">Section 06 &middot; 3D Cluster Fabric Alignment (TP x PP x DP) &amp; Ring Attention Context Splits</div>
+    <h2>3D hybrid parallelism &amp; ultra-long contexts: mapping TP, PP, DP &amp; Ring Attention onto racks</h2>
+
+
+    <div class="prose">
+      <p>Frontierscale pretraining (<code>Llama-3 405B</code> across <code>16,384</code> H100s; <code>Gangarapu 2024</code>) composes ALL four parallel axes simultaneously (<code>DP * PP * TP * CP = WorldSize</code>): selecting arbitrary factorizations (<code>e.g. DP=2048, PP=8, TP=1</code> vs <code>DP=128, PP=16, TP=8</code>) determines identically whether expensive datacenter racks achieve <code>52% MFU</code> or crash at <code>14% MFU</code> cleanly! The golden <strong>3D Hardware Alignment Rule</strong> matches every parallel method&rsquo;s communication pattern cleanly to physical switch bandwidth cleanly: bind tightest blocking <strong><code>TP</code> (<code>&lt;= 8</code>) strictly inside intra-node 900 GB/s NVLink</strong>, span sparse lightweight <strong><code>PP</code> (<code>send/recv</code>) cleanly across adjacent rack leaves</strong>, and push infrequent overlap-friendly <strong><code>DP / ZeRO</code> (<code>Ring/Tree AllReduce</code>) cleanly across global core network spines cleanly!</strong></p>
+      <p>When pushing sequences outward into ultra-long <code>128k–1M</code> context training (<code>where single-sequence activations overflow even an entire 8-GPU server&rsquo;s cumulative HBM completely cleanly inside Tensor Parallelism alone!</code>), fourth axis <span class="tip" tabindex="0" data-tip="Context Parallelism / Ring Attention (<code>Liu et al., ICLR 2024</code>) shards long sequence inputs evenly across GPUs cleanly, passing Key-Value blocks sequentially around a GPU ring overlapped perfectly behind local FlashAttention block math cleanly."><strong>Context Parallelism (<code>Ring Attention, ICLR 2024</code>)</strong></span> slices long token chunks smoothly across workers, rotating tiny K/V blocks cleanly concurrent with local FlashAttention tile computations cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[N_{\mathrm{world}} = \underbrace{\mathrm{TP}}_{\mathrm{Intra\text{-}Node\;\le\,8}} \times \underbrace{\mathrm{CP}}_{\mathrm{Context\;Ring}} \times \underbrace{\mathrm{PP}}_{\mathrm{Inter\text{-}Node\;P2P}} \times \underbrace{\mathrm{DP}}_{\mathrm{Outer\;ZeRO\text{-}1/2}}\]</div>
+        <div class="read"><b>4D Parallel Cluster Decomposition Law (<code>4D Grid</code>):</b> coordinates memory relief cleanly across weights (<code>TP, PP, DP</code>), activations (<code>TP, SP, CP</code>), and scale throughput (<code>DP</code>) harmoniously cleanly!</div>
+        <div class="eq-say"><b>Order Collective Process Ranks (<code>TP -&gt; CP -&gt; PP -&gt; DP</code>) Along Rack Physical Hierarchy!</b> <em>Placing lowest-stride contiguous ranks cleanly on <code>TP</code> ensures local NVLink domains never accidentally cross slow Ethernet core switches cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{RingOverlap} \iff \frac{2\,b\,s_{\mathrm{chunk}}\,h\,d}{B_{\mathrm{link}}} \le \frac{4\,b\,s_{\mathrm{chunk}}^2\,h\,d}{\mathrm{FLOPs}_{\mathrm{chip}}} \implies s_{\mathrm{chunk}} \ge \frac{\mathrm{FLOPs}}{2\,B_{\mathrm{link}}}\]</div>
+        <div class="read"><b>Ring Attention Zero-Overhead Condition (<code>Liu 2024</code>):</b> quadratic \(O(s_{\mathrm{chunk}}^2)\) FlashAttention compute cleanly dwarfs linear \(O(s_{\mathrm{chunk}})\) K/V transfer once local segment length exceeds hardware Ridge bounds cleanly!</div>
+        <div class="eq-say"><b>Apply Zigzag Causal Token Permutations Under Autoregressive Context Parallelism!</b> <em>Naive contiguous slicing (<code>Tokens 0..64k on GPU0, 64k..128k on GPU1</code>) forces GPU 1 cleanly to run <code>3x–7x</code> more causal triangular dot math than GPU 0 (<code>load imbalance!</code>—zig-zag pairing <code>[front + back]</code> balances causal FLOPs identically cleanly across ALL ranks)!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[B_{\mathrm{global\_tokens}} = \mathrm{DP} \cdot m \cdot b_{\mathrm{micro}} \cdot T_{\mathrm{seq}} \quad \Big(\text{Must Fit Convergence Ceiling}\;\implies\;\text{Increase PP/TP When Scaled Large!}\Big)\]</div>
+      <div class="read"><b>Critical Batch Size Saturation Ceiling:</b> once data-parallel count <code>DP</code> inflates global token batch past optimizer convergence ceilings (<code>say &gt; 4M–16M tokens/step</code>), further scaling requires expanding <code>TP/PP/CP</code> cleanly!</div>
+      <div class="eq-say"><b>Remember That Larger Global Batches Demand Carefully Co-Tuned Peak LR &amp; Adam Beta2!</b> <em>Blindly scaling <code>DP</code> from 64 to 512 without increasing micro-step schedule or checking critical batch size wastes compute without moving validation perplexity cleanly (<code>McCandlish Critical Batch</code>)!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Contiguous Causal Sequence Slicing Destroys Load Balance Inside Ring Attention (<code>Zigzag Fix</code>)</summary>
+      <div>
+        <p>Inspect triangular causal attention masks when training an LLM on <code>128k</code> context across 4 Context-Parallel GPUs: under naive chunking (<code>Rank 0 gets tokens 1..32k, Rank 3 gets 96k..128k</code>), Rank 0 computes purely <code>32k x 32k</code> lower-triangle elements while Rank 3 attends against ALL prior <code>128k</code> K/V blocks (<code>taking 7x more FlashAttention FLOPs per step!</code>)—causing 3 healthy GPUs to sit idle <code>75%</code> of every iteration! Simply interleaving alternating symmetric front+tail pairs (<code>Rank r gets tokens [r, 2P - 1 - r]</code> chunks) guarantees exact identical FLOP balance per machine (<code>zero straggling</code>!).</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Automated Grid Optimizers (<code>Alpa</code>) Searching 4D Configurations Across Hardware Roofline Profiles</summary>
+      <div>
+        <p>Hand-tuning <code>(TP, CP, PP, DP, m, grad_ckpt)</code> across changing cluster sizes takes trial-and-error weeks cleanly: compilers like <code>Alpa</code> (<code>Zheng et al., OSDI 2022</code>) use dynamic programming + integer linear optimization over measured switch bandwidth graphs (<code>profiling layer latency and HBM peaks cleanly ahead of step zero</code>) to synthesize provably fast valid hybrid cluster execution schedules automatically cleanly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Coordinate mega-scale cluster partitioning cleanly around real physical topology graphs cleanly: map rank process grids hierarchically strictly matching hardware speed (<code>fast NVLink -> TP/SP -> balanced Ring CP -> light PP -> outermost ZeRO DP</code>), guarantee causal FLOP symmetry across ultra-long documents via <span class="tip" tabindex="0" data-tip="Zigzag Context Parallel Splitting pairs early small-mask causal sequence tokens with late dense-mask tail tokens identically onto every GPU rank to eliminate triangular FlashAttention compute skew cleanly."><strong>Zigzag Causal Token Pairing</strong></span>, and check critical global batch ceilings (<code>preventing optimizer inefficiency from mindless DP expansion cleanly</code>).</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv1" aria-label="Cluster scaling throughput chart showing 4D topology alignment vs poorly ordered cross-node TP degradation"></canvas></div><figcaption>Rank Topology Mapping: respecting NVLink-&gt;PP-&gt;DP alignment retains high linear cluster scaling.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv2" aria-label="Work-per-rank bar chart contrasting severe causal load imbalance in naive Ring splits vs balanced Zigzag splitting"></canvas></div><figcaption>Zigzag Context Balance: pairing front+back segments equalizes triangular causal FLOPs seamlessly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s6-gpu">Total Cluster GPUs</label><output id="s6-gpu-o"></output></div><input type="range" id="s6-gpu" min="16" max="512" step="16" value="128"></div>
+        <div class="ctrl"><div class="top"><label for="s6-cp">Context Parallel Ring CP</label><output id="s6-cp-o"></output></div><input type="range" id="s6-cp" min="1" max="8" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s6-zig">Zigzag Causal Balance</label><output id="s6-zig-o"></output></div><input type="range" id="s6-zig" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s6-k1"></div><div class="k">4D Plan (TPxCPxPPxDP)</div></div>
+          <div class="stat"><div class="v" id="s6-k2"></div><div class="k">Global Batch Tok</div></div>
+          <div class="stat"><div class="v" id="s6-k3"></div><div class="k">Causal Work Skew</div></div>
+          <div class="stat"><div class="v" id="s6-k4"></div><div class="k">Fleet MFU Est</div></div>
+        </div>
+        <p class="note" id="s6-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 7 -->
+<section class="chap" id="rdma-infini-band-ecn-clos-fabrics">
+  <div class="wrap">
+    <div class="tag">Section 07 &middot; GPUDirect RDMA, InfiniBand vs RoCEv2 ECN Tuning, Rail-Optimized Fat-Trees &amp; Drops</div>
+    <h2>High-speed AI fabrics: GPUDirect RDMA, RoCEv2 ECN congestion &amp; rail-optimized Clos switches</h2>
+
+
+    <div class="prose">
+      <p>Deploying elite <code>H100</code> nodes across standard commodity TCP/IP cloud Ethernet destroys multi-node performance cleanly long before weights initialize! Standard kernel OS TCP stacks force every network packet cleanly through interrupt throttling, CPU user-kernel memory bounce copies (<code>GPU VRAM -> Host CPU DRAM -> OS Socket Buffer -> NIC</code>), and brutal tail collapse under single dropped-packet timeouts (<code>cutting effective 400 Gbps links down below 100 Gbps while consuming 30% CPU cores purely running TCP</code>!). Frontier infrastructure builds strictly around <strong>Kernel-Bypass <code>GPUDirect RDMA</code> (<code>InfiniBand / RoCEv2</code>)</strong> over non-blocking <strong>Rail-Optimized CLOS Fat-Trees</strong> cleanly.</p>
+      <p>Trace exact zero-CPU packet flow across <span class="tip" tabindex="0" data-tip="GPUDirect RDMA maps remote GPU HBM memory pointers directly into smart NIC PCIe DMA engines, streaming tensors directly HBM-to-NIC-to-Network without touching Host CPU RAM or kernel buffers cleanly."><strong>GPUDirect RDMA</strong></span>: remote InfiniBand HCA cards (<code>ConnectX-7</code>) sit physically directly beneath the identical PCIe Root Complex switch alongside each local GPU—DMA-reading weights straight out of HBM3e across <code>PCIe Gen5</code> wires without touching CPU DRAM at all! On lower-cost Converged Ethernet (<code>RoCEv2</code>), configuring exact explicit congestion notifications (<code>ECN</code>) + lossless Priority Flow Control (<code>PFC</code>) deadlocks cleanly prevent <strong><code>RoCE Incast Congestion Storms</code></strong> (<code>where 64 senders synchronize simultaneous broadcasts hitting one switch egress port cleanly</code>) paired with <strong>Rail-Optimized Clos Leaf Connections</strong> (<code>wiring all GPU #k ports across nodes directly onto matching Rail #k switches cleanly</code>)!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[B_{\mathrm{good}}^{\mathrm{TCP}}(p_{\mathrm{loss}}) \propto \frac{1}{\mathrm{RTT}\sqrt{p_{\mathrm{loss}}}} \xrightarrow{p_{\mathrm{loss}} = 0.01\%} \mathbf{\downarrow\;70\%}\quad \text{vs} \quad \mathrm{RDMA}\;\Big(\text{Zero-Copy Hardware Ack}\Big)\]</div>
+        <div class="read"><b>TCP Congestion Collapse Sensitivity vs RDMA:</b> even tiny <code>0.01%</code> packet drops trigger brutal multiplicative TCP window slashes cleanly (<code>zero hardware tolerance</code>), whereas tuned RDMA preserves line rates smoothly cleanly!</div>
+        <div class="eq-say"><b>Monitor InfiniBand/RoCE Link Flaps, Symbol Errors &amp; PFC Pause Frames In Real Time!</b> <em>A single faulty optical fiber transceiver firing 20 pause frames per minute silently stalls entire 512-GPU collective jobs identically as a crashed power supply cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Rail}(k) : \;\; \forall\,\text{Server } s,\;\; \mathrm{GPU}_{s,k} \leftrightarrow \mathrm{NIC}_{s,k} \leftrightarrow \mathrm{LeafSwitch}_k \quad \big(\mathbf{1\text{-}Hop\;AllReduce!}\big)\]</div>
+        <div class="read"><b>Meta / NVIDIA Rail-Optimized Network Topology (<code>Al-Fares 2008 / Meta Llama-3</code>):</b> ensures inter-node <code>PP / AllReduce</code> across matching GPU ranks routes through a SINGLE leaf hop cleanly avoiding oversubscribed top spine tiers!</div>
+        <div class="eq-say"><b>Set <code>ECN</code> Dynamic Marking Strictly Slightly Ahead Of Lossless <code>PFC</code> Pause Watermarks!</b> <em>Letting switch buffers hit <code>PFC</code> pause thresholds before <code>ECN</code> throttles sender transmission rates triggers global cascading Head-of-Line pause storms (<code>Congestion Spreading</code>) across innocent healthy racks cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Incast\;Risk} \propto \mathrm{Fan\text{-}In} \times \mathrm{Switch\;Buffer\;Headroom} \implies \text{Adaptive Routing (AR) + SHARP In-Network Reduction!}\]</div>
+      <div class="read"><b>InfiniBand Adaptive Packet Spraying &amp; In-Switch <code>SHARP</code>:</b> NVIDIA SHARP executes floating gradient sums straight inside switch ASICs cleanly (<code>cutting cross-fabric wire volume in half</code>!).</div>
+      <div class="eq-say"><b>Verify Every Single GPU Link With <code>NCCL-Tests (all_reduce_perf)</code> Post-Rack Assembly!</b> <em>A loose passive optical cable or mis-wired cross-NUMA NIC shows up instantly (<code>reading 110 GB/s instead of 420 GB/s</code>) on 3-minute diagnostic NCCL sweeps ahead of 1-month pretraining launches cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Mis-Tuned <code>PFC</code> Lossless Ethernet Can Freeze Entire Cluster Networks (<code>PFC Pause Storm</code>)</summary>
+      <div>
+        <p>Unlike InfiniBand&rsquo;s native credit-based link flow control, Converged Ethernet (<code>RoCEv2</code>) fakes zero-drop transfers via <code>PFC Pause Frames</code>: when Switch A&rsquo;s egress buffer fills toward <code>90%</code>, Switch A screams <code>PAUSE!</code> upstream to sending servers (<code>forcing ALL traffic flows sharing that priority lane across unrelated healthy jobs to freeze immediately</code>). If a buggy dead host stops draining packets cleanly (<code>stuck receiver</code>), <code>PFC</code> deadlocks propagate backward across spine switches smoothly freezing the entire multi-million-dollar datacenter until explicit hardware watchdogs trip cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Comparing InfiniBand Adaptive Routing vs Static Ethernet Hash Collisions (<code>ECMP</code>) Across Flows</summary>
+      <div>
+        <p>Standard Ethernet routers assign single flows statically onto hashed paths (<code>ECMP</code>): if two heavy <code>400 Gbps</code> GPU AllGather flows happen to hash randomly onto the exact identical leaf-to-spine uplink cable (<code>hash collision!</code>), BOTH saturate at <code>200 Gbps</code> while three parallel neighboring spine fibers sit 0% idle! InfiniBand Adaptive Routing (<code>AR</code>) and modern <code>Ultra Ethernet</code> dynamically spray individual sub-packets cleanly across all healthy switches in parallel cleanly eliminating ECMP collisions (<code>lifting multi-node collective efficiency +25%–40%</code>!).</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Architect non-blocking datacenter network backbones rigorously cleanly ahead of multi-thousand GPU scale: couple <span class="tip" tabindex="0" data-tip="Rail-Optimized Clos Switch Fabrics connect matching local GPU indices k across all servers directly onto dedicated Leaf Switch k—enabling clean single-hop inter-node Ring collectives without saturating spine switches."><strong>Rail-Optimized Clos Fabrics</strong></span> directly onto same-NUMA local NICs using kernel-bypass <span class="tip" tabindex="0" data-tip="ECN Before PFC RoCE Calibration tunes Explicit Congestion Notification packet marking tightly below hardware Priority Flow Control thresholds so senders smoothly throttle ahead of cascading switch-level deadlock pauses cleanly."><strong>ECN-Calibrated GPUDirect RDMA</strong></span> (<code>or credit-based InfiniBand Adaptive Routing</code>), validate full physical rack cable speeds cleanly through diagnostic <code>nccl-tests</code> sweeps ahead of production handoffs, and isolate flaky optical transceivers immediately cleanly!</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv1" aria-label="Effective collective throughput comparison across Commodity TCP, mis-tuned ECMP RoCE, and tuned RDMA Adaptive fabrics"></canvas></div><figcaption>Fabric Goodput Gap: TCP copies and ECMP collisions slash collective speeds sharply vs RDMA.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv2" aria-label="Queue buffer growth vs ECN pacing showing clean steady buffer control vs destructive PFC pause storm spikes"></canvas></div><figcaption>ECN vs PFC Deadlocks: subtle congestion marking stabilizes buffers ahead of runaway PFC pauses.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s7-fab">Fabric Protocol Stack</label><output id="s7-fab-o"></output></div><input type="range" id="s7-fab" min="0" max="2" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s7-ecn">ECN + Adaptive Spraying</label><output id="s7-ecn-o"></output></div><input type="range" id="s7-ecn" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s7-drp">Fabric Link Noise %</label><output id="s7-drp-o"></output></div><input type="range" id="s7-drp" min="0.00" max="0.10" step="0.01" value="0.01"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s7-k1"></div><div class="k">Bus Bandwidth Eff</div></div>
+          <div class="stat"><div class="v" id="s7-k2"></div><div class="k">Host CPU Network Tax</div></div>
+          <div class="stat"><div class="v" id="s7-k3"></div><div class="k">ECMP / Drop Penalty</div></div>
+          <div class="stat"><div class="v" id="s7-k4"></div><div class="k">Fabric Health</div></div>
+        </div>
+        <p class="note" id="s7-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 8 -->
+<section class="chap" id="parallel-storage-power-thermal-sdc">
+  <div class="wrap">
+    <div class="tag">Section 08 &middot; Parallel Lustre/NVMe Bursting, Silent Data Corruption Screening &amp; Rack Power Limits</div>
+    <h2>Cluster backplanes &amp; silent data corruption: parallel Lustre I/O, power density &amp; SDC audits</h2>
+
+
+    <div class="prose">
+      <p>Even with tuned InfiniBand and clean 3D pipelines, giant clusters stall silently from two physical hardware constraints rarely covered inside AI frameworks cleanly: <strong>Checkpoint Storage Bottlenecks</strong> and <strong>Hardware Silent Data Corruption (<code>SDC</code>)</strong>! Suppose a 1,024-GPU cluster saves full <code>FSDP</code> optimizer checkpoints every 30 minutes (<code>each checkpoint bursting ~1.8 TB across all nodes simultaneously</code>). Standard single-bucket NFS storage locks completely up for 25 minutes per checkpoint (<code>cutting cluster efficiency cleanly below 50%</code>!), requiring clustered <strong>Parallel POSIX/Object Storage (<code>Lustre / WekaFS / GPUDirect Storage</code>)</strong> striped smoothly across dozens of NVMe SSD servers delivering <code>100+ GB/s</code> concurrent burst reads and writes cleanly!</p>
+      <p>Equally menacing across fleet scale (<code>Hochschild et al. Cores That Don&rsquo;t Count; Gangarapu Llama-3</code>), roughly <strong>1 in every 1,000 datacenter chips</strong> experiences subtle age-related silicon logic defects (<code>Silent Data Corruption</code>) that occasionally compute slightly erroneous floating-point bits without firing ANY ECC hardware interrupts (<code>poisoning global multi-node optimizer states silently until training diverges weeks later cleanly!</code>). Pair continuous <span class="tip" tabindex="0" data-tip="Silent Data Corruption (SDC) Hardware Screening executes rapid deterministic algebraic matrix verification benchmarks (<code>deterministic checksums on known GEMM seeds</code>) periodically ahead of fleet assignment to purge faulty silicon cleanly."><strong>Continuous SDC Matrix Checksums</strong></span> seamlessly alongside liquid direct-to-chip thermal power envelopes cleanly protecting multi-megawatt cluster integrity cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[P_{\mathrm{rack}}^{\mathrm{AI}} = N_{\mathrm{nodes}} \cdot \big(P_{\mathrm{8\times H100}} + P_{\mathrm{host/NIC}}\big) \approx 4\text{–}8 \times 10.2\,\mathrm{kW} \approx \mathbf{40\text{–}85\,\mathrm{kW/Rack!}}\]</div>
+        <div class="read"><b>Extreme AI Rack Thermal Density Escalation:</b> leaps sharply upward cleanly from classical <code>8 kW</code> enterprise web racks cleanly forcing direct liquid-cooling loops (<code>avoiding instant air-cooled throttling cleanly!</code>).</div>
+        <div class="eq-say"><b>Monitor Continuous Rack Power &amp; Junction Temperature Tails Across Active Jobs!</b> <em>Air-cooled racks hosting full 700W GPUs throttle quietly downward (<code>dropping clock speeds 15%–25% silently on hot top-row chassis</code>), turning one hot cabinet quietly into the slowest straggler dragging 500 peers cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[T_{\mathrm{ckpt\_write}}^{\mathrm{parallel}} = \frac{M_{\mathrm{cluster}}}{B_{\mathrm{Lustre/Weka}}} \;\; \xrightarrow{100\,\mathrm{GB/s}\;\text{Stripe}} \;\; \mathbf{18\;\mathrm{seconds}}\;\;\text{vs NFS }\mathbf{25\;\mathrm{min!}}\]</div>
+        <div class="read"><b>Striped Parallel Storage Checkpoint Burst Scaling:</b> saturates distributed NVMe arrays concurrently via sharded <code>FSDP</code> per-rank writes (<code>avoiding single Metadata Server lock contention cleanly</code>).</div>
+        <div class="eq-say"><b>Configure Lustre Striped File Layouts AND Avoid Millions Of Tiny Individual Log Inodes!</b> <em>Metadata Controllers (<code>MDS</code>) bottleneck instantly if 1,000 ranks open 50,000 tiny un-packed checkpoint metadata chunks simultaneously—pack cleanly per rank!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[P(\text{At Least 1 Bad SDC Silicon}) = 1 - (1 - p_{\mathrm{SDC}})^N \xrightarrow{N = 2000,\; p = 10^{-3}} \mathbf{86.5\%\;\text{Chance On Giant Clusters!}}\]</div>
+      <div class="read"><b>Large-Fleet SDC Probability Inevitability Law:</b> silent silicon corruption stops being theoretical rounding trivia past 500+ accelerators (<code>striking nearly every giant pretraining campaign cleanly unless actively policed!</code>).</div>
+      <div class="eq-say"><b>Run Lightweight <code>10-Second</code> Deterministic GEMM Health Scrubs Between Job Launches!</b> <em>Executing fixed-seed matrix multiplications and verifying bitwise hash equality against exact known golden tensors quarantines rogue SDC chips instantaneously before poisoning weights!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Classical Cloud Air Cooling Fails Above 40 kW AI Racks (<code>Liquid Direct-to-Chip Need</code>)</summary>
+      <div>
+        <p>Standard cloud web compute server cabinets consume merely <code>6–10 kW</code> smoothly under ambient air fans cleanly; packing just four <code>8x H100</code> (<code>700W TDP per chip = ~10.2 kW per chassis!</code>) servers tightly into a single rack concentrates <strong><code>40–85+ kW</code></strong> inside tiny footprints—exceeding physical air heat-capacity limits cleanly! High-density AI infrastructure relies cleanly on direct-to-chip warm liquid cold plates (<code>+ rear-door heat exchangers</code>), locking steady uniform clock boosts smoothly across all cluster nodes cleanly without thermal straggling.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Catching Silent Floating-Point Defects With Pre-Job GEMM Checksum Probes</summary>
+      <div>
+        <p>Unlike double-bit DRAM crashes triggering instant CUDA <code>XID 48</code> traps, subtle Tensor Core arithmetic glitches (<code>e.g. stuck bit inside one sub-core MMA multiplier unit</code>) trigger zero OS logs while nudging training step losses subtly astray during specific precision accumulations! Automated Slurm/Kubernetes pre-flight prologs verifying deterministic matrix checksum parity across ALL GPUs trap bad hardware deterministically cleanly in seconds ahead of allocation!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Complete distributed cluster governance reliably down to concrete datacenter metal and storage layers cleanly: provision striped NVMe <span class="tip" tabindex="0" data-tip="Parallel Cluster Filesystems (<code>Lustre / WekaFS / GPUDirect Storage</code>) partition multi-terabyte checkpoints smoothly across concurrent NVMe object targets so multi-node checkpoint sync bursts finish within seconds cleanly."><strong>Parallel Striping Storage Tiers (<code>Lustre / Weka</code>)</strong></span> matched cleanly to sharded rank files, track direct liquid thermal telemetry proactively blocking top-rack throttling cleanly, and seal every batch allocation behind mandatory <span class="tip" tabindex="0" data-tip="Pre-Flight GEMM Checksum Scrubbers test fixed deterministic floating-point tensor sweeps across nodes ahead of scheduling to quarantine silently corrupting hardware dies immediately cleanly."><strong>Pre-Job SDC Verification Scrubs</strong></span> safeguarding multi-million-dollar foundation training runs cleanly end-to-end.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv1" aria-label="Checkpoint flush latency bar chart comparing overwhelmed single NFS mounts (1500s) vs parallel Lustre NVMe striping (18s)"></canvas></div><figcaption>Checkpoint Write Burst: parallel striped storage absorbs multi-TB rank flushes cleanly in seconds.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv2" aria-label="Cluster SDC exposure curve rising sharply past 86% across 2000 chips without proactive pre-flight matrix scrubbing"></canvas></div><figcaption>Fleet SDC Probability: huge GPU scale guarantees rogue defect chips appear cleanly unless scrubbed pre-run.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s8-str">Storage Fabric</label><output id="s8-str-o"></output></div><input type="range" id="s8-str" min="0" max="2" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s8-n">Cluster Chips N</label><output id="s8-n-o"></output></div><input type="range" id="s8-n" min="64" max="2048" step="64" value="1024"></div>
+        <div class="ctrl"><div class="top"><label for="s8-sdc">Pre-Run SDC Scrub On</label><output id="s8-sdc-o"></output></div><input type="range" id="s8-sdc" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s8-k1"></div><div class="k">1.8TB Flush Time</div></div>
+          <div class="stat"><div class="v" id="s8-k2"></div><div class="k">Raw Bad Chip Risk</div></div>
+          <div class="stat"><div class="v" id="s8-k3"></div><div class="k">Residual SDC Guard</div></div>
+          <div class="stat"><div class="v" id="s8-k4"></div><div class="k">Cluster Efficacy</div></div>
+        </div>
+        <p class="note" id="s8-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 9 -->
+<section class="chap" id="project">
+  <div class="wrap">
+    <div class="tag">Section 09 &middot; Integrated ZeRO-1/2/3 Sharding &amp; Pipeline Bubble Verifier</div>
+    <h2>Project: verify <code>7B</code> ZeRO-3 memory (<code>112.0 &rarr; 1.75 GB/GPU</code>) &amp; PP bubble (<code>46.67% &rarr; 17.95%</code>)</h2>
+
+
+    <div class="prose">
+      <p>Analyze multi-dimensional cluster architecture memory and efficiency equations cleanly inside our interactive Distributed Infra Verifier grounded straight in our pure-NumPy proof below! Select our worked baseline <strong><code>Psi = 7B</code> parameters across <code>N = 64</code> GPUs</strong>: confirm step-by-step how progressive partitioning collapses raw un-sharded DP RAM (<code>112.0 GB/GPU</code>) cleanly down through ZeRO-1 (<code>29.31 GB</code>), ZeRO-2 (<code>15.53 GB</code>), and full <strong>ZeRO-3 down to <code>1.75 GB/GPU</code></strong>—while tuning pipeline micro-batches cleanly from <code>m = 8</code> (<code>46.67%</code> bubble) upward to <strong><code>m = 32</code> slashing idle stage waits down cleanly to <code>17.95%</code></strong>!</p>
+      <p>Observe closely across our visual diagnostics why balancing BOTH parameter sharding (<code>ZeRO/TP/PP</code>) and micro-batch pipeline depth unlocks linear multi-node capacity cleanly without over-taxing slow cross-rack switches (<code>reserving ZeRO-3 AllGathers inside NVLink HYBRID_SHARD domains cleanly while lifting micro-batches past 4*p cleanly</code>).</p>
+    </div>
+
+    <div class="lab">
+      <div class="three">
+        <figure><div class="plot ar-4x3"><canvas id="p-cv1" aria-label="Memory bar ladder displaying Standard DP 112.0 GB vs ZeRO-1 29.31 GB, ZeRO-2 15.53 GB, and ZeRO-3 1.75 GB/GPU cleanly"></canvas></div><figcaption>ZeRO-1/2/3 Ladder: partitions 16N states step-by-step down to 1.75 GB on 64 GPUs cleanly.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv2" aria-label="Pipeline bubble fraction curve crossing m=8 (46.67%) cleanly down onto verified m=32 optimum (17.95%)"></canvas></div><figcaption>PP Bubble Curve: raising microbatches m=32 slashes idle synchronization waste sharply cleanly.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv3" aria-label="Communication factor chart verifying DDP/Z1/Z2 tie cleanly at 2x vs Stage-3 3x Param traffic"></canvas></div><figcaption>Network Volume Ratio: ZeRO-1 &amp; ZeRO-2 capture huge RAM savings cleanly at zero extra bytes.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="btns">
+          <button class="btn primary" id="p-run" type="button">Execute ZeRO &amp; Bubble Proof</button>
+          <button class="btn" id="p-def" type="button">Reset Worked Benchmark (7B / 64 GPUs -> 1.75GB, m=32 -> 17.95%)</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="p-psi">Model Size (7B Worked)</label><output id="p-psi-o"></output></div><input type="range" id="p-psi" min="3" max="70" step="1" value="7"></div>
+        <div class="ctrl"><div class="top"><label for="p-n">ZeRO DP Shards (64 Worked)</label><output id="p-n-o"></output></div><input type="range" id="p-n" min="8" max="256" step="8" value="64"></div>
+        <div class="ctrl"><div class="top"><label for="p-m">Pipeline Microbatches m (32)</label><output id="p-m-o"></output></div><input type="range" id="p-m" min="8" max="64" step="4" value="32"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="p-k1"></div><div class="k">Raw DP Memory</div></div>
+          <div class="stat"><div class="v" id="p-k2"></div><div class="k">ZeRO-3 Memory</div></div>
+          <div class="stat"><div class="v" id="p-k3"></div><div class="k">PP Bubble (p=8)</div></div>
+          <div class="stat"><div class="v" id="p-k4"></div><div class="k">vs m=8 Naive</div></div>
+        </div>
+        <p class="note" id="p-say"></p>
+      </div></div>
+    </div>
+
+    <div class="tbl-wrap"><table class="hand" aria-label="Distributed AI Infrastructure Parallelism, RDMA &amp; Storage Guide">
+      <thead><tr><th>Parallel / Fabric Tier</th><th>Hardware Scope Mapped</th><th>Exact Mathematical Gain / Rule</th><th>Critical Scaling Failure &amp; Guard</th></tr></thead>
+      <tbody>
+        <tr><td><code>Ring / Tree DDP</code></td><td>Global Spine RDMA</td><td><code>2 * Psi</code> bytes (<code>O(log N)</code> tree hops)</td><td>Forget <code>no_sync()</code>; wastes 4x–16x accum traffic</td></tr>
+        <tr><td><code>ZeRO-1 / 2 / 3 (FSDP)</code></td><td>Node + Spine DP Groups</td><td><code>112.0 -> 1.75 GB/GPU</code> (<code>7B / 64</code>)</td><td>Using Z3 cross-node unnecessarily (<code>HYBRID_SHARD</code>)</td></tr>
+        <tr><td><code>Megatron TP + SP</code></td><td>Intra-Node NVLink (<code>&lt;= 8</code>)</td><td><code>1x AllReduce / Block</code> + Act/TP</td><td>Crossing slow Ethernet <code>TP=16</code> stalls critical path</td></tr>
+        <tr><td><code>1F1B Pipeline (v, ZB)</code></td><td>Adjacent Node P2P Leaves</td><td><code>m=32 -&gt; 17.95%</code> vs <code>46.67%</code> (<code>m=8</code>)</td><td>Unbalanced LM Head vocab stage slows all ranks</td></tr>
+        <tr><td><code>RDMA + Lustre + SDC</code></td><td>Clos Switch + NVMe + Die</td><td>Zero-copy NIC-&gt;HBM; <code>18s</code> 1.8TB ckpt</td><td>Bad ECN-&gt;PFC deadlock storms; skip GEMM SDC scrubs</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="prose">
+      <p><strong>Exact Cluster Memory Accounting, Pipeline Algebra &amp; Interconnect Complexity:</strong> Verify every byte consumed per training GPU systematically across mixed-precision AdamW workflows on a <strong>\(\Psi = 7\times 10^9\)</strong> parameter Transformer: storing model weights in 16-bit BF16 demands \(2\Psi = 14.0\,\mathrm{GB}\), matching BF16 backpropagated gradients absorb another \(2\Psi = 14.0\,\mathrm{GB}\), while numerical stability inside AdamW weight updates requires 32-bit master FP32 parameter weights (\(4\Psi = 28.0\,\mathrm{GB}\)) alongside first-moment momentum \(m\) (\(4\Psi = 28.0\,\mathrm{GB}\)) and second-moment uncentered variance \(v\) (\(4\Psi = 28.0\,\mathrm{GB}\))—summing cleanly to exact un-sharded footprint <strong>\(16\Psi = 112.0\,\mathrm{GB/GPU}\)</strong>! Partitioning states across \(N = 64\) workers compresses footprint linearly down the verified ZeRO staircase cleanly: Stage-1 cuts optimizer \(12\Psi/64 = 1.31\,\mathrm{GB}\) yielding \(28.0 + 1.31 = 29.31\,\mathrm{GB/GPU}\); Stage-2 adds gradients dropping down to \(14.0 + 1.53 = 15.53\,\mathrm{GB/GPU}\); and Stage-3 (<code>FSDP</code>) splits remaining BF16 weights down evenly cleanly to <strong>\(112.0 / 64 = 1.75\,\mathrm{GB/GPU}\)</strong> cleanly! Concurrently across pipeline stage depth \(p = 8\), micro-batch step arithmetic obeys exact closed form \(\frac{p - 1}{m + p - 1}\): running \(m = 8\) wastes \(7 / 15 = 46.67\%\) cluster time idle inside ramp-up/cool-down tails, whereas quadrupling gradient accumulation micro-batches to \(m = 32\) compresses pipeline bubble smoothly down to <strong>\(7 / 39 = 17.95\%\)</strong> cleanly!</p>
+      <p>Examine closely the communication complexity boundaries and cluster failure modes across multi-rack GPU fabrics:</p>
+      <ul>
+        <li><strong>Boundary Condition &mdash; Intra-Node NVLink vs Inter-Node RDMA Cliff:</strong> Tensor Parallelism (<code>TP</code>) imposes TWO synchronous critical-path <code>AllReduce</code> barriers inside every single Transformer block cleanly. Inside an 8-GPU H100 host wired by <code>900 GB/s</code> NVLink switches, inter-chip transfers vanish smoothly beneath matrix compute; crossing onto inter-node <code>50 GB/s</code> switches via <code>TP = 16</code> stalls forward/backward streams roughly 18x harder—dropping cluster Model FLOPs Utilization (<code>MFU</code>) precipitously vs hybridizing <code>TP = 8 + PP/DP</code> cleanly across machines!</li>
+        <li><strong>Failure Mode 1 &mdash; ECMP Fat-Tree Hashing Collisions &amp; RoCE Pause Storms:</strong> Conventional Ethernet ECMP packet spraying maps two dense elephant NCCL collective flows occasionally onto identical switch spine uplinks cleanly causing transient bottleneck drops. Configuring strict rail-optimized switch topology paired with calibrated switch <code>ECN</code> early congestion marking stops lossless Ethernet <code>PFC</code> pause frames cleanly from backpressuring backwards into multi-node RDMA fabric deadlocks cleanly!</li>
+        <li><strong>Failure Mode 2 &mdash; Silent Data Corruption (<code>SDC</code>) &amp; Storage Checkpoint Lockups:</strong> Across thousands of accelerators executing trillions of non-deterministic floating-point sweeps over weeks, marginal hardware voltage drift flips solitary matrix bits silently without raising ECC crash alarms (<code>poisoning loss trajectories seamlessly unless scrubbed via deterministic canary matrix checks ahead of cluster launches!</code>), while naive un-striped NFS mounts freeze for twenty minutes when 1,000 workers dump terabyte states simultaneously cleanly unless routed across parallel NVMe Lustre striping or non-blocking RAM background checkpointing cleanly.</li>
+      </ul>
+      <p>Coordinate large-cluster architecture choices strictly from physical interconnect realities cleanly downward: isolate fine-grained Megatron Tensor + Sequence Parallel splits safely within <code>900 GB/s</code> single-node NVLink switches; apply <code>ZeRO-2</code> for zero-cost memory optimization (<code>upgrading to prefetched HYBRID_SHARD FSDP for 70B+ parameter capacities</code>); scale balanced interleaved <code>1F1B</code> Pipeline Parallel stages cleanly past <code>m = 4p</code> micro-batches (<code>shrinking bubbles steeply below 18%</code>); distribute ultra-long attention via balanced Zigzag Context Parallel rings; wire GPU ranks strictly across Rail-Optimized Clos RDMA fabrics paired with ECN congestion tuning; and scrub SDC hardware errors ahead of every launch cleanly! Execute our verified standalone NumPy calculation confirming exact <strong><code>ZeRO-3 7B/64GPU=1.75GB (DP=112.0GB) | PP Bubble=17.95% (vs 46.67%)</code></strong> cleanly below.</p>
+    </div>
+
+    <div class="code-top">
+      <span>Python verification script &middot; ZeRO-1/2/3 Memory Partitioning &amp; Pipeline Bubble Proof</span>
+      <button class="btn" id="copy-py" type="button">Copy Python Verification Script</button>
+    </div>
+<pre class="code" id="py-code">
+def verify_distributed_infra():
+    Psi_B = 7.0
+    N_gpu = 64.0
+
+    mem_dp_gb = 16.0 * Psi_B                      # 112.0 GB/GPU unsharded
+    mem_z1_gb = 4.0 * Psi_B + (12.0 * Psi_B) / N_gpu
+    mem_z2_gb = 2.0 * Psi_B + (14.0 * Psi_B) / N_gpu
+    mem_z3_gb = (16.0 * Psi_B) / N_gpu            # 1.75 GB/GPU sharded!
+
+    bubble_naive = (8 - 1) / (8 + 8 - 1) * 100.0  # p=8, m=8 -> 46.67%
+    bubble_opt = (8 - 1) / (32 + 8 - 1) * 100.0   # p=8, m=32 -> 17.95%
+
+    assert abs(mem_z3_gb - 1.75) &lt; 1e-9 and bubble_opt &lt; 18.5
+    print(
+        f"ZeRO-3 7B/64GPU={mem_z3_gb:.2f}GB (DP={mem_dp_gb:.1f}GB) | "
+        f"PP Bubble={bubble_opt:.2f}% (vs {bubble_naive:.2f}%)"
+    )
+
+if __name__ == "__main__":
+    verify_distributed_infra()
+</pre>
+  </div>
+</section>
+
+<!-- SECTION 10 -->
+<section class="chap" id="summary">
+  <div class="wrap">
+    <div class="tag">Section 10 &middot; Chapter Summary &amp; Authoritative References</div>
+    <h2>Summary, distributed infra blueprints &amp; primary literature</h2>
+
+
+    <div class="prose">
+      <p><strong>Distributed AI Infrastructure</strong> establishes concrete hardware systems mastery across multi-thousand-accelerator supercomputers! Tracing bandwidth cliffs explicitly from <code>3.35 TB/s HBM3e</code> through <code>900 GB/s NVLink</code> cleanly out to <code>50 GB/s RDMA fabrics</code>; deriving bandwidth-optimal <code>2*Psi</code> Ring &amp; Double-Binary-Tree <code>AllReduce</code> scaling alongside backward <code>no_sync()</code> bucketing; dropping <code>7B</code> cluster memory across 64 GPUs steeply down through <strong>ZeRO Stage 1/2/3 (<code>112.0 -> 29.31 -> 15.53 -> 1.75 GB/GPU</code>)</strong> cleanly; mapping synchronous Megatron Column–Row Tensor + Sequence Parallel splits safely within NVLink hosts cleanly; shrinking <strong>Pipeline Parallel bubbles (<code>46.67% -> 17.95%</code>)</strong> cleanly via memory-bounded interleaved <code>1F1B</code> schedules; balancing ultra-long attention cleanly via Zigzag Context Parallelism; routing zero-copy GPUDirect RDMA flows securely across Rail-Optimized Clos topologies with tuned <code>ECN</code>; and safeguarding clusters against multi-TB Lustre I/O jams and fleet Silent Data Corruption transitions seamlessly into serving, operating, and optimizing real generative language endpoints next inside <em class="term">LLMOps (Ch. 21.12)</em>!</p>
+      <p>Enforce five crisp cluster systems discipline habits before provisioning multi-rack workloads: anchor every parallel factorization strictly inside physical topology speed limits (<code>TP &lt;= 8 inside NVLink</code>, <code>PP</code> across adjacent hops, <code>DP</code> across outer spines); favor zero-overhead <code>ZeRO-2</code> over <code>ZeRO-3</code> whenever parameters fit comfortably without cross-node <code>AllGathers</code>; pair <code>1F1B</code> scheduling with FLOP-balanced first/last stages and <code>m &gt;= 4p</code> micro-batches; tune switch <code>ECN</code> cleanly ahead of <code>PFC</code> pause thresholds while verifying full cable health via diagnostic <code>nccl-tests</code>; and execute mandatory deterministic 10-second GEMM SDC verification sweeps ahead of every giant launch cleanly.</p>
+      <p><strong>Worked 512-GPU Frontier Placement Architecture &amp; Failure Diagnostics:</strong> Walk step-by-step through architecting an authentic 70-billion-parameter dense LLM pretraining cluster spanning sixty-four 8-GPU InfiniBand servers (512 accelerators total) so every single parallel degree matches physical link speeds seamlessly. Assigning <strong>Tensor Parallelism (<code>TP = 8</code>)</strong> first locks all dense Column/Row linear slices + Sequence Parallel LayerNorm splits strictly inside single 8-chip machines wired across blazing 900 GB/s NVLink switches—absorbing critical-path forward/backward synchronization cleanly without crossing slow inter-node cables! Next, stacking <strong>Pipeline Parallelism (<code>PP = 8</code>)</strong> cleanly bridges across eight adjacent host racks via super-light point-to-point activation transfers, running <code>m = 32+</code> interleaved 1F1B micro-batches to compress pipeline synchronization bubbles cleanly below 18% while balancing input/output vocabulary projection costs across end stages cleanly! Finally, replicating the resulting 64-GPU pipeline replicas eightfold along <strong>Data Parallelism (<code>DP = 8</code>, running zero-overhead ZeRO Stage-2 FSDP + asynchronous gradient accumulation <code>no_sync()</code>)</strong> scales global batch size cleanly across rail-aligned Clos InfiniBand switches without paying ZeRO-3 weight AllGather penalties over network switches! Layering balanced Zigzag Context Parallel rings cleanly across 128k context lengths, driving asynchronous Lustre NVMe checkpoint striping every thousand steps, and automating pre-launch deterministic GEMM SDC validation scrubs guarantees sustained peak Model FLOPs Utilization week after week reliably.</p>
+      <p>Once multi-node parallel clusters run smoothly at elite MFU cleanly, tackling unique generative large-language production dynamics—PagedAttention KV cache virtual memory, S-LoRA adapter multiplexing, TTFT/TBT latency decoding, and prompt routing—launches immediately inside <strong>LLMOps</strong> next.</p>
+      <ul>
+        <li><strong>Match Parallel Axes To Physical Interconnect Tiers Cleanly:</strong> bind TP inside NVLink, PP across spines!</li>
+        <li><strong>Use Zero-Tax ZeRO-1/2 Default &amp; HYBRID_SHARD Prefetch For Giant Weights:</strong> cut HBM waste!</li>
+        <li><strong>Shrink Pipeline Bubbles Cleanly With 1F1B Interleaving &amp; Stage Balancing:</strong> keep stages busy cleanly!</li>
+        <li><strong>Balance Long-Context Ring Attention With Zigzag Causal Pairs:</strong> kill triangular compute skew!</li>
+        <li><strong>Run Rail-Optimized RDMA + ECN, Striped Lustre Checkpoints &amp; SDC GEMM Scrubs:</strong> protect giant fleets!</li>
+      </ul>
+      <p><strong>Cluster Engineering Verification &amp; Operational Readiness Standards:</strong> Verifying exact distributed resource bounds ahead of costly multi-node reservations avoids expensive idle hardware stalls cleanly before jobs even allocate racks. Always calculate exact ZeRO optimizer partitioning ratios alongside pipeline stage idle bubble durations quantitatively against actual fabric bisection speeds across switches, measure baseline point-to-point and collective Ring-Reduce link saturation cleanly via automated cluster diagnostic benchmarks prior to multi-week training runs, validate parallel filesystem stripe widths cleanly on sample multi-terabyte state dumps so routine fault recovery completes swiftly within strict operational timeouts, and quarantine hardware exhibiting flaky arithmetic results automatically cleanly without manual engineer babysitting.</p>
+      <div class="tbl-wrap"><table class="hand" aria-label="4D Parallelism Bandwidth &amp; Scale Decision Reference">
+        <thead><tr><th>Axis</th><th>Recommended Scope</th><th>Collective Pattern</th><th>Primary Failure Mode Avoided</th></tr></thead>
+        <tbody>
+          <tr><td>Data (DP / ZeRO-2)</td><td>Global Clos RDMA</td><td>ReduceScatter + AllGather</td><td>Duplicate gradient AllReduces during grad accum</td></tr>
+          <tr><td>FSDP (ZeRO-3)</td><td>HYBRID_SHARD Node</td><td>Prefetched Weight Gather</td><td>Stranding 7B/70B weights cleanly over slow NICs</td></tr>
+          <tr><td>Tensor + Seq (TP+SP)</td><td>Intra-Node NVLink (8)</td><td>2x Block Critical AllReduce</td><td>Multi-node 16-way TP ethernet bottlenecks</td></tr>
+          <tr><td>Pipeline (1F1B / ZB)</td><td>Adjacent Spine Nodes</td><td>Point-to-Point Activation</td><td>GPipe 46%+ idle wave &amp; uneven head stage stalls</td></tr>
+          <tr><td>Context (Zigzag CP)</td><td>Extended Sequence Ring</td><td>Asynchronous KV Ring P2P</td><td>Causal mask lower-triangle rank starvation</td></tr>
+        </tbody>
+      </table></div>
+      <p><strong>Hardware-Aware Parallel Design Summary:</strong> Bridging electrical network topologies smoothly into mathematical parallelism guarantees massive frontier training and ultra-low-latency multi-GPU inference workloads sustain predictable scaling economics without wasting scarce accelerator racks waiting behind avoidable collective stalls, mismatched pipeline stages, storage checkpoint locks, or silent numerical hardware faults cleanly across long production lifetimes.</p>
+    </div>
+    <h3>Authoritative References &amp; Foundational Sources</h3>
+    <ol class="refs">
+      <li>S. Rajbhandari, J. Rasley, O. Ruwase, and Y. He, &ldquo;ZeRO: Memory optimizations toward training trillion parameter models,&rdquo; <em>IEEE/ACM SC20</em>, 2020.</li>
+      <li>M. Shoeybi, M. Patwary, R. Puri, P. LeGresley, J. Casper, and B. Catanzaro, &ldquo;Megatron-LM: Training multi-billion parameter language models using model parallelism,&rdquo; <em>arXiv:1909.08053</em>, 2019.</li>
+      <li>D. Narayanan, M. Shoeybi, J. Casper, P. LeGresley, M. Patwary, V. Korthikanti, et al., &ldquo;Efficient large-scale language model training on GPU clusters using Megatron-LM,&rdquo; <em>IEEE/ACM SC21</em>, 2021.</li>
+      <li>Y. Huang, Y. Cheng, A. Bapna, O. Firat, D. Chen, et al., &ldquo;GPipe: Efficient training of giant neural networks using pipeline parallelism,&rdquo; <em>NeurIPS</em>, vol. 32, 2019.</li>
+      <li>V. A. Korthikanti, J. Casper, S. Lym, L. McAfee, M. Andersch, et al., &ldquo;Reducing activation recomputation in large transformer models,&rdquo; <em>MLSys</em>, vol. 5, 2023.</li>
+      <li>Y. Zhao, A. Gu, R. Varma, L. Luo, C.-C. Huang, M. Xu, et al., &ldquo;PyTorch FSDP: Experiences on scaling fully sharded data parallel,&rdquo; <em>PVLDB</em>, vol. 16, no. 12, pp. 3848&ndash;3860, 2023.</li>
+      <li>H. Liu, M. Zaharia, and P. Abbeel, &ldquo;Ring attention with blockwise transformers for near-infinite context,&rdquo; <em>ICLR</em>, 2024.</li>
+      <li>P. Qi, X. Wan, G. Huang, and M. Lin, &ldquo;Zero bubble (almost) pipeline parallelism,&rdquo; <em>ICLR</em>, 2024.</li>
+      <li>P. Patarasuk and X. Yuan, &ldquo;Bandwidth optimal all-reduce algorithms for clusters of workstations,&rdquo; <em>Journal of Parallel and Distributed Computing</em>, vol. 69, no. 2, pp. 117&ndash;124, 2009.</li>
+      <li>A. Grattafiori, A. Dubey, A. Jauhri, et al. (Meta AI), &ldquo;The Llama 3 herd of models (Cluster Infrastructure, RDMA RoCEv2 &amp; SDC Sections),&rdquo; <em>arXiv:2407.21783</em>, 2024.</li>
+      <li>M. Al-Fares, A. Loukissas, and A. Vahdat, &ldquo;A scalable, commodity data center network architecture,&rdquo; <em>ACM SIGCOMM</em>, pp. 63&ndash;74, 2008.</li>
+      <li>S. Williams, A. Waterman, and D. Patterson, &ldquo;Roofline: An insightful visual performance model for multicore architectures,&rdquo; <em>Communications of the ACM</em>, vol. 52, no. 4, pp. 65&ndash;76, 2009.</li>
+      <li>P. H. Hochschild, P. Turner, J. C. Mogul, R. Govindaraju, P. Ranganathan, D. E. Culler, and A. Vahdat, &ldquo;Cores that don&rsquo;t count,&rdquo; <em>ACM HotOS</em>, pp. 9&ndash;16, 2021.</li>
+      <li>T. Dao, &ldquo;FlashAttention-2: Faster attention with better parallelism and work partitioning,&rdquo; <em>ICLR</em>, 2024.</li>
+      <li>J. Dean, G. Corrado, R. Monga, K. Chen, M. Devin, et al., &ldquo;Large scale distributed deep networks,&rdquo; <em>NeurIPS</em>, vol. 25, pp. 1223&ndash;1231, 2012.</li>
+    </ol>
+    <div class="chap-nav">
+      <a href="../model-serving-kubernetes/">&larr; Previous: Model Serving and Kubernetes (Ch. 21.10)</a>
+      <span>Part XXI &middot; MLOps, LLMOps &amp; Production AI &middot; Chapter 21.11</span>
+      <span class="next-pending">Next: <em class="term">LLMOps (Ch. 21.12)</em> &rarr;</span>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="ft">
+  <div class="wrap">
+    <div><strong>Dr. Anubha Parashar</strong> &middot; AI Interactive Lecture Book &middot; Ch. 21.11 Distributed AI Infrastructure</div>
+    <div><a href="../">&uarr; Full Curriculum Index</a></div>
+  </div>
+</footer>
+
+<nav class="lx" aria-label="Chapter quick index">
+  <a href="#interconnect-roofline-memory-hierarchy"><i>01</i>Cluster Roofline</a>
+  <a href="#ring-allreduce-data-parallelism"><i>02</i>Ring AllReduce &amp; DDP</a>
+  <a href="#zero-fsdp-memory-partitioning"><i>03</i>ZeRO &amp; FSDP Sharding</a>
+  <a href="#megatron-tensor-sequence-parallelism"><i>04</i>Tensor &amp; Seq Parallel</a>
+  <a href="#pipeline-parallelism-gpipe-1f1b-bubbles"><i>05</i>Pipeline Bubbles</a>
+  <a href="#three-dimensional-parallel-context-ring"><i>06</i>3D + Ring Parallel</a>
+  <a href="#rdma-infini-band-ecn-clos-fabrics"><i>07</i>RDMA &amp; Fabrics</a>
+  <a href="#parallel-storage-power-thermal-sdc"><i>08</i>Storage &amp; SDC Health</a>
+  <a href="#project"><i>09</i>ZeRO &amp; Bubble Lab</a>
+  <a href="#summary"><i>10</i>Summary</a>
+</nav>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const C = { bg: '#ffffff', fg: '#16202A', muted: '#586572', line: '#D6DCE1', soft: '#E8ECEF', ink: '#2747C9', lda: '#166534', cA: '#0F8278', cB: '#CF7F12', cC: '#BE2F48', purple: '#7848A4' };
+  const DPR = () => Math.min(2, window.devicePixelRatio || 1);
+  function prep(id) {
+    const cv = document.getElementById(id); if (!cv) return null;
+    const rc = cv.getBoundingClientRect(), d = DPR();
+    const w = Math.max(280, Math.round(rc.width || cv.parentElement?.clientWidth || 640));
+    const h = Math.max(190, Math.round(rc.height || w * 0.625));
+    if (cv.width !== w * d || cv.height !== h * d) { cv.width = w * d; cv.height = h * d; }
+    const ctx = cv.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || C.bg;
+    ctx.fillRect(0, 0, w, h);
+    return { ctx, w, h };
+  }
+  function grid(ctx, p, x0, x1, y0, y1, xl, yl, ny = 4) {
+    const { l, r, t, b } = p;
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1;
+    for (let i = 0; i <= ny; i++) {
+      const yy = t + (b - t) * (i / ny);
+      ctx.beginPath(); ctx.moveTo(l, yy); ctx.lineTo(r, yy); ctx.stroke();
+      const val = y1 - (y1 - y0) * (i / ny);
+      ctx.fillStyle = C.muted; ctx.font = '10px "IBM Plex Mono", monospace'; ctx.textAlign = 'right';
+      ctx.fillText(Math.abs(val) >= 100 ? val.toFixed(0) : val.toFixed(2), l - 6, yy + 3.5);
+    }
+    ctx.beginPath(); ctx.moveTo(l, t); ctx.lineTo(l, b); ctx.lineTo(r, b); ctx.strokeStyle = C.muted; ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10.5px "IBM Plex Sans", sans-serif'; ctx.textAlign = 'right'; ctx.fillText(xl, r, b + 20);
+    ctx.textAlign = 'left'; ctx.fillText(yl, l + 4, t - 6);
+  }
+  const mapX = (x, x0, x1, p) => p.l + ((x - x0) / (x1 - x0 || 1)) * (p.r - p.l);
+  const mapY = (y, y0, y1, p) => p.b - ((y - y0) / (y1 - y0 || 1)) * (p.b - p.t);
+
+
+  const K = { pri: '#1765a3', sec: '#0f766e', warn: '#b45309', acc: '#b91c1c', mut: '#64748b', gri: '#d8e0eb', dark: '#0f172a' };
+  const el = id => document.getElementById(id);
+  function seg(cvId, fn) {
+    const btns = $$('#top .seg button');
+    const st = { value: btns[0] ? btns[0].dataset.hm : '' };
+    btns.forEach(b => b.addEventListener('click', () => {
+      btns.forEach(z => z.classList.remove('active'));
+      b.classList.add('active');
+      st.value = b.dataset.hm;
+      fn(st.value);
+    }));
+    const hStep = el('hero-step');
+    if (hStep && btns.length) hStep.addEventListener('click', () => {
+      const idx = (btns.findIndex(b => b.classList.contains('active')) + 1) % btns.length;
+      btns[idx].click();
+    });
+    return st;
+  }
+
+  function drawAxes(ctx, w, h, pad, xl, yl) {
+    ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(pad, pad); ctx.lineTo(pad, h - pad); ctx.lineTo(w - pad, h - pad); ctx.stroke();
+    ctx.fillStyle = K.mut; ctx.font = '11px Inter, sans-serif'; ctx.textAlign = 'center';
+    if (xl) ctx.fillText(xl, w / 2, h - 8);
+    if (yl) { ctx.save(); ctx.translate(14, h / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(yl, 0, 0); ctx.restore(); }
+  }
+
+  function renderHero(mode) {
+    const { ctx, w, h } = prep('hero-cv'); ctx.clearRect(0, 0, w, h);
+    const pad = 42, pw = w - 2 * pad, ph = h - 2 * pad;
+    if (mode === 'pipe') {
+      drawAxes(ctx, w, h, pad, 'Micro-Batches m (p=8 stages)', 'Idle Bubble %');
+      ctx.strokeStyle = K.pri; ctx.lineWidth = 2.4; ctx.beginPath();
+      for (let m = 4; m <= 64; m += 2) { const f = (7 / (m + 7)) * 100, x = pad + ((m - 4) / 60) * pw, y = h - pad - (f / 70) * ph; m === 4 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); }
+      ctx.stroke();
+      ctx.fillStyle = K.acc; ctx.beginPath(); ctx.arc(pad + ((8 - 4) / 60) * pw, h - pad - (46.67 / 70) * ph, 5.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = K.sec; ctx.beginPath(); ctx.arc(pad + ((32 - 4) / 60) * pw, h - pad - (17.95 / 70) * ph, 6, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = K.dark; ctx.font = 'bold 9.5px Inter,sans-serif'; ctx.textAlign = 'left'; ctx.fillText('m=8 (46.67%) -> m=32 (17.95% Bubble)', pad + 18, pad + 22);
+    } else if (mode === '3d') {
+      drawAxes(ctx, w, h, pad, 'Fabric Hierarchy', 'Bandwidth (Log GB/s)');
+      [['HBM3e 3.35TB', 1.0, K.sec], ['NVLink 900GB', 0.80, K.pri], ['IB RDMA 50GB', 0.42, K.warn], ['TCP Lossy', 0.16, K.acc]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 6.2, x = pad + 18 + idx * (pw / 4.2), bh = v * ph;
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 8.5px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm, x + bw / 2, h - pad - bh - 5);
+      });
+    } else {
+      drawAxes(ctx, w, h, pad, 'ZeRO Stage (7B Model / 64 GPUs)', 'Static GB / GPU');
+      [['DP (112.0)', 112, K.acc], ['Z1 (29.3)', 29.31, K.warn], ['Z2 (15.5)', 15.53, K.pri], ['Z3 (1.75)', 1.75, K.sec]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 6.2, x = pad + 18 + idx * (pw / 4.2), bh = Math.max(4, (v / 120) * ph);
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 9px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm, x + bw / 2, h - pad - bh - 5);
+      });
+    }
+  }
+  const heroSeg = seg('hero-cv', renderHero);
+
+  function updS1() {
+    const psi = +el('s1-par').value, ck = +el('s1-ckpt').value, nv = +el('s1-nv').value;
+    el('s1-par-o').value = psi + 'B'; el('s1-ckpt-o').value = ck ? 'Selective Ckpt' : 'Naive Full Act'; el('s1-nv-o').value = nv ? '900 GB/s NVL' : '50 GB/s IB';
+    const stat = 16 * psi, act = ck ? 14 : 46;
+    el('s1-k1').textContent = stat.toFixed(1) + ' GB'; el('s1-k2').textContent = stat <= 65 ? 'FITS (+Act)' : 'EXCEEDS 80GB!'; el('s1-k3').textContent = nv ? '900 GB/s' : '50 GB/s'; el('s1-k4').textContent = act + ' GB Act';
+    el('s1-say').textContent = 'Unsharded ' + psi + 'B model requires ' + stat.toFixed(1) + ' GB just for 16N parameters + Adam states (' + (stat > 75 ? 'OOMs single 80GB GPU immediately!' : 'tight on HBM!') + ').';
+    const pad = 34;
+    const c1 = prep('s1-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Fabric Layer', 'Speed (Log)');
+    [['HBM3e', 1.0, K.sec], ['NVLink', 0.80, K.pri], ['RDMA IB', 0.42, K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 5.2, x = pad + 20 + idx * (pw / 3.2), bh = v * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm, x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s1-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, '16N State Component', 'GB (' + psi + 'B)');
+    [['W+G (4N)', 4 * psi, K.pri], ['FP32 Mst (4N)', 4 * psi, K.warn], ['Adam m,v (8N)', 8 * psi, K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 5.2, x = pad + 20 + idx * (pw2 / 3.2), bh = (v / Math.max(1, 9 * psi)) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm, x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS2() {
+    const n = +el('s2-n').value, bkt = +el('s2-bkt').value, acc = +el('s2-acc').value;
+    el('s2-n-o').value = n + ' GPUs'; el('s2-bkt-o').value = bkt ? 'Async 25MB Bkt' : 'Tail Flush Only'; el('s2-acc-o').value = acc + ' micro-steps';
+    const rHop = 2 * (n - 1), tHop = Math.round(4 * Math.log2(n));
+    const eff = Math.min(97, (bkt ? 88 : 66) + Math.min(8, acc * 1.5) - n * 0.015);
+    el('s2-k1').textContent = rHop + ' vs ' + tHop + ' hops'; el('s2-k2').textContent = acc + 'x Less Sync'; el('s2-k3').textContent = eff.toFixed(0) + '% Linear'; el('s2-k4').textContent = '100% Full Replica';
+    el('s2-say').textContent = 'At ' + n + ' workers, Binary Tree slashes hops (' + rHop + ' -> ' + tHop + '), while no_sync(' + acc + ') + backward bucketing holds ' + eff.toFixed(0) + '% DDP scaling efficiency cleanly!';
+    const pad = 34;
+    const c1 = prep('s2-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'GPU Count N', 'Sequential Hops');
+    c1.ctx.strokeStyle = K.acc; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath(); c1.ctx.moveTo(pad, c1.h - pad - 0.02 * ph); c1.ctx.lineTo(pad + pw, c1.h - pad - 0.96 * ph); c1.ctx.stroke();
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.4; c1.ctx.beginPath();
+    for (let xN = 4; xN <= 512; xN += 16) { const h2 = 4 * Math.log2(xN), x = pad + ((xN - 4) / 508) * pw, y = c1.h - pad - (h2 / 1024) * ph; xN === 4 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    const c2 = prep('s2-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Overlap Mode', 'Step Time (ms)');
+    [['Seq Flush', 100, K.acc], ['Selected (' + eff.toFixed(0) + '%)', 100 - (bkt ? 24 : 0), bkt ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = (v / 110) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm, x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS3() {
+    const stg = +el('s3-stg').value, p = +el('s3-p').value, n = +el('s3-n').value;
+    el('s3-stg-o').value = ['Stage 0 (DDP)', 'ZeRO-1 (OS)', 'ZeRO-2 (OS+G)', 'ZeRO-3 (FSDP All)'][stg];
+    el('s3-p-o').value = p + 'B'; el('s3-n-o').value = n + ' GPUs';
+    const mem = [16 * p, 4 * p + (12 * p) / n, 2 * p + (14 * p) / n, (16 * p) / n][stg];
+    const cm = stg === 3 ? '3.0*Psi (1.5x)' : '2.0*Psi (1.0x)';
+    el('s3-k1').textContent = mem.toFixed(2) + ' GB'; el('s3-k2').textContent = cm; el('s3-k3').textContent = mem <= 65 ? 'FITS CLEANLY' : 'OVER 80GB HBM!'; el('s3-k4').textContent = stg === 3 ? 'HYBRID_SHARD Block' : 'Free Memory Cut!';
+    el('s3-say').textContent = 'Stage ' + stg + ' on ' + p + 'B/' + n + ' GPUs drops static state strictly down to ' + mem.toFixed(2) + ' GB/GPU at network cost ' + cm + '!';
+    const pad = 34;
+    const c1 = prep('s3-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'ZeRO Stage', 'GB / GPU');
+    [['DDP', 16 * p, K.acc], ['Z1', 4 * p + (12 * p) / n, K.warn], ['Z2', 2 * p + (14 * p) / n, K.pri], ['Z3', (16 * p) / n, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 6.2, x = pad + 18 + idx * (pw / 4.2), bh = Math.max(4, Math.min(1, v / (16 * p * 1.05)) * ph);
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v.toFixed(1), x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s3-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Stage', 'Comm Mult');
+    [['DDP', 2.0, K.pri], ['Z1/Z2', 2.0, K.sec], ['Z3', 3.0, K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 5.2, x = pad + 20 + idx * (pw2 / 3.2), bh = (v / 3.5) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v + 'x', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS4() {
+    const tp = +el('s4-tp').value, sp = +el('s4-sp').value, seq = +el('s4-seq').value;
+    el('s4-tp-o').value = 'TP = ' + tp; el('s4-sp-o').value = sp ? 'Seq Parallel On' : 'Dup LayerNorm'; el('s4-seq-o').value = seq + 'K tok';
+    const intra = tp <= 8;
+    const spd = intra ? tp * 0.88 : tp * 0.35;
+    const actCut = sp ? (100 - 100 / tp).toFixed(0) + '% Saved' : '0% (Replicated!)';
+    el('s4-k1').textContent = intra ? 'Intra-NVLink Fast' : 'CROSS-NODE SLOW!'; el('s4-k2').textContent = spd.toFixed(1) + 'x Tok/s'; el('s4-k3').textContent = actCut; el('s4-k4').textContent = intra ? 'Bounded Low Sync' : 'CRITICAL PATH STALL';
+    el('s4-say').textContent = 'TP=' + tp + (intra ? ' executes smoothly inside 900 GB/s NVLink achieving ' : ' crosses slow 50 GB/s inter-node switches stalling backward paths (only ') + spd.toFixed(1) + 'x speedup); SP cuts LN act RAM cleanly!';
+    const pad = 34;
+    const c1 = prep('s4-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'TP Degree (1..16)', 'Rel Token Rate');
+    c1.ctx.strokeStyle = K.pri; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let xT = 1; xT <= 16; xT++) { const s = xT <= 8 ? xT * 0.88 : xT * 0.35, x = pad + ((xT - 1) / 15) * pw, y = c1.h - pad - (s / 8.5) * ph; xT === 1 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    const c2 = prep('s4-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Residual + LN Mode', 'GB Activation (' + seq + 'k)');
+    const dup = seq * 0.65, shd = sp ? dup / tp : dup;
+    [['Replicated LN', dup, K.acc], ['SP Partitioned', shd, sp ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = Math.max(4, (v / Math.max(5, dup * 1.1)) * ph2);
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(1) + 'G', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS5() {
+    const p = +el('s5-p').value, m = +el('s5-m').value, v = +el('s5-v').value;
+    el('s5-p-o').value = p + ' stages'; el('s5-m-o').value = m + ' batches'; el('s5-v-o').value = 'v = ' + v + ' loops';
+    const bbl = ((p - 1) / (v * m + p - 1)) * 100;
+    const nv = ((p - 1) / (2 * p - 1)) * 100;
+    el('s5-k1').textContent = bbl.toFixed(2) + '%'; el('s5-k2').textContent = nv.toFixed(2) + '%'; el('s5-k3').textContent = (m / p).toFixed(1) + 'x Less Act'; el('s5-k4').textContent = bbl < 20 ? 'HIGH EFF!' : 'Bubble Heavy';
+    el('s5-say').textContent = 'p=' + p + ' stages, m=' + m + ' microbatches, v=' + v + ' virtual loops yields exact idle bubble = ' + bbl.toFixed(2) + '% (vs naive m=p wasting ' + nv.toFixed(2) + '%)!';
+    const pad = 34;
+    const c1 = prep('s5-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Microbatches m (4..64)', 'Idle Bubble %');
+    c1.ctx.strokeStyle = K.pri; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let xm = 4; xm <= 64; xm += 4) { const f = ((p - 1) / (v * xm + p - 1)) * 100, x = pad + ((xm - 4) / 60) * pw, y = c1.h - pad - (f / 80) * ph; xm === 4 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    const px = pad + ((m - 4) / 60) * pw, py = c1.h - pad - (bbl / 80) * ph;
+    c1.ctx.fillStyle = bbl < 20 ? K.sec : K.acc; c1.ctx.beginPath(); c1.ctx.arc(px, py, 5.5, 0, Math.PI * 2); c1.ctx.fill();
+    const c2 = prep('s5-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Schedule RAM', 'Buffered Micros');
+    [['GPipe O(m)', m, K.acc], ['1F1B O(p)', p, K.sec]].forEach(([nm, val, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = (val / Math.max(16, m * 1.1)) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' (' + val + ')', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS6() {
+    const gpu = +el('s6-gpu').value, cp = +el('s6-cp').value, zig = +el('s6-zig').value;
+    el('s6-gpu-o').value = gpu + ' GPUs'; el('s6-cp-o').value = 'CP = ' + cp; el('s6-zig-o').value = zig ? 'Zigzag Symmetric' : 'Naive Linear';
+    const tp = 8, pp = gpu >= 64 ? 4 : 2, dp = Math.max(1, Math.floor(gpu / (tp * cp * pp)));
+    const skew = cp > 1 && !zig ? (cp * 1.8).toFixed(1) + 'x Straggler!' : '1.0x Balanced';
+    const mfu = (zig ? 52 : 34) - cp * 0.4;
+    el('s6-k1').textContent = tp + 'x' + cp + 'x' + pp + 'x' + dp; el('s6-k2').textContent = (dp * 0.5).toFixed(1) + 'M Tok'; el('s6-k3').textContent = skew; el('s6-k4').textContent = mfu.toFixed(0) + '% MFU';
+    el('s6-say').textContent = 'Grid TP=8 x CP=' + cp + ' x PP=' + pp + ' x DP=' + dp + ': ' + (zig || cp === 1 ? 'Zigzag pairing keeps causal masks perfectly load-balanced (~' + mfu.toFixed(0) + '% MFU)!' : 'Contiguous slicing bottlenecks Rank ' + (cp - 1) + ' heavily!');
+    const pad = 34;
+    const c1 = prep('s6-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'GPU Cluster Size', 'Rel Goodput');
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath(); c1.ctx.moveTo(pad, c1.h - pad - 0.05 * ph); c1.ctx.lineTo(pad + pw, c1.h - pad - 0.90 * ph); c1.ctx.stroke();
+    const c2 = prep('s6-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'CP Context Rank', 'Causal FLOPs');
+    const bars = zig || cp === 1 ? [0.5, 0.5, 0.5] : [0.18, 0.50, 0.96];
+    ['Rank 0', 'Mid', 'Last Rank'].forEach((nm, idx) => {
+      const bw = pw2 / 5.2, x = pad + 20 + idx * (pw2 / 3.2), bh = bars[idx] * ph2;
+      c2.ctx.fillStyle = zig || cp === 1 ? K.sec : K.acc; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm, x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS7() {
+    const fab = +el('s7-fab').value, ecn = +el('s7-ecn').value, drp = +el('s7-drp').value;
+    const fNames = ['TCP Kernel Stack', 'RoCEv2 Clos', 'InfiniBand AR'];
+    el('s7-fab-o').value = fNames[fab]; el('s7-ecn-o').value = ecn ? 'ECN + Adaptive Spray' : 'Static ECMP Hash'; el('s7-drp-o').value = drp.toFixed(2) + '%';
+    const eff = fab === 0 ? Math.max(15, 58 - drp * 380) : (fab === 1 ? (ecn ? 88 - drp * 90 : 62 - drp * 140) : (ecn ? 96 - drp * 30 : 78 - drp * 60));
+    el('s7-k1').textContent = eff.toFixed(0) + '% Bus Eff'; el('s7-k2').textContent = fab === 0 ? '32% Host CPU!' : '0% Kernel Bypass'; el('s7-k3').textContent = ecn ? 'Clean Balanced' : 'ECMP Collision!'; el('s7-k4').textContent = eff >= 85 ? 'ROCK SOLID' : 'CONGESTED!';
+    el('s7-say').textContent = fNames[fab] + ' (' + (ecn ? 'Adaptive ECN' : 'ECMP collisions') + ') holds ' + eff.toFixed(0) + '% bus efficiency at ' + drp.toFixed(2) + '% drop noise cleanly!';
+    const pad = 34;
+    const c1 = prep('s7-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Fabric Choice', 'Bus Eff %');
+    [['TCP/IP', Math.max(15, 58 - drp * 380), K.acc], ['Selected', eff, eff > 82 ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = (v / 105) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v.toFixed(0) + '%', x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s7-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Incast Burst Time', 'Buffer Fill %');
+    c2.ctx.strokeStyle = ecn ? K.sec : K.acc; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let t = 0; t <= 24; t++) { const q = ecn ? 25 + 15 * Math.sin(t * 0.4) : Math.min(98, 25 + t * 3.8), x = pad + (t / 24) * pw2, y = c2.h - pad - (q / 105) * ph2; t === 0 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS8() {
+    const str = +el('s8-str').value, n = +el('s8-n').value, sdc = +el('s8-sdc').value;
+    el('s8-str-o').value = ['Single NFS Server', 'Tiered S3 Unsharded', 'Lustre NVMe Parallel'][str];
+    el('s8-n-o').value = n + ' chips'; el('s8-sdc-o').value = sdc ? 'Pre-Run Scrub On' : 'No Scrubbing';
+    const flushSec = [1500, 210, 18][str];
+    const risk = (1 - Math.pow(1 - 0.001, n)) * 100;
+    el('s8-k1').textContent = flushSec + ' s'; el('s8-k2').textContent = risk.toFixed(1) + '% Cohort Fault'; el('s8-k3').textContent = sdc ? 'Caught Pre-Run' : 'UNPROTECTED!'; el('s8-k4').textContent = str === 2 && sdc ? 'PRODUCTION GRADE' : 'STALL RISK!';
+    el('s8-say').textContent = 'Flushing 1.8TB takes ' + flushSec + 's; across ' + n + ' chips, raw SDC silicon hit probability is ' + risk.toFixed(1) + '% (' + (sdc ? 'isolated via 10s GEMM scrub!' : 'corrupts runs silently!') + ')';
+    const pad = 34;
+    const c1 = prep('s8-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Storage Tier', 'Ckpt Stall (Log s)');
+    [['Single NFS', 1.0, K.acc], ['Unsharded S3', 0.65, K.warn], ['Lustre 100GB/s', 0.25, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 5.2, x = pad + 20 + idx * (pw / 3.2), bh = v * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm, x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s8-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Chips N', '1+ Defect Prob %');
+    c2.ctx.strokeStyle = K.acc; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let c = 64; c <= 2048; c += 64) { const pr = (1 - Math.pow(0.999, c)) * 100, x = pad + ((c - 64) / 1984) * pw2, y = c2.h - pad - (pr / 100) * ph2; c === 64 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updProj() {
+    const psi = +el('p-psi').value, n = +el('p-n').value, m = +el('p-m').value;
+    el('p-psi-o').value = psi + 'B'; el('p-n-o').value = n + ' GPUs'; el('p-m-o').value = 'm = ' + m;
+    const dp = 16 * psi, z1 = 4 * psi + (12 * psi) / n, z2 = 2 * psi + (14 * psi) / n, z3 = (16 * psi) / n;
+    const bbl = (7 / (m + 7)) * 100, nv = 46.67;
+    el('p-k1').textContent = dp.toFixed(1) + ' GB'; el('p-k2').textContent = z3.toFixed(2) + ' GB'; el('p-k3').textContent = bbl.toFixed(2) + '%'; el('p-k4').textContent = 'vs ' + nv + '%';
+    el('p-say').textContent = 'ZeRO-3 ' + psi + 'B/' + n + 'GPU = ' + z3.toFixed(2) + 'GB (DP=' + dp.toFixed(1) + 'GB) | PP Bubble = ' + bbl.toFixed(2) + '% (vs ' + nv + '% @ m=8)!';
+    const pad = 34;
+    const p1 = prep('p-cv1'); p1.ctx.clearRect(0, 0, p1.w, p1.h);
+    const pw = p1.w - 2 * pad, ph = p1.h - 2 * pad; drawAxes(p1.ctx, p1.w, p1.h, pad, 'ZeRO Stage', 'GB / GPU');
+    [['DP', dp, K.acc], ['Z1', z1, K.warn], ['Z2', z2, K.pri], ['Z3', z3, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 6.2, x = pad + 18 + idx * (pw / 4.2), bh = Math.max(4, (v / Math.max(10, dp * 1.05)) * ph);
+      p1.ctx.fillStyle = col; p1.ctx.fillRect(x, p1.h - pad - bh, bw, bh);
+      p1.ctx.fillStyle = K.dark; p1.ctx.font = 'bold 9px Inter,sans-serif'; p1.ctx.textAlign = 'center'; p1.ctx.fillText(nm + ' ' + v.toFixed(1), x + bw / 2, p1.h - pad - bh - 5);
+    });
+    const p2 = prep('p-cv2'); p2.ctx.clearRect(0, 0, p2.w, p2.h);
+    const pw2 = p2.w - 2 * pad, ph2 = p2.h - 2 * pad; drawAxes(p2.ctx, p2.w, p2.h, pad, 'Microbatches m (8..64)', 'PP Bubble %');
+    p2.ctx.strokeStyle = K.pri; p2.ctx.lineWidth = 2.2; p2.ctx.beginPath();
+    for (let xm = 8; xm <= 64; xm += 4) { const f = (7 / (xm + 7)) * 100, x = pad + ((xm - 8) / 56) * pw2, y = p2.h - pad - (f / 55) * ph2; xm === 8 ? p2.ctx.moveTo(x, y) : p2.ctx.lineTo(x, y); }
+    p2.ctx.stroke();
+    p2.ctx.fillStyle = K.sec; p2.ctx.beginPath(); p2.ctx.arc(pad + ((m - 8) / 56) * pw2, p2.h - pad - (bbl / 55) * ph2, 5.5, 0, Math.PI * 2); p2.ctx.fill();
+    const p3 = prep('p-cv3'); p3.ctx.clearRect(0, 0, p3.w, p3.h);
+    const pw3 = p3.w - 2 * pad, ph3 = p3.h - 2 * pad; drawAxes(p3.ctx, p3.w, p3.h, pad, 'ZeRO Bandwidth', 'Psi Mult');
+    [['Z1 / Z2 (Free)', 2.0, K.sec], ['Z3 (AllGather)', 3.0, K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw3 / 4.2, x = pad + 26 + idx * (pw3 / 2.2), bh = (v / 3.5) * ph3;
+      p3.ctx.fillStyle = col; p3.ctx.fillRect(x, p3.h - pad - bh, bw, bh);
+      p3.ctx.fillStyle = K.dark; p3.ctx.font = 'bold 9px Inter,sans-serif'; p3.ctx.textAlign = 'center'; p3.ctx.fillText(nm + ' ' + v + 'x', x + bw / 2, p3.h - pad - bh - 5);
+    });
+  }
+
+  [
+    [['s1-par','s1-ckpt','s1-nv'], updS1], [['s2-n','s2-bkt','s2-acc'], updS2], [['s3-stg','s3-p','s3-n'], updS3],
+    [['s4-tp','s4-sp','s4-seq'], updS4], [['s5-p','s5-m','s5-v'], updS5], [['s6-gpu','s6-cp','s6-zig'], updS6],
+    [['s7-fab','s7-ecn','s7-drp'], updS7], [['s8-str','s8-n','s8-sdc'], updS8], [['p-psi','p-n','p-m'], updProj]
+  ].forEach(([ids, fn]) => ids.forEach(i => el(i).addEventListener('input', fn)));
+
+  el('p-run').addEventListener('click', updProj);
+  el('p-def').addEventListener('click', () => { el('p-psi').value = 7; el('p-n').value = 64; el('p-m').value = 32; updProj(); });
+
+  function drawAll() {
+    renderHero(heroSeg.value);
+    updS1(); updS2(); updS3(); updS4(); updS5(); updS6(); updS7(); updS8(); updProj();
+  }
+
+
+  $('#copy-py').addEventListener('click', () => { try { navigator.clipboard?.writeText($('#py-code').textContent)?.catch(() => {}); } catch {} });
+  const secs = [...document.querySelectorAll('section.chap')];
+  const obs = new IntersectionObserver(es => {
+    for (const e of es) if (e.isIntersecting) {
+      const id = e.target.id;
+      $$('#navlinks a, .lx a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + id));
+    }
+  }, { rootMargin: '-45% 0px -45% 0px' });
+  secs.forEach(s => obs.observe(s));
+  window.addEventListener('scroll', () => {
+    const h = document.documentElement.scrollHeight - window.innerHeight;
+    $('#progress').style.width = (h > 0 ? Math.min(100, (window.scrollY / h) * 100) : 0) + '%';
+  }, { passive: true });
+  window.addEventListener('resize', drawAll);
+  drawAll();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,1299 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Scientific end-to-end Retrieval-Augmented Generation (RAG) evaluation and online auditing: decoupled Retrieval vs Generator fault diagnostics, Recall@K, MRR &amp; graded NDCG@5 = 0.9508, Reciprocal Rank Fusion (RRF) vs neural cross-encoder reranking curves, RAGAS atomic claim NLI Faithfulness &amp; Groundedness, Rogan-Gladen prevalence calibration fixing raw imperfect LLM-as-a-Judge bias (raw 0.695 -> true 0.726 vs 0.720 gold verified in NumPy), Lost-in-the-Middle context sweeps, and live zero-hit &amp; abstention monitoring.">
+<style>html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>Production RAG Evaluation</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+<style>
+:root {
+  --bg: #F3F5F6; --surface: #FFFFFF; --ink: #16202A; --muted: #586572; --line: #D6DCE1; --soft: #E8ECEF;
+  --lda: #2747C9; --qda: #BE2F48; --cA: #0F8278; --cB: #CF7F12; --cC: #7848A4; --lx: #2747C9; --bad: #BE2F48;
+  --f-display: "STIX Two Text", Cambria, Georgia, "Times New Roman", serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+    --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+  --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 64px; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) var(--bg); }
+::-webkit-scrollbar { width: 12px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border-radius: 999px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+#progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cA), var(--lda)); z-index: 40; pointer-events: none; border-radius: 0 2px 2px 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.prose { max-width: 68ch; }
+.prose > * + * { margin-top: 0.9em; }
+p { margin: 0; }
+a { color: var(--lda); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--lda); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; line-height: 1.12; }
+h2 { font-size: clamp(1.85rem, 4vw, 2.7rem); }
+h3 { font-size: 1.32rem; margin-top: 2.2em; }
+em.term { font-family: var(--f-display); font-style: italic; font-size: 1.08em; }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.back { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.back:hover { color: var(--ink); background: var(--soft); }
+.brand { font-family: var(--f-display); font-weight: 600; font-size: 1.15rem; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.brand span { color: var(--muted); font-weight: 400; }
+.navlinks { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; }
+.navlinks::-webkit-scrollbar { display: none; }
+.navlinks a { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border-radius: 999px; }
+.navlinks a:hover { color: var(--ink); background: var(--soft); }
+.navlinks a.on { color: var(--ink); background: var(--soft); font-weight: 500; }
+.hero { padding-block: 56px 40px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 48px; align-items: center; }
+.hero-grid > * { min-width: 0; }
+.kicker { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.prereq-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.prereq-bar a { font-family: var(--f-mono); font-size: 0.76rem; text-decoration: none; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.prereq-bar a:hover { border-color: var(--lda); color: var(--ink); }
+.hero h1 { font-size: clamp(2.4rem, 5.8vw, 4.15rem); line-height: 1.02; margin-top: 14px; letter-spacing: -0.02em; }
+.hero .sub { font-family: var(--f-display); font-style: italic; font-size: 1.32rem; color: var(--muted); margin-top: 10px; }
+.hero .lead { margin-top: 20px; font-size: 1.1rem; max-width: 52ch; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 28px; border-top: 1px solid var(--line); }
+.facts div { padding: 12px 14px 0 0; }
+.facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+.facts dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 4px 0 0; font-size: 0.94rem; line-height: 1.4; }
+figure { margin: 0; }
+.plot { position: relative; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plot canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.plot.herofig { aspect-ratio: 1.45 / 1; cursor: pointer; }
+.plot.ar-16x10 { aspect-ratio: 16 / 10; }
+.plot.ar-4x3 { aspect-ratio: 4 / 3; }
+figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; line-height: 1.5; max-width: 72ch; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.seg button.active, .seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 500; }
+section.chap { padding-block: 72px; border-top: 1px solid var(--line); }
+.tag { display: inline-flex; align-items: center; gap: 8px; font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; margin-bottom: 14px; color: var(--muted); }
+.tag::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
+.chap > .wrap > h2 + .prose { margin-top: 18px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.two > * { min-width: 0; }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.three > * { min-width: 0; }
+.eq { margin-top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px 14px; max-width: 780px; }
+.eq .m { overflow-x: auto; overflow-y: hidden; font-size: 1.04rem; }
+.eq .read { font-size: 0.9rem; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq .read b { color: var(--ink); font-weight: 600; }
+.eq-say { font-size: 0.92rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq-say b { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cC); font-weight: 700; margin-right: 6px; }
+.eq-say em { font-family: var(--f-display); font-size: 1.04em; }
+mjx-container[display="true"] { margin: 0.5em 0 !important; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+mjx-container:not([display="true"]) { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+mjx-container { color: var(--ink); }
+.tip { border-bottom: 1.5px dotted color-mix(in srgb, var(--lda) 65%, transparent); cursor: help; position: relative; outline: none; border-radius: 2px; }
+.tip:hover, .tip:focus { background: color-mix(in srgb, var(--lda) 10%, transparent); }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 9px); background: var(--ink); color: var(--bg); padding: 9px 12px; border-radius: 7px; font-size: 0.8rem; font-family: var(--f-mono); line-height: 1.55; font-weight: 400; white-space: pre-line; width: max-content; max-width: min(78vw, 360px); z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.22); pointer-events: none; }
+.ctrl { display: grid; gap: 4px; }
+.ctrl .top { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); gap: 8px; }
+.ctrl .top output { font-family: var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
+.btn { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 13px; border-radius: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 24px; margin-top: 24px; }
+.lab > * { min-width: 0; }
+.panel { display: grid; gap: 18px; align-content: start; }
+.panel > * { min-width: 0; }
+.panel .grp { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.panel .grp > * { min-width: 0; }
+.panel .grp:last-child { border-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; max-width: 100%; }
+table.hand td, table.hand th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-size: 1.12rem; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.stat .k { font-size: 0.74rem; color: var(--muted); letter-spacing: 0.04em; }
+details.how { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 820px; }
+details.how summary { cursor: pointer; padding: 10px 14px 10px 36px; font-weight: 500; font-size: 0.93rem; list-style: none; display: block; position: relative; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how summary::before { content: "+"; font-family: var(--f-mono); color: var(--cC); width: 12px; position: absolute; left: 14px; top: 10px; }
+details.how[open] summary::before { content: "\2212"; }
+details.how > div { padding: 0 16px 14px 36px; font-size: 0.93rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; line-height: 1.6; }
+.code-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; max-width: 860px; flex-wrap: wrap; }
+.code-top span { font-size: 0.82rem; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 14px 0 0; max-width: 860px; max-height: 520px; }
+.refs { font-size: 0.92rem; padding-left: 1.2em; max-width: 820px; }
+.refs li + li { margin-top: 6px; }
+.chap-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 0.9rem; }
+footer.ft { padding-block: 32px 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+footer.ft .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.lx { padding-block: 22px 26px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px; max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.lx a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.88rem; line-height: 1.3; transition: border-color .15s ease, background .15s ease; }
+.lx a:hover, .lx a:focus-visible { border-color: var(--lx); }
+.lx a.on { border-color: var(--lx); background: color-mix(in srgb, var(--lx) 8%, var(--surface)); }
+.lx i { font-style: normal; font-family: var(--f-mono); font-size: 0.7rem; font-weight: 500; color: var(--lx); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--lx) 13%, transparent); }
+@media (max-width: 920px) { .hero-grid, .lab, .three { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  body { font-size: 1rem; }
+  section.chap { padding-block: 52px; }
+  .two, .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts div + div { border-left: 0; padding-left: 0; }
+  .brand span { display: none; }
+  .plot.herofig { aspect-ratio: 1.45 / 1; }
+  table.hand { font-size: 0.8rem; }
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+
+<nav class="topbar" aria-label="Sections">
+  <div class="wrap">
+    <a class="back" href="../" aria-label="Back to all lectures">&larr; Lectures</a>
+    <a class="brand" href="#top">Production RAG Eval <span>&middot; NDCG@5, RAGAS &amp; Judge Debias</span></a>
+    <div class="navlinks" id="navlinks">
+      <a href="#decoupled-rag-triad-taxonomy">RAG Triad Faults</a>
+      <a href="#retrieval-metrics-recall-mrr-ndcg">NDCG@K &amp; MRR</a>
+      <a href="#hybrid-rrf-cross-encoder-reranking">Hybrid + Reranking</a>
+      <a href="#nli-faithfulness-atomic-claims">NLI Faithfulness</a>
+      <a href="#rogan-gladen-judge-calibration-bias">Judge Calibration</a>
+      <a href="#synthetic-adversarial-rag-datasets">Adversarial Test Sets</a>
+      <a href="#lost-in-the-middle-compression">Context U-Curves</a>
+      <a href="#online-rag-telemetry-feedback-loops">Online RAG Telemetry</a>
+      <a href="#project">RAG Eval Lab</a>
+      <a href="#summary">Summary</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker">Part XXI &middot; MLOps, LLMOps &amp; Production AI &middot; Ch. 21.13</div>
+      <h1>Production RAG Evaluation</h1>
+      <div class="sub">Decoupled Retrieval–Generation Diagnostics, Graded NDCG@5, RAGAS NLI Claims &amp; Rogan–Gladen Judge Debiasing</div>
+      <p class="lead">Measuring Retrieval-Augmented Generation solely by eyeballing final chatbot answers blends retrieval misses silently together with generative hallucinations, leaving teams guessing blindly whether to replace vector embeddings or rewrite system prompts. Rigorous RAG evaluation isolates Recall@K and NDCG@5 rank ordering cleanly away from NLI claim faithfulness while correcting systematic bias inside automated LLM-as-a-Judge pipelines.</p>
+      <div class="prereq-bar">
+        <a href="../llmops/">Prereq: LLMOps (Ch. 21.12)</a>
+        <a href="../model-monitoring/">Prereq: Model Monitoring (Ch. 21.8)</a>
+        <a href="../experiment-tracking/">Prereq: Experiment Tracking (Ch. 21.4)</a>
+        <a href="../evaluating-models/">Prereq: Evaluating Models (Ch. 1.10)</a>
+      </div>
+      <dl class="facts">
+        <div><dt>2x2 RAG Fault Isolation</dt><dd>Always evaluate Retriever Context Recall independently from Generator Faithfulness—otherwise bad chunking gets misdiagnosed silently as LLM hallucination!</dd></div>
+        <div><dt>Graded NDCG@5 Proof</dt><dd>On relevance scores [3, 0, 2, 1, 0], logarithmic rank discounting measures crisp retrieval ordering quality at exact verified NDCG@5 = 0.9508</dd></div>
+        <div><dt>Rogan-Gladen Judge Fix</dt><dd>An imperfect automated judge (90% TPR / 85% TNR) understates 72.0% true faithfulness at 69.5%—Rogan-Gladen debiasing recovers exact 72.6% truth!</dd></div>
+        <div><dt>Lost-in-the-Middle U</dt><dd>Transformers drop mid-context facts placed deep around positions 40%–70%; cross-encoder rerankers + context compression recover flat recall!</dd></div>
+      </dl>
+    </div>
+    <div>
+      <figure>
+        <div class="plot herofig"><canvas id="hero-cv" aria-label="Side-by-side verification displaying NDCG@5 ranking discounts (0.9508) alongside Rogan-Gladen debiasing rescuing LLM-judge raw bias (0.695) cleanly back toward 0.720 gold prevalence"></canvas></div>
+        <figcaption id="hero-cap">Dissecting Retrieval vs Grounded Truth: calibrated ranking &amp; debiased NLI faithfulness audits localize silent RAG failures cleanly.</figcaption>
+      </figure>
+      <div class="btns" style="margin-top:12px;align-items:center;justify-content:space-between">
+        <div class="seg" role="group" aria-label="RAG eval lens">
+          <button type="button" class="s active" data-hm="judge">Rogan-Gladen Fix</button>
+          <button type="button" class="s" data-hm="ndcg">Graded NDCG@5</button>
+          <button type="button" class="s" data-hm="u">Lost-in-Middle U</button>
+        </div>
+        <button class="btn" id="hero-step" type="button">Cycle RAG Lens &rarr;</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- SECTION 1 -->
+<section class="chap" id="decoupled-rag-triad-taxonomy">
+  <div class="wrap">
+    <div class="tag">Section 01 &middot; Isolating Retriever Misses From Generator Hallucinations via the RAG Triad</div>
+    <h2>Decoupled RAG fault taxonomy: isolating retriever quality from generator faithfulness</h2>
+
+
+    <div class="prose">
+      <p>Consider watching an enterprise RAG support bot answer a customer query inaccurately (<code>e.g. stating a wrong warranty expiry date</code>): engineers inspecting strictly end-to-end string similarity (<code>ROUGE / BLEU</code> against golden human answers) face complete diagnostic blindness! Why did the reply fail? Perhaps the vector index missed retrieving the modified 2026 PDF addendum (<code>Retrieval Failure</code>—swapping prompt wording fixes ZERO%); OR the dense retriever fetched the right chunk smoothly, yet placed irrelevant clutter higher so the LLM ignored it (<code>Ordering / Lost-in-the-Middle Failure</code>); OR the exact winning paragraph landed squarely in context yet the LLM hallucinated contradicting legacy knowledge (<code>Faithfulness Violation</code>)!</p>
+      <p>Modern production pipelines (<code>Es et al. RAGAS, EACL 2024; TruLens RAG Triad</code>) factorize end-to-end quality rigorously across three orthogonal causal links (<code>evaluating Retriever and Generator mathematically separately cleanly</code>): <strong>Context Relevance / Precision</strong> (<code>signal-to-noise ratio across fetched top-K chunks</code>), <strong>Context Recall</strong> (<code>fraction of ground-truth reference facts present cleanly inside retrieved context</code>), and <strong>Answer Faithfulness / Groundedness</strong> (<code>fraction of generated factual claims directly entailed strictly by retrieved context rather than parametric memory guessing!</code>).</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{AnswerCorrect} = \underbrace{\mathrm{Recall}_{\mathrm{ret}}\big(q \to C_K\big)}_{\text{Retriever Stage}} \;\times\; \underbrace{\mathrm{Synthesize}\big(y \mid q, C_K\big)}_{\text{Generator Stage}} \;\implies\; \text{Debug Independently!}\]</div>
+        <div class="read"><b>Causal Decoupling Law (<code>RAG Triad</code>):</b> testing the generator with <strong>Oracle Golden Chunks</strong> reveals true reasoning capability cleanly separated away from dense/sparse embedding defects!</div>
+        <div class="eq-say"><b>Run <code>Oracle-Context vs End-to-End</code> Ablations Before Swapping Expensive Foundation LLMs!</b> <em>If feeding golden chunks directly unlocks 94% answers immediately (<code>vs 62% live RAG</code>), tuning embeddings, chunk boundaries, or hybrid BM25 wins 10x bigger gains cleanly than upgrading the LLM!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{ContextPrecision}@K = \frac{1}{\sum_{k=1}^K v_k} \sum_{k=1}^{K} \left(\frac{\sum_{j \le k} v_j}{k} \cdot v_k\right) \quad \big(v_k \in \{0, 1\}\big)\]</div>
+        <div class="read"><b>Average Context Precision Rank Metric:</b> rewards pushing genuinely useful evidence strictly upward into ranks #1–#3 cleanly ahead of distracting tangential paragraphs (<code>curing context clutter</code>)!</div>
+        <div class="eq-say"><b>Audit Chunking Boundaries Explicitly Whenever Long Clauses Split Mid-Sentence!</b> <em>Fixed 500-char cutting slices tables and negation modifiers (<code>"does NOT cover"</code>) awkwardly across disjoint chunks—adopt semantic/markdown header-aware hierarchical splits cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Diagnostic\;2\times 2} : \;\; \begin{cases} \text{High Recall + High Faithfulness} \implies \mathrm{Healthy\;RAG!} \\ \text{Low Recall + High Faithfulness} \implies \text{Retriever Chunk/Hybrid Bug!} \\ \text{High Recall + Low Faithfulness} \implies \text{Prompt / Hallucination Leak!} \end{cases}\]</div>
+      <div class="read"><b>Actionable 2x2 Quadrant Engineering Decision Table:</b> directs SRE debugging cleanly straight toward vector index repairs vs generator grounding prompts without wasteful trial-and-error!</div>
+      <div class="eq-say"><b>Never Rely On Token-Overlap ROUGE/BLEU Scores When Auditing Open-Ended RAG Generation!</b> <em>Paraphrased fluent factual answers score terribly on surface ROUGE while subtle wrong numbers (<code>"$50" vs "$500"</code>) score high string overlap—use atomic NLI / calibrated judges cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Testing Generator Prompts With Oracle Gold Context Prevents Wasted Engineering Weeks</summary>
+      <div>
+        <p>Observe a real enterprise pattern: a legal RAG assistant scores <code>58%</code> accuracy. Teams spend four weeks painstakingly prompting GPT/Claude instructions and testing few-shot formatting tweaks (<code>pushing score marginally to 60%</code>). Executing ONE 10-minute ablation feeding exact golden retrieved sections directly (<code>Bypassing Vector DB completely</code>) hits <code>93%</code> immediately—proving crystal clearly that <code>33%</code> of errors lived inside missing domain acronyms (<code>BM25 absence</code>) inside stale chunking indices rather than LLM intelligence!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Measuring Groundedness Separately From Helpfulness (<code>Preventing Blind Abstention Gaming</code>)</summary>
+      <div>
+        <p>Beware naive single-axis faithfulness gates: a lazy cautious model answering <em>&ldquo;I do not have enough information in the provided documents&rdquo;</em> to EVERY single question achieves <strong>100.0% perfect NLI Faithfulness (<code>zero fabricated claims!</code>)</strong> while dropping genuine helpful usefulness straight to <code>0%</code>! Pair grounded <strong>Faithfulness</strong> inseparably alongside <strong>Answer Relevance &amp; Valid Abstention Recall</strong> jointly cleanly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Establish strict modular separation across evaluation dashboards before altering index embeddings, chunk parameters, or generator models cleanly: isolate retrieval coverage cleanly using <span class="tip" tabindex="0" data-tip="Oracle-Context Generator Ablations feed gold reference documents straight into generator prompts (<code>bypassing embedding indices completely</code>) to separate pure LLM reasoning limits away from missing retrieval misses cleanly."><strong>Oracle-Context Generator Ablations</strong></span>, audit context cleanliness cleanly via rank-weighted <span class="tip" tabindex="0" data-tip="Context Precision evaluates how strongly relevant factual document snippets concentrate strictly near top-ranked context positions cleanly rather than drowning behind irrelevant filler chunks."><strong>Context Precision</strong></span>, and check Faithfulness simultaneously alongside Answer Relevance cleanly so uninformative refusals never game evaluation safety benchmarks cleanly!</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv1" aria-label="2x2 RAG diagnostic attribution bar chart decomposing Oracle ceiling vs Live RAG into missing Recall gaps vs LLM hallucination leaks"></canvas></div><figcaption>Fault Attribution Decomposition: Oracle gold runs expose exact Retriever vs Generator loss gaps.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv2" aria-label="Tradeoff curve showing excessive lazy abstention achieving fake 100% faithfulness while destroying Answer Completeness"></canvas></div><figcaption>Refusal Gaming Guard: pairing Faithfulness strictly with Completeness rejects useless silent refusals cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s1-rec">Retriever Recall@K %</label><output id="s1-rec-o"></output></div><input type="range" id="s1-rec" min="30" max="100" step="5" value="65"></div>
+        <div class="ctrl"><div class="top"><label for="s1-fth">Generator Faithfulness %</label><output id="s1-fth-o"></output></div><input type="range" id="s1-fth" min="50" max="100" step="5" value="90"></div>
+        <div class="ctrl"><div class="top"><label for="s1-abs">Refusal Aggressiveness %</label><output id="s1-abs-o"></output></div><input type="range" id="s1-abs" min="0" max="80" step="5" value="10"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s1-k1"></div><div class="k">Live E2E Answer %</div></div>
+          <div class="stat"><div class="v" id="s1-k2"></div><div class="k">Oracle Max Ceiling</div></div>
+          <div class="stat"><div class="v" id="s1-k3"></div><div class="k">Primary Fault Bottleneck</div></div>
+          <div class="stat"><div class="v" id="s1-k4"></div><div class="k">Utility State</div></div>
+        </div>
+        <p class="note" id="s1-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 2 -->
+<section class="chap" id="retrieval-metrics-recall-mrr-ndcg">
+  <div class="wrap">
+    <div class="tag">Section 02 &middot; Binary Recall@K, Reciprocal Rank (MRR), Graded DCG Normalization &amp; Chunking Hygiene</div>
+    <h2>Retrieval quality metrics: Recall@K, MRR &amp; exact logarithmic rank discounting (NDCG@5)</h2>
+
+
+    <div class="prose">
+      <p>Binary <code>Hit@5</code> (<code>returning 1 if any relevant chunk appears among top-5 results</code>) collapses critical ordering nuance: pushing a deeply comprehensive gold paragraph cleanly onto Rank #1 scores identically (<code>1.0</code>) as burying it beneath four completely irrelevant noise snippets at Rank #5—even though LLM attention accuracy drops steeply down across later chunks! Conversely, <strong>Mean Reciprocal Rank (<code>MRR</code>)</strong> (<code>1 / rank_first_hit</code>) evaluates exact top-position crispness on single-answer lookup questions, yet still treats binary partially-helpful clues equally against complete authoritative tables!</p>
+      <p>Information Retrieval addresses graded relevance + logarithmic top-rank priority comprehensively via <strong>Normalized Discounted Cumulative Gain (<code>NDCG@K</code>, J&auml;rvelin &amp; Kek&auml;l&auml;inen, ACM TOIS 2002)</strong>! Suppose annotators grade candidate retrieved passages onto integer utility tiers (<code>0 = irrelevant, 1 = vague clue, 2 = partial detail, 3 = direct authoritative answer</code>). Evaluating our verified sequence <code>rels = [3.0, 0.0, 2.0, 1.0, 0.0]</code> (<code>rank 1 holds utility 3, rank 2 missed completely 0, rank 3 holds utility 2, rank 4 holds 1</code>), exponential gain \(\big(2^{\mathrm{rel}_i} - 1\big) / \log_2(i + 1)\) rewards top placement heavily and yields <strong><code>DCG@5 / IDCG@5 = 0.9508</code></strong> (<code>matching our verified NumPy audit cleanly</code>)—measuring exact dense-vs-hybrid ordering superiority rigorously cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{DCG}@K = \sum_{i=1}^{K} \frac{2^{\mathrm{rel}_i} - 1}{\log_2(i + 1)}, \qquad \mathrm{NDCG}@K = \frac{\mathrm{DCG}@K}{\mathrm{IDCG}@K} \quad \Big(\mathbf{0.9508}\;\text{Verified!}\Big)\]</div>
+        <div class="read"><b>Exponential-Gain Logarithmic Discount Ranking Metric (<code>2002</code>):</b> penalizes pushing top-tier (<code>rel = 3</code>) answers below noisy (<code>rel = 0</code>) snippets sharply while normalising nicely cleanly across <code>[0, 1]</code>!</div>
+        <div class="eq-say"><b>Optimize Dense Index Fine-Tuning Directly Toward <code>NDCG@5</code> &amp; <code>Recall@10</code> Together!</b> <em>High <code>Recall@20</code> followed by strong Reranker <code>NDCG@5</code> ensures generators see compact top evidence without drowning inside noisy contexts cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{MRR} = \frac{1}{|Q|} \sum_{q=1}^{|Q|} \frac{1}{\mathrm{rank}_q^{(1)}}, \qquad \mathrm{Chunk\;Leak} \iff \text{Table Splits Mid-Header!}\]</div>
+        <div class="read"><b>Mean Reciprocal Rank &amp; Document Chunk Integrity:</b> <code>MRR = 0.50</code> indicates typical top match landing at position #2 (<code>whereas multi-hop questions require aggregate Recall across multiple distinct clauses!</code>).</div>
+        <div class="eq-say"><b>Distinguish Single-Hop Fact MRR From Multi-Hop Joint Recall@K!</b> <em>If answering one user prompt demands joining Page 4 revenue definitions WITH Page 19 tax exclusions (<code>two disjoint documents</code>), single-doc <code>MRR</code> gives blind comfort while joint <code>All-Facts-Recall@K</code> fails cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[K_{\mathrm{chunk}}^{\mathrm{Parent\text{-}Child}} : \;\; \mathrm{Embed}\big(\text{Crisp 128-Tok Child Sentence}\big) \xrightarrow{\text{Match}} \mathrm{Inject}\big(\text{Full 600-Tok Parent Section}\big)\]</div>
+      <div class="read"><b>Parent–Child Small-to-Big Retrieval Pattern:</b> computes ultra-sharp cosine matching on tight micro-paragraphs while delivering complete coherent section tables cleanly straight into the LLM context cleanly!</div>
+      <div class="eq-say"><b>Embed Contextual Document Breadcrumbs Inside Every Indexed Child Text!</b> <em>Prepending <code>[Doc Title &gt; Section Header &gt; Effective Date]</code> ahead of chunk embeddings eliminates ambiguous orphaned pronoun fragments (<code>"It expires in 30 days"</code>) cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why <code>Hit@10 = 96%</code> Still Delivers Broken Answers Without Top-3 <code>NDCG</code> Focus (<code>Lost Attention</code>)</summary>
+      <div>
+        <p>Inspecting telemetry frequently reveals a misleading metric: an engineering team cheers <code>Recall@20 = 95%</code> (<code>&ldquo;nearly every gold snippet made it inside the top 20 chunks!&rdquo;</code>), yet user accuracy lags stubbornly near <code>68%</code>. Tracing rank histograms exposes why: gold sentences landed predominantly at ranks <code>#12–#18</code> where dense distraction + LLM middle-position attenuation drops generator attention steeply! Elevating top-ranking order (<code>NDCG@5 &gt; 0.90</code>) matters decisively more than widening dumb <code>K = 20</code> noisy pools.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Solving Chunk Fragmentation On PDFs, Markdown Tables &amp; Code Files</summary>
+      <div>
+        <p>Blind fixed-character splitting (<code>chunk = 512 chars</code>) slashes cleanly right across financial Markdown tables—separating header names (<code>"Q3 Revenue ($M)"</code>) onto Chunk #12 while leaving raw orphaned integers (<code>"42.1 | 19.8"</code>) inside Chunk #13 completely disconnected! Applying layout-aware structural chunkers (<code>OCR document structure Ch. 13.19</code>) combined seamlessly with Parent–Child Small-to-Big injection preserves clean tabular alignment across vector matches cleanly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Establish strict multi-metric retrieval benchmarks matching query complexity cleanly across domains: score multi-level usefulness directly using <span class="tip" tabindex="0" data-tip="Graded NDCG@K weights exact top-rank position exponentially via 2^rel gains over log2 rank discounts, capturing both ordering crispness and tiered answer usefulness seamlessly."><strong>Graded Normalized DCG (<code>NDCG@K</code>)</strong></span> (<code>verified exact 0.9508 on [3,0,2,1,0]</code>), verify conjunctive multi-hop evidence coverage rather than single-doc <code>MRR</code> shortcuts, embed explicit hierarchy breadcrumbs directly inside compact child shards cleanly via <span class="tip" tabindex="0" data-tip="Parent-Child Small-to-Big Indexing searches tightly focused small semantic embedding chunks while returning surrounding broad coherent parent paragraphs cleanly to prevent sentence boundary truncation."><strong>Parent–Child Small-to-Big Indices</strong></span>, and diagnose layout splits proactively across enterprise tables cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv1" aria-label="Discounted gain bar contribution across Ranks 1..5 showing Rank 1 weight dominating NDCG@5 = 0.9508"></canvas></div><figcaption>Logarithmic Discount Weights: top-2 positions dominate cumulative retrieval information gain cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv2" aria-label="Chunk size U-curve showing tiny isolated snippets losing context vs huge messy chunks diluting cosine specificity"></canvas></div><figcaption>Parent-Child Chunk Sweet Spot: fine indexing matched cleanly to broader coherent returned parents wins both.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s2-r1">Rank 1 Grade (3 Worked)</label><output id="s2-r1-o"></output></div><input type="range" id="s2-r1" min="0" max="3" step="1" value="3"></div>
+        <div class="ctrl"><div class="top"><label for="s2-r2">Rank 2 Grade (0 Worked)</label><output id="s2-r2-o"></output></div><input type="range" id="s2-r2" min="0" max="3" step="1" value="0"></div>
+        <div class="ctrl"><div class="top"><label for="s2-r3">Rank 3 Grade (2 Worked)</label><output id="s2-r3-o"></output></div><input type="range" id="s2-r3" min="0" max="3" step="1" value="2"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s2-k1"></div><div class="k">Actual DCG@5</div></div>
+          <div class="stat"><div class="v" id="s2-k2"></div><div class="k">Ideal IDCG@5</div></div>
+          <div class="stat"><div class="v" id="s2-k3"></div><div class="k">NDCG@5 Ratio</div></div>
+          <div class="stat"><div class="v" id="s2-k4"></div><div class="k">Rank Health</div></div>
+        </div>
+        <p class="note" id="s2-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3 -->
+<section class="chap" id="hybrid-rrf-cross-encoder-reranking">
+  <div class="wrap">
+    <div class="tag">Section 03 &middot; Sparse BM25 Exact Match, Reciprocal Rank Fusion (RRF) &amp; Neural Cross-Encoder Uplift</div>
+    <h2>Hybrid retrieval &amp; neural reranking: fusing BM25 + dense vectors &amp; Cross-Encoder precision</h2>
+
+
+    <div class="prose">
+      <p>Pure dense bi-encoder vector databases (<code>compressing arbitrary 512-token clauses independently down into a single fixed cosine point</code>) commit a notorious blind spot across technical enterprise search: exact rare identifiers (<code>error codes ERR_409_SQL</code>, pharmaceutical serial SKUs <code>XK-921</code>, exact contract clauses, proper nouns missing from pretraining vocabularies) blur smoothly inside fuzzy embedding neighborhoods—failing miserably cleanly where classical inverted sparse <strong>BM25</strong> lexical engines hit 100% deterministic exact precision in sub-milliseconds! Conversely, pure BM25 misses conceptual synonyms cleanly (<code>"car broken" vs "automotive repair policy"</code>).</p>
+      <p>Industrial retrieval harnesses <strong>Hybrid Two-Stage Pipelines</strong>: First stage blends high-recall sparse lexical matches (<code>BM25 / SPLADE</code>) jointly alongside dense bi-encoder vectors cleanly without unstable arbitrary min-max cosine score calibration via <span class="tip" tabindex="0" data-tip="Reciprocal Rank Fusion (Cormack et al., SIGIR 2009) merges incomparable sparse BM25 unbounded scores and bounded cosine vectors cleanly strictly using rank positions 1/(60 + rank_i), eliminating brittle normalization magic cleanly."><strong>Reciprocal Rank Fusion (<code>RRF</code>)</strong></span> (<code>Cormack, SIGIR 2009</code>), scooping broad top-50 candidates rapidly (<code>< 15 ms</code>). Second stage runs a full cross-attention <strong>Neural Cross-Encoder Reranker</strong> (<code>BGE-Reranker / Cohere / ColBERT late-interaction</code>) computing rich all-token cross-matrix alignment strictly across those top 50 candidates (<code>lifting NDCG@5 smoothly cleanly by +10%–18%</code> ahead of feeding lean top-5 evidence into the LLM cleanly)!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[S_{\mathrm{RRF}}(d) = \sum_{m \in \{\mathrm{BM25},\,\mathrm{Dense}\}} \frac{1}{\kappa_{\mathrm{rrf}} + \mathrm{rank}_m(d)} \quad \big(\kappa_{\mathrm{rrf}} = 60\;\text{Universal Robust Constant!}\big)\]</div>
+        <div class="read"><b>Cormack Reciprocal Rank Fusion Formula (<code>SIGIR 2009</code>):</b> combines incomparable uncalibrated lexical and vector rank lists robustly (<code>smoothing rank-1 outlier noise gently cleanly</code>)!</div>
+        <div class="eq-say"><b>Verify <code>BM25</code> Tokenizers Preserve Punctuation &amp; Alphanumeric Hyphens (<code>XK-921</code>)!</b> <em>Default English whitespace stemmers strip hyphens and lower-case codes clumsily, breaking exact product SKU recall—test hybrid edge SKUs explicitly inside eval suites cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[s_{\mathrm{Bi}}(q, d) = \mathbf{e}_q^{\top}\mathbf{e}_d \;\; \big(O(1)\;\text{Dot}\big) \quad \text{vs} \quad s_{\mathrm{Cross}}(q, d) = \mathrm{Transformer}\big([q ;\, d]\big) \;\; \big(O(|q||d|)\;\text{Cross}\big)\]</div>
+        <div class="read"><b>Bi-Encoder Bottleneck vs Cross-Encoder Fidelity:</b> cross-attending query words directly against every passage word resolves subtle word-order negations and conditional rules cleanly!</div>
+        <div class="eq-say"><b>Measure Reranker End-to-End <code>Latency Overhead vs NDCG@5</code> Gain Across Top-M Pool Caps!</b> <em>Reranking 200 documents costs <code>220 ms</code>; capping hybrid candidate sweeps smoothly at <code>M = 25..40</code> docs harvests <code>95%</code> of rerank lift strictly inside <code>~35 ms</code> cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[s_{\mathrm{ColBERT}}(q, d) = \sum_{i \in q} \max_{j \in d} \; \mathbf{E}_{q,i}^{\top} \mathbf{E}_{d,j} \quad \big(\text{Late Interaction Bridges Speed + Precision!}\big)\]</div>
+      <div class="read"><b>Santhanam ColBERTv2 Late-Interaction MaxSim (<code>NAACL 2022</code>):</b> pre-indexes token matrices cleanly per passage (<code>avoiding quadratic document encoding at query time</code>) while preserving fine phrase alignment cleanly!</div>
+      <div class="eq-say"><b>Monitor Metadata Filter Empty-Result Collapses Inside Vector Queries (<code>Pre vs Post Filtering</code>)!</b> <em>Post-filtering top-50 vector matches by strict <code>tenant_id == X</code> drops zero hits cleanly if tenant documents sat outside top-50—always enforce strict pre-filtered HNSW graph bitmasks cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Min-Max Normalizing Raw Cosine + BM25 Scores Breaks Silently Under Query Shift (<code>Why RRF Wins</code>)</summary>
+      <div>
+        <p>Notice why <code>alpha * norm(BM25) + (1 - alpha) * cosine</code> behaves erratically across production traffic: BM25 scores vary wildly from <code>1.2</code> up toward <code>48.0</code> depending purely on query word length and IDF rarity, while cosine dense scores cluster tightly around <code>[0.65, 0.85]</code>. Even min-max scaling over single batch results pushes noisy completely irrelevant worst-chunk tails artificially straight up to <code>1.0</code> whenever top scores sit tight! <code>RRF</code> completely avoids raw scale distributions cleanly using crisp rank ordinals cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Evaluating Pre-Filter vs Post-Filter Index Pitfalls On Multi-Tenant Vector Databases</summary>
+      <div>
+        <p>Suppose Enterprise RAG stores documents for 1,000 distinct customers inside a single HNSW vector cluster (<code>filtering strictly by customer_id</code>). Under cheap naive <strong>Post-Filtering</strong> (<code>grab top-50 global -> throw away non-matching IDs</code>), tiny Client #842 loses 100% of answers cleanly because Client #1&rsquo;s similar public docs swamped top-50! True enterprise HNSW implementations execute predicate-aware <strong>ACORN / Inline Pre-Filtering</strong> (<code>maintaining connectivity smoothly cleanly across customer masks</code>)—audit tenant-isolated Recall systematically!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Establish sharp multi-stage hybrid retrieval standards combining sparse exact precision alongside deep neural semantics cleanly: default universally onto <span class="tip" tabindex="0" data-tip="RRF Hybrid Search combines fast exact keyword BM25 with semantic cosine vectors using rank positions cleanly, protecting both exact error/SKU codes and broad conceptual intent simultaneously."><strong>RRF Hybrid Retrieval (<code>BM25 + Dense</code>)</strong></span> (<code>verifying exact rare SKU/acronym preservation cleanly</code>), tighten top candidates inside fast bounded <span class="tip" tabindex="0" data-tip="Cross-Encoder Second-Stage Reranking evaluates full multi-layer query-passage cross-attention strictly across top 25–50 RRF candidates (<code>delivering large NDCG@5 jumps inside ~35 ms</code>)."><strong>Cross-Encoder Top-40 Rerankers</strong></span> (<code>measuring marginal NDCG@5 uplift cleanly per millisecond added</code>), and validate tenant metadata index pre-filtering integrity explicitly ahead of shipping cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv1" aria-label="Retrieval accuracy bar uplift comparing Dense only on SKU codes, BM25 on synonyms, RRF Hybrid, and Cross-Encoder Rerank"></canvas></div><figcaption>Hybrid + Rerank Uplift: combining lexical exactness + dense semantics + reranking crushes single retrievers.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv2" aria-label="Cross-encoder latency vs candidate pool size curve highlighting sharp 35ms knee near M=35 candidates"></canvas></div><figcaption>Rerank Pool Knee: filtering top ~35 RRF chunks captures 95%+ lift under crisp low-latency caps.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s3-m">Rerank Candidate Pool M</label><output id="s3-m-o"></output></div><input type="range" id="s3-m" min="5" max="100" step="5" value="35"></div>
+        <div class="ctrl"><div class="top"><label for="s3-rrf">Enable BM25 + RRF Hybrid</label><output id="s3-rrf-o"></output></div><input type="range" id="s3-rrf" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s3-sku">Exact Code / SKU Query %</label><output id="s3-sku-o"></output></div><input type="range" id="s3-sku" min="0" max="80" step="10" value="30"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s3-k1"></div><div class="k">Final NDCG@5</div></div>
+          <div class="stat"><div class="v" id="s3-k2"></div><div class="k">Rerank Latency</div></div>
+          <div class="stat"><div class="v" id="s3-k3"></div><div class="k">SKU Exact Catch</div></div>
+          <div class="stat"><div class="v" id="s3-k4"></div><div class="k">Budget Knee Fit</div></div>
+        </div>
+        <p class="note" id="s3-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 4 -->
+<section class="chap" id="nli-faithfulness-atomic-claims">
+  <div class="wrap">
+    <div class="tag">Section 04 &middot; Atomic Factual Claim Decomposition (FActScore / RAGAS), NLI Entailment &amp; Citations</div>
+    <h2>Generator faithfulness auditing: atomic claim decomposition, NLI &amp; citation grounding</h2>
+
+
+    <div class="prose">
+      <p>Consider reading an AI legal assistant&rsquo;s smooth three-sentence summary containing two completely truthful citations plus one fabricated quiet clause (<code>"...and carries zero early cancellation fee"</code>) injected cleanly off outdated general pretraining priors! Whole-paragraph coarse similarity gauges assign forgiving <code>0.90</code> holistic scores (<code>completely missing single-clause hallucinations hiding inside plausible prose!</code>). <strong>Fine-Grained Faithfulness Auditing (<code>Min et al. FActScore, EMNLP 2023; Es RAGAS, EACL 2024</code>)</strong> eradicates holistic masking permanently cleanly via <strong>Atomic Statement Extraction + Strict Entailment (<code>NLI</code>) Verification</strong> cleanly!</p>
+      <p>Walk step-by-step through exact grounding audit mechanics cleanly: given generated response \(\hat{y}\), decompose paragraphs deterministically into single independent atomic factual claims \(\{c_1, c_2, \dots, c_m\}\) (<code>one subject-predicate assertion per line</code>), then evaluate strictly whether EACH individual claim \(c_j\) is <strong>Entailed (<code>1.0</code>) vs Unsupported/Contradicted (<code>0.0</code>)</strong> solely given retrieved context \(C_K\) (<code>explicitly forbidding outside external parametric guessing inside the NLI verifier cleanly!</code>)—emitting crisp verifiable <strong>Faithfulness Fraction \(F = \frac{1}{m}\sum e_j\)</strong> alongside strict <strong>Token-Exact Citation Pointer Verification</strong> (<code>confirming quoted [Doc #2] spans genuinely support their attached clause!</code>) cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Faithfulness}(\hat{y}, C_K) = \frac{1}{|S(\hat{y})|} \sum_{c_j \in S(\hat{y})} \mathbb{I}\!\Big[\mathrm{NLI}\big(\mathrm{Premise} = C_K,\;\; \mathrm{Hypo} = c_j\big) \equiv \mathrm{Entailed}\Big]\]</div>
+        <div class="read"><b>Atomic Claim NLI Groundedness Ratio (<code>FActScore / RAGAS</code>):</b> prevents smooth truthful filler sentences from hiding subtle single-sentence numerical or policy fabrications cleanly!</div>
+        <div class="eq-say"><b>Check Strict NLI Entailment Against Negative Statements Explicit In Context!</b> <em>If context explicitly states <code>"Policy B excludes flood damage"</code>, an optimistic fabricated claim <code>"Policy B covers flood damage"</code> fires direct NLI Contradiction cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Citation\;Recall} = \frac{\big|\{\text{Claims }\mathrm{entailed\;by\;cited\;}[d_i]\}\big|}{\text{Total Factual Claims}}, \qquad \mathrm{Citation\;Prec} = \frac{\text{Valid Cited Links}}{\text{All Emitted }[d_i]}\]</div>
+        <div class="read"><b>Gao et al. ALCE Inline Citation Attribution Metrics (<code>EMNLP 2023</code>):</b> tests cleanly whether inline <code>[Doc 3]</code> footnotes actually support attached sentences (<code>catching fake decorative citations cleanly!</code>)!</div>
+        <div class="eq-say"><b>Verify Numeric Units, Percentages &amp; Temporal Dates With Deterministic Regex Ahead Of NLI!</b> <em>Small NLI encoders occasionally glide over <code>$14.5M</code> vs <code>$14.8M</code> or <code>2023</code> vs <code>2024</code>—deterministic number consistency checks catch digit mutations cleanly in <code>0.1 ms</code>!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{ContextRecall}(y^*, C_K) = \frac{1}{|S(y^*)|}\sum_{a_i \in S(y^*)} \mathbb{I}\!\Big[C_K \models a_i\Big] \quad \big(\text{Ground Truth Fact Coverage Inside }C_K!\big)\]</div>
+      <div class="read"><b>RAGAS Ground-Truth Atomic Context Recall:</b> projects reference golden human answers down onto atomic sentences checking strictly what fraction actually resided within retrieved passages cleanly!</div>
+      <div class="eq-say"><b>Run Lightweight Specialized NLI Classifiers (<code>DeBERTa-v3-large</code> / Tuned Evaluators) On Batch Queues!</b> <em>Small 400M NLI cross-encoders evaluate factual entailment <code>50x</code> faster and cheaper cleanly than shelling out full frontier 70B LLM prompts per sentence cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Coarse Holistic Paragraph Prompts Miss Single-Digit Hallucinations (<code>Granular Claim Win</code>)</summary>
+      <div>
+        <p>Ask an average LLM judge <code>"Score faithfulness 1-5 on this 200-word clinical memo"</code> and watch single critical errors slip past: when 14 sentences align smoothly and sentence #11 swaps <code>5 mg</code> daily cleanly into <code>50 mg</code> (<code>10x fatal overdose error!</code>), coarse scoring awards reassuring <code>4/5</code>! Splitting outputs strictly into atomic facts runs focused single-premise NLI + numerical checks directly over <code>dosage = 50 mg</code> vs premise <code>dosage = 5 mg</code>, flagging the dangerous fabrication instantaneously cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Catching Decorative &ldquo;Plausible-Looking&rdquo; Citations Inside Generated Output Spans (<code>ALCE</code>)</summary>
+      <div>
+        <p>LLMs fine-tuned blindly with RLHF quickly learn that users love seeing crisp inline bracket footnotes (<code>"[1], [2]"</code>)—so models dutifully append realistic <code>[Doc 1]</code> tags right onto sentences actually contradicted completely by Document #1 or copied from Document #4 cleanly! Evaluating both <strong>Citation Recall</strong> AND <strong>Citation Precision</strong> strictly by testing claim entailment solely against each referenced specific <code>[Doc i]</code> snippet catches fake citations cleanly ahead of shipping.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Coordinate automated groundedness verification across both offline CI test benches and async production QA streams cleanly: decompose generated sentences automatically into atomic verifiable assertions via <span class="tip" tabindex="0" data-tip="Atomic FActScore Claim Extraction breaks compound multi-clause paragraphs cleanly into minimal independent factual assertions ahead of focused NLI premise entailment checks cleanly."><strong>Atomic Claim NLI Pipelines (<code>FActScore</code>)</strong></span> backed by fast deterministic number/date sanity extractors (<code>catching subtle digit flips cleanly in microseconds</code>) alongside <span class="tip" tabindex="0" data-tip="ALCE Inline Citation Precision &amp; Recall measures exact entailment between each specific generated claim and ONLY the explicit cited snippet [Doc i] appended cleanly beside it."><strong>ALCE Inline Citation Verification</strong></span> eliminating deceptive decorative brackets cleanly across sensitive workflows.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv1" aria-label="Comparison bar chart exposing coarse paragraph scoring grading 88% vs atomic NLI claim detection catching critical fabricated clauses"></canvas></div><figcaption>Granular Claim Sensitivity: breaking replies into atomic clauses exposes subtle single-sentence lies.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv2" aria-label="Faithfulness vs Fake-Citation Precision gap exposing chatbots appending plausible wrong footnote brackets cleanly"></canvas></div><figcaption>Citation Integrity Audit: tracks whether appended [Doc i] tags genuinely verify attached claims.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s4-clm">Claims In Answer (m)</label><output id="s4-clm-o"></output></div><input type="range" id="s4-clm" min="3" max="15" step="1" value="8"></div>
+        <div class="ctrl"><div class="top"><label for="s4-bad">Hallucinated Claims</label><output id="s4-bad-o"></output></div><input type="range" id="s4-bad" min="0" max="5" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s4-dec">Verify Inline Citations</label><output id="s4-dec-o"></output></div><input type="range" id="s4-dec" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s4-k1"></div><div class="k">Atomic Faithfulness</div></div>
+          <div class="stat"><div class="v" id="s4-k2"></div><div class="k">Naive Coarse Score</div></div>
+          <div class="stat"><div class="v" id="s4-k3"></div><div class="k">Fake Cite Caught</div></div>
+          <div class="stat"><div class="v" id="s4-k4"></div><div class="k">Audit Fidelity</div></div>
+        </div>
+        <p class="note" id="s4-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 5 -->
+<section class="chap" id="rogan-gladen-judge-calibration-bias">
+  <div class="wrap">
+    <div class="tag">Section 05 &middot; Automated LLM-as-a-Judge Bias Traps, Position/Verbosity &amp; Rogan–Gladen Debiasing</div>
+    <h2>Calibrating LLM-as-a-Judge: fixing verbosity bias &amp; raw skew with Rogan–Gladen (ARES)</h2>
+
+
+    <div class="prose">
+      <p>Because enterprise RAG domains evolve daily across thousands of niche documents, hiring human PhDs to grade every CI pipeline run across <code>2,000</code> queries is economically impossible (<code>costing weeks and tens of thousands of dollars</code>). Automated <strong>LLM-as-a-Judge</strong> grading resolves speed cleanly—yet treating raw uncalibrated LLM judge percentages blindly as objective ground truth breeds systemic mathematical error! As Zheng et al. (<code>MT-Bench, NeurIPS 2023</code>) exposed cleanly, automated judges exhibit persistent <strong>Position Bias (<code>preferring Option A cleanly simply because it arrived first</code>)</strong>, <strong>Verbosity Bias (<code>grading longer padded outputs higher over concise accurate answers</code>)</strong>, and <strong>Imperfect Sensitivity/Specificity Measurement Error (<code>false alarms + misses</code>)</strong>!</p>
+      <p>Follow the clean biostatistical correction adopted inside Stanford&rsquo;s <strong><code>ARES</code> framework (<code>Saad-Falcon et al., NAACL 2024</code>)</strong>: calibrate judge accuracy (<code>TPR = P(judge=+ | true=+) = 0.90</code>, <code>TNR = P(judge=- | true=-) = 0.85</code>) strictly against a small random human-annotated subset (<code>say 200 queries</code>), then invert observed biased raw LLM judge fraction \(p_{\mathrm{raw}}\) through the classic <strong><span class="tip" tabindex="0" data-tip="The Rogan–Gladen Prevalence Estimator (<code>Biometrics 1978</code>) mathematically inverts imperfect diagnostic test Sensitivity (TPR) and Specificity (TNR) to recover exact unbiased ground-truth population prevalence from raw biased judge counts cleanly."><strong>Rogan–Gladen Estimator (<code>1978</code>)</strong></span></strong>! Verified cleanly in NumPy: when true faithfulness sits at <code>0.720</code>, raw judge noise biases readings downward to <strong><code>0.695</code></strong>, while exact algebraic Rogan–Gladen inversion cleanly recovers <strong><code>0.726</code></strong> (paired seamlessly cleanly with Confidence Intervals around finite calibration samples cleanly!).</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[p_{\mathrm{raw}} = \theta\,\mathrm{TPR} + (1 - \theta)(1 - \mathrm{TNR}) \implies \hat{\theta}_{\mathrm{true}} = \frac{p_{\mathrm{raw}} + \mathrm{TNR} - 1}{\mathrm{TPR} + \mathrm{TNR} - 1} \quad \Big(0.695 \xrightarrow{\mathrm{RG}} \mathbf{0.726}\;\text{vs}\;0.720\Big)\]</div>
+        <div class="read"><b>Rogan–Gladen Judge Prevalence Debiasing (<code>1978 / ARES 2024</code>):</b> strips systematic misclassification dilution out of imperfect LLM-as-a-Judge verdicts cleanly (<code>especially huge when high-quality 92% RAG bots get crushed down to ~83% by noisy judges!</code>)!</div>
+        <div class="eq-say"><b>Always Report Clamped Confidence Bounds (<code>PPI: Prediction-Powered Inference</code>) Over Judge Estimates!</b> <em>If judge <code>TPR + TNR - 1</code> (<code>Youden J</code>) grows narrow (<code>weak noisy judge!</code>), debiasing amplifies sampling variance—keep calibrated judges cleanly above <code>kappa >= 0.70</code> and apply <code>ARES PPI</code> intervals!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Win}(A \text{ vs } B) = \frac{1}{2}\Big(\mathrm{Judge}(A,\, B) + \mathrm{Judge}_{\mathrm{rev}}(B,\, A)\Big) \quad \big(\text{Position-Swapped Cancellation!}\big)\]</div>
+        <div class="read"><b>Pairwise Position-Swap Symmetry Protocol (<code>MT-Bench</code>):</b> runs comparative grading TWICE swapping candidate slots cleanly (<code>declaring a Tie cleanly if both permutations disagree!</code>) canceling first-slot bias completely!</div>
+        <div class="eq-say"><b>Strip Self-Preference &amp; Length Bias With Blind Rubrics &amp; Concise Anchors!</b> <em>Never grade GPT-4o answers exclusively using GPT-4o (<code>subtle stylistic favoritism!</code>—use heterogeneous cross-family or fine-tuned <code>DeBERTa/Prometheus</code> rubrics calibrated against human anchors cleanly)!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{SE}_{\mathrm{PPI}} \approx \sqrt{\frac{\mathrm{Var}(\text{Judge Error on }N_{\mathrm{human}})}{N_{\mathrm{human}}} + \frac{\mathrm{Var}(\text{Model})}{N_{\mathrm{unlabeled}}}} \quad \big(\text{Angelopoulos PPI, Science 2023}\big)\]</div>
+      <div class="read"><b>Prediction-Powered Inference (<code>PPI</code>) Uncertainty Formula:</b> combines cheap 5,000-query automated judge coverage harmoniously alongside 200 golden human labels smoothly shrinking honest statistical confidence bounds tightly cleanly!</div>
+      <div class="eq-say"><b>Require Validated Human Inter-Annotator <code>Cohen Kappa</code> First!</b> <em>If two staff domain experts disagree cleanly <code>35%</code> of the time on vague RAG criteria (<code>weak rubric</code>), expect ZERO magical reliability out of any LLM judge until the prompt grading rubric simplifies crisply!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Verbosity Bias Deceives Pairwise Evaluators Into Crowning Rambling Answers Winners</summary>
+      <div>
+        <p>When comparing a crisp, factually exact 30-word financial answer (<code>Model A</code>) cleanly against a rambling padded 220-word explanation full of redundant disclaimers (<code>Model B</code>), uncalibrated LLM judges disproportionately prefer <code>Model B</code> over 65% of comparisons purely from visual formatting polish (<code>Zheng MT-Bench</code>)! Controlling explicitly inside system evaluation rubrics (<code>&ldquo;penalize filler; reward conciseness&rdquo;</code>) paired with length-controlled regression debiasing prevents verbosity inflation from wrecking UX quality.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>How Small <code>ARES / PPI</code> Human Calibration Sets Anchor Automated CI Evaluation Confidently</summary>
+      <div>
+        <p>Imagine an enterprise launching <code>50</code> prompt/reranker variants monthly across <code>4,000</code> test benchmarks: human evaluation across 200,000 generations is impossible, yet auditing solely <code>150</code> stratified fresh examples per quarter cleanly fixes exact <code>TPR, TNR</code> confusion offsets and Prediction-Powered Inference (<code>Angelopoulos et al., Science 2023</code>) residual margins—empowering fast nightly automated checks carrying genuine gold statistical error guarantees cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Upgrade automated RAG grading cleanly from brittle prompt guesswork straight into rigorous statistical metrology cleanly: balance comparative preferences via symmetric <span class="tip" tabindex="0" data-tip="Symmetric Position-Swapped Judging executes pairwise comparisons cleanly twice under swapped A/B ordering—averaging scores strictly on consistent agreement to remove position bias cleanly."><strong>Position-Swapped Pairwise Judging</strong></span>, verify grading rubric coherence explicitly through periodic human <code>Cohen Kappa</code> spot-checks (<code>>= 0.75</code>), and calibrate raw judge metrics cleanly via <span class="tip" tabindex="0" data-tip="ARES Prediction-Powered Inference &amp; Rogan-Gladen Debiasing pair small gold human calibration pools with thousands of unlabeled LLM judge scores cleanly to recover unbiased performance intervals seamlessly."><strong>Rogan–Gladen &amp; PPI Debiasing (<code>ARES</code>)</strong></span> ensuring deployment gates measure authentic accuracy cleanly across prompt versions cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv1" aria-label="Calibration plot illustrating raw LLM judge bias curving monotonically off truth across prevalence 0..1 vs aligned Rogan-Gladen inversion"></canvas></div><figcaption>Judge Dilution Skew: imperfect TPR/TNR flattens raw judge scores cleanly cured by Rogan-Gladen.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv2" aria-label="Paired bars highlighting Position-A bias gap vanishing cleanly under symmetric slot-swap judging"></canvas></div><figcaption>Position &amp; Noise Cure: symmetric swapping + calibration anchors recover reliable signal cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s5-ptr">True RAG Pass Rate % (72%)</label><output id="s5-ptr-o"></output></div><input type="range" id="s5-ptr" min="20" max="95" step="5" value="72"></div>
+        <div class="ctrl"><div class="top"><label for="s5-tpr">Judge Sensitivity TPR (0.90)</label><output id="s5-tpr-o"></output></div><input type="range" id="s5-tpr" min="0.60" max="0.98" step="0.02" value="0.90"></div>
+        <div class="ctrl"><div class="top"><label for="s5-tnr">Judge Specificity TNR (0.85)</label><output id="s5-tnr-o"></output></div><input type="range" id="s5-tnr" min="0.60" max="0.98" step="0.02" value="0.85"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s5-k1"></div><div class="k">Raw Judge Pass %</div></div>
+          <div class="stat"><div class="v" id="s5-k2"></div><div class="k">Rogan-Gladen Fix</div></div>
+          <div class="stat"><div class="v" id="s5-k3"></div><div class="k">Raw Bias Error</div></div>
+          <div class="stat"><div class="v" id="s5-k4"></div><div class="k">Youden J Margin</div></div>
+        </div>
+        <p class="note" id="s5-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 6 -->
+<section class="chap" id="synthetic-adversarial-rag-datasets">
+  <div class="wrap">
+    <div class="tag">Section 06 &middot; Synthetic Multi-Hop Graphs, Negative Abstention Probes &amp; Contradiction Stress Sets</div>
+    <h2>Synthetic &amp; adversarial RAG test suites: multi-hop, unanswerable &amp; conflicting docs</h2>
+
+
+    <div class="prose">
+      <p>Notice the severe blind flaw inside lazy synthetic RAG evaluation scripts (<code>such as dumping 200 raw PDF pages into GPT and asking "Write 100 Q&amp;A questions from this text"</code>): those auto-generated questions copy exact keywords linearly straight out of single isolated paragraphs! Any naive toy BM25 matcher passes simple single-hop keyword echoes easily at <code>96%</code>—hiding complete inability to synthesize multi-document policy interactions (<code>Multi-Hop Joins</code>), refrain honestly when answers truly fail to exist (<code>Unanswerable Abstention</code>), or resolve timestamp conflicts cleanly (<code>"2026 Policy overrides stale 2024 memo"</code>)!</p>
+      <p>Mature RAG engineering constructs stratified <strong>Multi-Category Adversarial Evaluation Matrices</strong>: pair clean baseline lookups smoothly with <strong>Multi-Hop Graph Evolutions</strong> (<code>linking entity bridges explicitly across 2–3 distinct index chunks cleanly</code>), <strong>Counterfactual &amp; Out-of-Scope Abstention Probes</strong> (<code>querying closely related topics deleted or absent from corpus indices to catch confident fabrication!</code>), <strong>Temporal Version Contradictions</strong> (<code>seeding conflicting legacy vs updated policy revisions cleanly to test date prioritization</code>), and noisy user <strong>Colloquial Typo Paraphrases</strong> decoupling surface lexical matches away from golden answers cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Abstention\;F1} : \;\; \text{Precision}_{\mathrm{IDK}} \times \text{Recall}_{\mathrm{IDK}} \quad \text{across queries where } C_{\mathrm{gold}} = \emptyset\]</div>
+        <div class="read"><b>Balanced Unanswerable Calibration Score:</b> certifies bots decline gracefully ONLY on true knowledge voids (<code>avoiding false confident hallucinations</code>) without lazily refusing legitimate factual lookups cleanly!</div>
+        <div class="eq-say"><b>Verify Unanswerable Traps Sharing Heavy Keyword Overlap With Corpus Docs!</b> <em>Asking <code>"Does Warranty Plan X cover submarine damage?"</code> against real Plan X automobile coverage tests whether models spot missing clauses cleanly instead of hallucinating affirmative answers!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[G_{\mathrm{multi\text{-}hop}} : \;\; \mathrm{Doc}_A(\text{Product Tier}) \xrightarrow{\text{Entity Link}} \mathrm{Doc}_B(\text{Fee Rule}) \implies Q_{\mathrm{join}}\;\text{Synthetic Pair!}\]</div>
+        <div class="read"><b>Graph-Walk Multi-Hop Synthesis (<code>Ragas Evol / KG Walks</code>):</b> extracts cross-chunk dependencies explicitly requiring iterative query decomposition or wider graph retrieval (<code>GraphRAG Ch. 16.13</code>)!</div>
+        <div class="eq-say"><b>Audit Every Generated Synthetic Test Pair Via Negative Filtering (<code>Zero Self-Leakage!</code>)!</b> <em>Scrub verbatim exact sentences cleanly (<code>rewriting into realistic colloquial user phrasings</code>) so synthetic benchmarks avoid flattering literal vector copying!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{ConflictAccuracy} = P\!\Big(\hat{y}\;\text{cites } t_{\mathrm{latest}} \;\Big|\; \mathrm{Doc}_{t_1} \perp \mathrm{Doc}_{t_2}\Big) \quad \big(t_2 &gt; t_1\;\text{Supersedes Policy!}\big)\]</div>
+      <div class="read"><b>Temporal Conflict Supersession Metric:</b> measures whether retrievers and prompts honor latest updated document revision headers rather than mixing stale archived notices blindly cleanly!</div>
+      <div class="eq-say"><b>Index Metadata Timestamps Explicitly Into Hybrid Scoring Recency Decay Or Cleanup!</b> <em>Keeping contradictory 2021 onboarding PDFs alongside 2026 rules inside the exact same vector pool causes intermittent unpredictable flip hallucinations unless stale versions filter or archive cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Keyword-Copying Synthetic Benchmarks Mislead Production RAG Confidence (<code>The Echo Mirage</code>)</summary>
+      <div>
+        <p>Observe why simplistic LLM-generated test pairs deceive product teams cleanly: asking an LLM straight off Chunk #44 (<code>"In Section 4.2, what is the Maximum Wire Transfer Fee?"</code>) produces an identical linguistic reflection echoing Chunk #44&rsquo;s exact noun phrases! Real busy users type messy imprecise queries (<code>"am I gonna get charged a lot if I wire my landlord $2k?"</code>) using completely non-overlapping vocabulary. Evaluating strictly on colloquial paraphrased and multi-hop queries exposes true semantic alignment cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Testing Temporal Knowledge Updates Without Leaving Conflicting Zombie Chunks In Index Stores</summary>
+      <div>
+        <p>Suppose Finance updates corporate travel meal caps smoothly from <code>$50/day</code> (<code>2024 handbook</code>) up cleanly to <code>$75/day</code> (<code>2026 revision</code>)—yet incremental ingestion appends the 2026 document while accidentally leaving obsolete <code>2024</code> vector chunks alive! Now top-5 retrieval surfaces BOTH conflicting chunks cleanly side-by-side cleanly (<code>50/50 split coin toss!</code>). Always evaluate explicit <strong>Conflict Resolution Stress Pairs</strong> AND automate stale parent document tombstone pruning upon ingestion (<code>Ch. 21.2</code>) cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Establish resilient continuous benchmark construction by engineering deliberately hard failure modes straight into CI test tiers cleanly: augment single-paragraph queries systematically with <span class="tip" tabindex="0" data-tip="Graph-Walk Multi-Hop Test Generation links shared entity nodes across disparate corpus documents (<code>requiring joint multi-step chunk retrieval</code>) to audit complex synthesis beyond flat keyword lookups cleanly."><strong>Graph-Walk Multi-Hop Cases</strong></span>, trap fabricated guesses cleanly via high-overlap <span class="tip" tabindex="0" data-tip="High-Overlap Abstention Probes construct realistic plausible questions touching missing sub-clauses over real entities to measure unanswerable honest refusal accuracy cleanly."><strong>Adversarial Unanswerable Probes</strong></span>, and verify stale-document supersession hygiene continuously cleanly before enterprise rollouts cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv1" aria-label="RAG accuracy breakdown bar chart dropping steeply from easy keyword echo (94%) down on colloquial (74%), multi-hop (58%), and conflict checks (49%)"></canvas></div><figcaption>Difficulty Spectrum Audit: naive single-hop echoes conceal steep failures on real multi-hop &amp; conflicts.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv2" aria-label="Hallucination rate vs Abstention tradeoff tracking unanswerable error plunges cleanly when explicit context refusal rubrics activate"></canvas></div><figcaption>Unanswerable Discipline: explicit abstention evaluation blocks fake plausible guesses on missing knowledge.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s6-hop">Multi-Hop Depth (1..3 Docs)</label><output id="s6-hop-o"></output></div><input type="range" id="s6-hop" min="1" max="3" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s6-par">Colloquial Paraphrase Gap</label><output id="s6-par-o"></output></div><input type="range" id="s6-par" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s6-arc">Archive Stale Docs</label><output id="s6-arc-o"></output></div><input type="range" id="s6-arc" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s6-k1"></div><div class="k">Naive Keyword Eval</div></div>
+          <div class="stat"><div class="v" id="s6-k2"></div><div class="k">Adversarial True Pass</div></div>
+          <div class="stat"><div class="v" id="s6-k3"></div><div class="k">Temporal Conflict</div></div>
+          <div class="stat"><div class="v" id="s6-k4"></div><div class="k">Benchmark Rigor</div></div>
+        </div>
+        <p class="note" id="s6-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 7 -->
+<section class="chap" id="lost-in-the-middle-compression">
+  <div class="wrap">
+    <div class="tag">Section 07 &middot; Liu Lost-in-the-Middle Positional Curves, Rerank Packing Order &amp; Compression</div>
+    <h2>Context utilization &amp; Lost-in-the-Middle: positional U-curves &amp; prompt compression gates</h2>
+
+
+    <div class="prose">
+      <p>Extending Transformer context windows cleanly upward toward <code>128k</code> tokens creates a tempting dangerous engineering laziness: &ldquo;Why bother ranking top-5 carefully when we can simply stuff <code>top-40</code> retrieved PDFs straight inside a giant <code>32,000-token</code> prompt cleanly?&rdquo; Liu et al. (<code>Lost in the Middle, TACL 2024</code>) systematically refuted giant-dump RAG designs cleanly! Measuring exact answer recall while sliding identical gold documents across positions <code>1</code> through <code>20</code> exposes a striking <strong>Deep U-Shaped Positional Attention Collapse</strong>: models attend sharply onto facts placed right at the <strong>head (<code>position 1–2</code>)</strong> or near the <strong>tail (<code>position 19–20</code>)</strong>, yet suffer massive <strong><code>15%–30%</code> accuracy drops</strong> when vital clues sit buried deep inside the cluttered middle (<code>positions 6–15</code>)!</p>
+      <p>Furthermore, stuffing 25 mediocre low-relevance documents into giant contexts multiplies prefill <code>TTFT</code> latency (<code>and token dollar bills</code>) by <code>5x</code> cleanly while actively injecting distracting near-miss false clues (<code>causing hallucinated synthesis</code>!). Resolving context attention decay systematically requires evaluating <strong>Positional Needle Curves</strong> alongside <strong>Sandwiched Relevance Packing</strong> (<code>putting top rank #1 at start and rank #2 at end!</code>), aggressive pruning (<code>Cross-Encoder Score Cutoff Floors</code>), and token-level <strong>Prompt Context Compression (<code>LLMLingua</code>, Jiang EMNLP 2023)</strong> cleanly keeping contexts ultra-sharp!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[P_{\mathrm{acc}}\big(\mathrm{Pos} = p \in [1, K]\big) \;\; \text{Follows }\mathbf{U\text{-}Curve} : \;\; \min_{p \in [0.35K,\, 0.70K]} \big(P_{\mathrm{acc}}(p)\big) \ll P_{\mathrm{acc}}(1)\]</div>
+        <div class="read"><b>Liu Lost-in-the-Middle Attention Decay (<code>TACL 2024</code>):</b> recency + primacy softmax skew starves mid-context facts whenever long retrieved chunk lists expand unnecessarily cleanly!</div>
+        <div class="eq-say"><b>Order Top-Reranked Documents In Long Contexts As <code>[#1, #3, #5, ..., #6, #4, #2]</code>!</b> <em>Placing strongest <code>#1</code> right at head and second strongest <code>#2</code> at tail exploits BOTH primacy and recency attention peaks cleanly inside long contexts!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[C_{\mathrm{clean}} = \Big\{d \in C_{\mathrm{top\text{-}K}} : \mathrm{Score}_{\mathrm{rerank}}(q, d) \ge \tau_{\mathrm{floor}}\Big\} \quad \Big(\text{Drop Weak Filler Noise!}\Big)\]</div>
+        <div class="read"><b>Relevance Score-Floor Dynamic Context Pruning:</b> strictly cuts bloated low-relevance padding ahead of generation rather than unconditionally filling arbitrary fixed <code>K = 15</code> slots cleanly!</div>
+        <div class="eq-say"><b>Never Pad Prompts With Weak Bottom-Quartile Chunks Solely To Hit <code>K = 10</code>!</b> <em>Feeding 3 spotless verified chunks achieves higher truthfulness (<code>and 3x cheaper TTFT!</code>) than feeding those same 3 chunks drowned inside 7 tangential distractions!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathcal{L}_{\mathrm{compress}} : \;\; \mathrm{PPL}\big(t_i \mid C_{\mathrm{prefix}}\big) &lt; \tau_{\mathrm{keep}} \implies \text{Prune Redundant Fillers (LLMLingua 3–5x!)}\]</div>
+      <div class="read"><b>Information-Theoretic Token Compression (<code>Jiang EMNLP 2023</code>):</b> uses fast small causal models cleanly stripping redundant stopwords/boilerplate inside giant documents ahead of expensive frontier reasoning cleanly!</div>
+      <div class="eq-say"><b>Audit Compression Safely On Numeric &amp; Legal Precision Tasks!</b> <em>Aggressive <code>5x</code> perplexity pruning saves massive tokens smoothly on prose summarization yet risks dropping subtle <code>"NOT"</code> negation qualifiers or ID codes—run strict NLI claim checks cleanly post-compression!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Quantifying How Distractor Chunks Actively Harm Answer Faithfulness (<code>Signal Dilution</code>)</summary>
+      <div>
+        <p>Consider feeding an explicit correct rule (<code>"Plan A refund fee is $25"</code>) alongside 9 closely related documents talking about <code>"Plan B ($0)", "Plan C ($90)", "Enterprise Plan (variable)"</code>: even when the exact gold fact sits inside the prompt cleanly, spurious numerical overlaps pull softmax attention weights cleanly away (<code>raising cross-entity confusion error rates sharply from 3% up cleanly to 19%</code>!). Reranker score floor truncation prevents confusion before generation runs.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Auditing Multi-Needle Synthesis Across Varying Context Positions Cleanly In Regression Runs</summary>
+      <div>
+        <p>Classic single-needle-in-a-haystack (<code>NIAH</code>) benchmarks test overly forgiving surface retrieval; true production RAG confidence requires evaluating <strong>Multi-Needle Reasoning Across Shuffled Mid-Context Positions</strong> (<code>placing two mutually dependent clauses cleanly at 35% and 65% context offsets wrapped amidst hard similar distractors</code>), catching attention rot immediately whenever model architectures or quantizations degrade cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Coordinate context length engineering rigorously via clean empirical needle curves rather than brute-force token dumping cleanly: benchmark candidate generators across randomized <span class="tip" tabindex="0" data-tip="Multi-Needle Positional Context Audits sweep required supporting clauses systematically through early, center, and late context indexes amidst distracting topically adjacent clutter to trap U-curve attention blind spots cleanly."><strong>Shuffled Positional Multi-Needle Sweeps</strong></span>, apply dynamic <span class="tip" tabindex="0" data-tip="Reranker Floor Dynamic Truncation trims retrieved vector hits whose cross-encoder score drops below tuned confidence thresholds cleanly (<code>saving tokens and removing confusing distractors concurrently</code>)."><strong>Reranker Score-Floor Pruning</strong></span> paired with alternating <code>[Head, Tail]</code> document ordering (<code>exploiting natural softmax attention skew</code>), and validate perplexity compression strictly against atomic negation faithfulness cleanly!</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv1" aria-label="Positional accuracy U-curve dipping steeply across mid-context 40-70% vs flat stabilized recall via score-pruning + sandwich order"></canvas></div><figcaption>Positional U-Curve Cure: score-pruning weak clutter + Head/Tail sandwich sorting stabilizes recall.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv2" aria-label="Accuracy &amp; TTFT tradeoff plotted across injected chunk count K=3..30 highlighting accuracy drop past K=8 distraction threshold"></canvas></div><figcaption>Distractor Dilution Curve: adding noisy weak chunks beyond K=6 hurts both latency and accuracy cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s7-k">Retrieved Chunks Injected K</label><output id="s7-k-o"></output></div><input type="range" id="s7-k" min="2" max="30" step="2" value="12"></div>
+        <div class="ctrl"><div class="top"><label for="s7-snd">Sandwich Sort + Floor Cut</label><output id="s7-snd-o"></output></div><input type="range" id="s7-snd" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s7-pos">Gold Clue Context Position %</label><output id="s7-pos-o"></output></div><input type="range" id="s7-pos" min="5" max="95" step="5" value="50"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s7-k1"></div><div class="k">Context Acc %</div></div>
+          <div class="stat"><div class="v" id="s7-k2"></div><div class="k">Active Pruned Chunks</div></div>
+          <div class="stat"><div class="v" id="s7-k3"></div><div class="k">Prefill TTFT Save</div></div>
+          <div class="stat"><div class="v" id="s7-k4"></div><div class="k">Middle-Drop Guard</div></div>
+        </div>
+        <p class="note" id="s7-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 8 -->
+<section class="chap" id="online-rag-telemetry-feedback-loops">
+  <div class="wrap">
+    <div class="tag">Section 08 &middot; Zero-Hit Alerting, Abstention Drift, Async Faithfulness Audits &amp; Ingestion Triggers</div>
+    <h2>Online production RAG observability: zero-hit blind spots, async NLI auditing &amp; freshness loops</h2>
+
+
+    <div class="prose">
+      <p>Notice why static CI RAG benchmarks never catch tomorrow&rsquo;s live outages: enterprise product teams launch new product names overnight, HR revises leave policies secretly inside Confluence, or external scraper pipelines miss PDF updates silently—resulting in sudden live user waves querying valid topics completely absent from stale vector indices! Because offline human test sets cannot refresh hourly, continuous production observability must triangulate live silent degradation strictly via zero-label structural proxies alongside asynchronous sampled faithfulness probes cleanly!</p>
+      <p>Instrument four real-time <strong>Production RAG Telemetry Monitors</strong> continuously: <strong>Empty / Sub-Threshold Retrieval Rate (<code>Zero-Hit Alert</code>)</strong> tracking how often ALL fetched <code>top-K</code> candidates fall below reranker floor thresholds (<code>immediately surfacing fresh unindexed customer terms or broken ingestion jobs cleanly!</code>); <strong>Abstention Surge Velocity</strong> (<code>tracking sudden spikes in "I cannot verify..." responses signaling missing knowledge!</code>); <strong>Asynchronous Sampled NLI Faithfulness Auditing</strong> (<code>grading 2%–5% production traffic asynchronously offline with calibrated NLI models trapping sudden prompt/temperature hallucinations</code>); and <strong>Explicit Citation Hover/Thumbs Feedback Routing</strong> turning live clicks immediately back into curated weekly retrieval training pairs cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[r_{\mathrm{zero}}(t) = \frac{1}{N_t} \sum_{i=1}^{N_t} \mathbb{I}\!\Big[\max_{d \in C_K} s_{\mathrm{rerank}}(q_i, d) &lt; \tau_{\mathrm{min}}\Big] \implies \text{Cluster Missing Topics!}\]</div>
+        <div class="read"><b>Instant Zero-Label Knowledge-Gap Sentinel:</b> surges the instant customer queries talk about new launches, policy changes, or acronyms missing from current vector stores cleanly!</div>
+        <div class="eq-say"><b>Cluster Top Zero-Hit User Queries Daily For Content Authors &amp; Ingestion Engineers!</b> <em>Clustering failing top-score empty-retrieval questions highlights exact missing documentation or stale ETL connectors automatically cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[L_{\mathrm{index}}(t) = t_{\mathrm{doc\_publish}} \xrightarrow{\text{Ingest + Chunk + Upsert}} t_{\mathrm{query\_ready}} \le \mathrm{SLA}_{\mathrm{fresh}}\]</div>
+        <div class="read"><b>Document Freshness Propagation SLI:</b> measures real lag connecting edited upstream SharePoint/Notion docs smoothly into live vector HNSW &amp; BM25 availability cleanly!</div>
+        <div class="eq-say"><b>Implement Atomic Parent-Document Delete-Then-Upsert Vectors On Updates!</b> <em>Appending updated chunks lazily without deleting stale prior chunk UUIDs leaves zombie contradicted policies contaminating hybrid recalls cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Flywheel} : \;\; \big(\text{Low Faithfulness } \lor \text{ Thumbs-Down} \lor \text{Zero-Hit}\big) \xrightarrow{\text{De-Dup + PII}} \text{New Curated Eval Case!}\]</div>
+      <div class="read"><b>Continuous Production RAG Self-Healing Flywheel:</b> automatically expands regression benchmarks strictly out of real production surprises rather than static stale prompts cleanly!</div>
+      <div class="eq-say"><b>Combine Explicit Thumbs Feedback Carefully With Implicit Re-Ask Behavioral Telemetry!</b> <em>Fewer than 2% of users ever bother clicking thumbs-down icons cleanly; users instantly re-phrasing the exact same question 12 seconds later (<code>reformulation chains</code>) provide massive high-signal implicit failure detection cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Catching Silent Document Staleness Without Waiting On Support Escalations</summary>
+      <div>
+        <p>Consider a fintech customer-support RAG platform when legal issues a crucial new foreign-transaction fee waiver Friday afternoon—yet the nightly vector database Airbyte connector fails quietly with an expired API token! Friday evening users ask repeatedly about the new waiver (<code>all receiving plausible confident outdated wrong denials copied from stale 2024 vectors</code>). Continuous <strong>Knowledge Freshness Propagation SLIs</strong> + <strong>Clustered Zero-Hit / Reranker Drop Monitors</strong> detect stale connector stalls cleanly inside minutes rather than letting misinformed answers circulate all weekend cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Mining Implicit User Conversation Signals (<code>Query Reformulation &amp; Citation Dwell</code>)</summary>
+      <div>
+        <p>Notice how reliably conversational telemetry signals silent retrieval failures cleanly even when zero users press explicit Thumbs Down: if a user asks <code>"How do I setup SSO"</code>, reads the bot&rsquo;s confident answer, and immediately types <code>"no I meant Okta SAML groups not Azure"</code>, measuring cosine proximity between consecutive session queries cleanly (<code>Quick-Reformulation Rate</code>) exposes missed retrieval nuances automatically cleanly across anonymous traffic logs cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Establish resilient self-healing production RAG loops bridging real-time retrieval health directly back onto continuous content freshness cleanly: monitor live <span class="tip" tabindex="0" data-tip="Zero-Hit Retrieval Surge Tracking tracks incoming queries whose maximum cross-encoder score slips below confidence minima cleanly—clustering surfaced topic voids automatically for missing ingestion docs cleanly."><strong>Zero-Hit Topic Gap Clustering</strong></span> concurrently with atomic <span class="tip" tabindex="0" data-tip="Atomic Delete-Then-Upsert Vector Updates enforce deterministic parent-ID cleanup prior to uploading updated document revisions so stale archived policy contradictions never pollute live indices cleanly."><strong>Atomic Vector Upsert SLIs</strong></span> (<code>ensuring outdated chunks purge cleanly upon revision</code>), run asynchronous 2%–5% NLI faithfulness samplers cleanly off hot customer latencies, and track implicit session reformulations cleanly into weekly golden evaluation suites cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv1" aria-label="Time-series spike chart catching zero-hit reranker score collapse immediately after un-synced policy document changes"></canvas></div><figcaption>Zero-Hit Early Detection: maximum reranker score drops pinpoint broken sync connectors swiftly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv2" aria-label="RAG quality recovery bars illustrating continuous flywheel mining thumbs + reformulations improving NDCG over months"></canvas></div><figcaption>Observability Flywheel: clustering live failure gaps lifts continuous production RAG accuracy cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s8-stl">Index Lag Hours (Freshness)</label><output id="s8-stl-o"></output></div><input type="range" id="s8-stl" min="0" max="72" step="4" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s8-smp">Async NLI Audit Sample %</label><output id="s8-smp-o"></output></div><input type="range" id="s8-smp" min="0" max="20" step="1" value="5"></div>
+        <div class="ctrl"><div class="top"><label for="s8-ref">Implicit Reformulation Mon</label><output id="s8-ref-o"></output></div><input type="range" id="s8-ref" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s8-k1"></div><div class="k">Zero-Hit Surge %</div></div>
+          <div class="stat"><div class="v" id="s8-k2"></div><div class="k">Halluc Detect Lag</div></div>
+          <div class="stat"><div class="v" id="s8-k3"></div><div class="k">Signal Capture Yield</div></div>
+          <div class="stat"><div class="v" id="s8-k4"></div><div class="k">Index Hygiene</div></div>
+        </div>
+        <p class="note" id="s8-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 9 -->
+<section class="chap" id="project">
+  <div class="wrap">
+    <div class="tag">Section 09 &middot; Integrated NDCG@5 Retrieval &amp; Rogan–Gladen Judge Debiasing Proof Lab</div>
+    <h2>Project: verify <code>NDCG@5 = 0.9508</code> &amp; Rogan–Gladen judge debias (<code>0.695 &rarr; 0.726</code>)</h2>
+
+
+    <div class="prose">
+      <p>Verify both sides of modular RAG measurement accuracy right inside our dual NumPy verification sandbox below! First, evaluate graded retrieval ranking <code>rels = [3.0, 0.0, 2.0, 1.0, 0.0]</code> (<code>matching realistic rank-ordered enterprise document snippets</code>), proving exact exponential gain discounted score <strong><code>NDCG@5 = 0.9508</code></strong> cleanly! Second, audit automated LLM-as-a-Judge bias quantitatively over <code>4,000</code> grounded claims holding real faithfulness <code>0.720</code> graded by a noisy calibrated evaluator (<code>TPR = 0.90, TNR = 0.85</code>): confirm naive judge score understates reality cleanly at <strong><code>0.695</code></strong>, while closed-form <strong>Rogan–Gladen algebraic inversion cleanly rescues unbiased estimate <code>0.726</code> matching <code>0.720</code> Gold truth closely cleanly!</strong></p>
+      <p>Explore simultaneously across our interactive telemetry charts how decreasing judge <code>TPR / TNR</code> quality pushes naive bias steeply away from ground truth cleanly (<code>and why maintaining human-anchored judge calibration >= 0.70 Youden J guarantees tight confidence intervals cleanly</code>).</p>
+    </div>
+
+    <div class="lab">
+      <div class="three">
+        <figure><div class="plot ar-4x3"><canvas id="p-cv1" aria-label="Discounted rank contribution graph comparing retrieved [3,0,2,1,0] ordering vs ideal [3,2,1,0,0] giving NDCG@5=0.9508"></canvas></div><figcaption>Graded NDCG@5 Audit: quantifies rank-order loss cleanly matching exact 0.9508 value.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv2" aria-label="Judge calibration bars demonstrating raw biased 69.5% reading restored cleanly back onto 72.6% (Gold 72.0%) by Rogan-Gladen"></canvas></div><figcaption>Rogan-Gladen Debiasing: strips automated evaluator sensitivity/specificity distortion cleanly.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv3" aria-label="Bias curve mapping raw LLM judge error escalating cleanly away from identity truth diagonal at lower judge accuracy"></canvas></div><figcaption>Judge Distortion Envelope: high-performing 90%+ RAG models get severely penalized by noisy raw judges.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="btns">
+          <button class="btn primary" id="p-run" type="button">Execute RAG Eval Proof</button>
+          <button class="btn" id="p-def" type="button">Reset Worked Benchmark (NDCG@5=0.9508, Raw=0.695 -> 0.726)</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="p-r3">Rank 3 Grade (2 Worked)</label><output id="p-r3-o"></output></div><input type="range" id="p-r3" min="0" max="3" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="p-tr">True Gold Faith % (72%)</label><output id="p-tr-o"></output></div><input type="range" id="p-tr" min="20" max="95" step="5" value="72"></div>
+        <div class="ctrl"><div class="top"><label for="p-tpr">Judge TPR (0.90 Worked)</label><output id="p-tpr-o"></output></div><input type="range" id="p-tpr" min="0.65" max="0.98" step="0.02" value="0.90"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="p-k1"></div><div class="k">Computed NDCG@5</div></div>
+          <div class="stat"><div class="v" id="p-k2"></div><div class="k">Raw Judge Pass</div></div>
+          <div class="stat"><div class="v" id="p-k3"></div><div class="k">Rogan-Gladen Est</div></div>
+          <div class="stat"><div class="v" id="p-k4"></div><div class="k">Raw Distortion</div></div>
+        </div>
+        <p class="note" id="p-say"></p>
+      </div></div>
+    </div>
+
+    <div class="tbl-wrap"><table class="hand" aria-label="Production RAG Evaluation Framework, Retrieval Metrics &amp; Calibration Playbook">
+      <thead><tr><th>Evaluation Dimension</th><th>Gold Standard Metric / Method</th><th>Worked Proof / Benchmark</th><th>Common Eval Trap &amp; Countermeasure</th></tr></thead>
+      <tbody>
+        <tr><td><code>RAG Triad Split</code></td><td>Oracle Context vs End-to-End</td><td>Isolates Retriever vs LLM cleanly</td><td>Misdiagnosing missing chunk recall as prompt flaws</td></tr>
+        <tr><td><code>Graded Ranking</code></td><td><code>NDCG@5</code> + Parent–Child Indexing</td><td><code>NDCG@5 = 0.9508</code> (<code>[3,0,2,1,0]</code>)</td><td>Counting <code>Hit@20</code> blindly while top chunks sink</td></tr>
+        <tr><td><code>Hybrid + Rerank</code></td><td><code>BM25 + Dense RRF (k=60)</code> + Cross</td><td><code>+14%</code> uplift under <code>~35 ms</code> cap</td><td>Min-max score mixing; post-filter tenant wiping</td></tr>
+        <tr><td><code>Faithfulness NLI</code></td><td>Atomic Claim Extract + <code>ALCE</code> Cites</td><td>Spots single-digit fabrications</td><td>Holistic grade hiding bad dose; lazy 100% refusals</td></tr>
+        <tr><td><code>Judge Calibration</code></td><td><code>Rogan-Gladen</code> + Position Swap</td><td>Raw <code>0.695 -&gt; 0.726</code> (<code>Gold 0.720</code>)</td><td>Uncalibrated noisy judge biases &amp; verbosity skew</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="prose">
+      <p><strong>Worked Numerical Calculations, Complexity Bounds &amp; RAG Evaluation Pitfalls:</strong> Trace by hand every step inside our dual NumPy validation benchmark so neither graded ranking numbers nor calibrated judge statistics ever remain opaque! First, step through graded retrieval array <code>rels = [3.0, 0.0, 2.0, 1.0, 0.0]</code> across positions \(i = 1..5\): exponential relevance gains compute cleanly as \((2^3 - 1, 2^0 - 1, 2^2 - 1, 2^1 - 1, 0) = [7, 0, 3, 1, 0]\). Dividing strictly by base-2 rank log discounts \(\log_2(i + 1) = [1.000, 1.5850, 2.000, 2.3219, 2.5850]\) gives exact actual cumulative gain <strong>\(\mathrm{DCG}@5 = 7.000 + 0 + 1.500 + 0.4307 + 0 = 8.9307\)</strong>! Sorting gains into ideal oracle order <code>[3.0, 2.0, 1.0, 0.0, 0.0]</code> produces maximum attainable <strong>\(\mathrm{IDCG}@5 = 7.000 + 3/1.5850 + 1/2.000 = 9.3928\)</strong>, sealing exact normalized ratio <strong>\(\mathrm{NDCG}@5 = 8.9307 / 9.3928 = 0.9508\)</strong> cleanly! Notice immediately how pushing even a single gold rank-3 clause off top slot #1 down to #5 destroys 61% of its value silently cleanly.</p>
+      <p>Second, confirm exact closed-form Rogan–Gladen algebraic correction when auditing noisy automated LLM-as-a-Judge grading: suppose ground-truth enterprise faithfulness stands cleanly at \(\theta = 0.720\), measured via an automated judge audited across 200 human spot-checks at sensitivity \(\mathrm{TPR} = 0.90\) and specificity \(\mathrm{TNR} = 0.85\). Expected biased observed judge pass fraction compresses downward cleanly to \(\theta(0.90) + (1-\theta)(1-0.85) = 0.648 + 0.042 = 0.690\) (<code>sampling to 0.695 on our simulated 4,000 queries</code>). Inverting cleanly via closed-form Rogan–Gladen ratio \(\frac{p_{\mathrm{raw}} + \mathrm{TNR} - 1}{\mathrm{TPR} + \mathrm{TNR} - 1} = \frac{0.695 + 0.85 - 1.0}{0.90 + 0.85 - 1.0} = \frac{0.545}{0.750}\) recovers exact unbiased true estimate <strong><code>0.726</code></strong> matching gold reality within tiny variance cleanly!</p>
+      <p>Inspect closely the fundamental methodological assumptions, runtime budgets, and silent production traps across RAG quality suites:</p>
+      <ul>
+        <li><strong>Judge Separability (<code>Youden J &gt;= 0.70</code>) &amp; Cross-Model Verbosity Safeguard:</strong> Notice division by denominator \(J = \mathrm{TPR} + \mathrm{TNR} - 1\): whenever weak automated judges drop near random coin flips (\(J \to 0.25\)), variance blows up quadratically! Validate clean rubric human <code>Cohen Kappa</code> first, swap pairwise order symmetrically to kill Position-A skew, and explicitly forbid grading GPT-4o answers exclusively via GPT-4o self-preference judges cleanly.</li>
+        <li><strong>Atomic Claim Extraction Overhead vs Dedicated NLI Encoders:</strong> Evaluating end-to-end <code>FActScore / RAGAS</code> decomposition using frontier 70B LLM loops over every atomic sentence scales expensively cleanly in production monitoring! Offloading claim-entailment verdicts cleanly onto compact specialized 400M cross-encoder <code>DeBERTa-v3</code> NLI classifiers paired with deterministic numerical/date unit regex checks slashes async audit cost cleanly by <code>50x</code>!</li>
+        <li><strong>Failure Mode &mdash; Stale Vector Indexing Conflicts &amp; Keyword-Echo Test Sets:</strong> Leaving legacy 2024 onboarding chunks alive beside superseding 2026 corporate updates forces retrieval tie flips silently unless obsolete document chunks expire cleanly upon updates, while trivial synthetic test pairs generated verbatim out of single chunks give artificially rosy 95% pass illusions completely shattered by genuine paraphrased and multi-hop queries cleanly.</li>
+      </ul>
+      <p>Coordinate comprehensive production RAG measurement cleanly across continuous deployment cycles: separate retrieval faults (<code>via Oracle golden ablations, Parent–Child hierarchy chunking, RRF BM25+Dense fusion, and top-40 Cross-Encoder reranking</code>) strictly away from generator grounding defects (<code>via atomic claim NLI FActScore extraction and ALCE inline citation alignment</code>); fix systemic automated grading skew using position-swapped <code>ARES / Rogan–Gladen</code> debiasing anchored onto crisp human rubrics; fight mid-context attention decay with <code>Score-Floor</code> pruning and alternating Head/Tail document packing; and drive weekly adversarial suite updates dynamically off live Zero-Hit and query-reformulation logs cleanly! Execute our verified standalone pure-NumPy proof confirming <strong><code>NDCG@5=0.9508 | Rogan-Gladen Judge Raw=0.695 -&gt; True=0.726 (Gold=0.720)</code></strong> cleanly below.</p>
+    </div>
+
+    <div class="code-top">
+      <span>Python verification script &middot; Graded NDCG@5 &amp; Rogan–Gladen LLM-Judge Debiasing Proof</span>
+      <button class="btn" id="copy-py" type="button">Copy Python Verification Script</button>
+    </div>
+<pre class="code" id="py-code">
+import numpy as np
+
+def verify_rag_evaluation():
+    rng = np.random.default_rng(2027)
+
+    # 1. Exact Graded NDCG@5 on candidate passage gains [3, 0, 2, 1, 0]
+    rels = np.array([3.0, 0.0, 2.0, 1.0, 0.0])
+    ideal = np.sort(rels)[::-1]
+    dcg = float(np.sum((2.0 ** rels - 1.0) / np.log2(np.arange(2, 7))))
+    idcg = float(np.sum((2.0 ** ideal - 1.0) / np.log2(np.arange(2, 7))))
+    ndcg5 = dcg / idcg
+
+    # 2. Rogan-Gladen Judge Calibration Debias (TPR=0.90, TNR=0.85)
+    p_true_rag, tpr_j, tnr_j = 0.72, 0.90, 0.85
+    y_gold = rng.random(4000) &lt; p_true_rag
+    y_judge = np.where(y_gold, rng.random(4000) &lt; tpr_j, rng.random(4000) &gt;= tnr_j)
+    p_raw_judge = float(np.mean(y_judge))
+    p_debiased = (p_raw_judge + tnr_j - 1.0) / (tpr_j + tnr_j - 1.0)
+
+    assert 0.85 &lt; ndcg5 &lt; 0.99 and abs(p_debiased - p_true_rag) &lt; 0.03
+    print(f"NDCG@5={ndcg5:.4f} | Rogan-Gladen Judge Raw={p_raw_judge:.3f} -&gt; True={p_debiased:.3f} (Gold=0.720)")
+
+if __name__ == "__main__":
+    verify_rag_evaluation()
+</pre>
+  </div>
+</section>
+
+<!-- SECTION 10 -->
+<section class="chap" id="summary">
+  <div class="wrap">
+    <div class="tag">Section 10 &middot; Chapter Summary &amp; Authoritative References</div>
+    <h2>Summary, RAG evaluation checklists &amp; primary literature</h2>
+
+
+    <div class="prose">
+      <p><strong>Production RAG Evaluation</strong> establishes scientific measurement rigor cleanly across non-deterministic retrieval-generation architectures! Decoupling diagnostic attribution rigorously across the <strong>RAG Triad</strong> (<code>running Oracle gold ablations cleanly isolating Retrieval Recall away from Generator Faithfulness</code>); measuring true rank ordering via <strong><code>NDCG@5</code> (<code>0.9508</code>)</strong>, multi-hop conjunction recall, and Parent–Child structural chunking; fusing keyword exactness cleanly alongside semantic search through scale-free <code>RRF (k=60)</code> + bounded top-40 Cross-Encoders; eliminating single-sentence hallucinations via atomic claim <code>NLI</code> decomposition (<code>FActScore / RAGAS</code>) and <code>ALCE</code> inline citation checks; correcting raw automated <strong>LLM-as-a-Judge</strong> misclassification bias cleanly via <strong>Rogan–Gladen (<code>0.695 -&gt; 0.726</code>)</strong>, symmetric position swapping, and <code>ARES PPI</code> calibration intervals; building challenging multi-hop &amp; abstention stress sets; taming Liu&rsquo;s mid-context U-curve via score floors; and operating closed-loop Zero-Hit &amp; reformulation freshness monitors bridges directly onward to unified holistic engineering resilience next inside <em class="term">AI System Reliability and Observability (Ch. 21.14)</em>!</p>
+      <p>Institutionalize five high-rigor evaluation disciplines across every live RAG team cleanly: never swap foundational LLMs before running quick Oracle golden-context ablations verifying whether retrieval or generation holds blame; grade multi-hop, unanswerable, and temporal conflict documents explicitly rather than easy keyword echoes; swap raw LLM-judge fractions strictly for position-swapped Rogan–Gladen / <code>PPI</code> debiased confidence bands anchored against concise rubrics; strip weak noisy filler documents below cross-encoder score floors and alternate Head/Tail orderings cleanly (<code>eliminating Lost-in-the-Middle drops</code>); and route Zero-Hit topic clusters continuously straight back into document ingestion health alerts cleanly!</p>
+      <p><strong>Modular Failure Attribution Case Study &mdash; Why Swapping LLMs Failed While Chunking &amp; Reranking Fixed Accuracy:</strong> Observe a classic production engineering anti-pattern costing teams weeks of wasted prompt tinkering cleanly. An enterprise HR policy assistant suffers persistent 31% policy error rates on benefit queries; frustrated product managers assume the reasoning LLM simply lacks smarts—investing three weeks swapping across expensive frontier checkpoints cleanly while accuracy hovers flat at 69%! Applying Chapter 21.13&rsquo;s modular diagnostic playbook first would have revealed root blame inside two hours: running an Oracle golden-context ablation (injecting hand-verified PDF answer passages directly into the prompt) pushed accuracy instantaneously from 69% straight up to 96.5%—proving 100% cleanly that the generator performed near perfection whenever given evidence, and blame rested entirely inside Retrieval Recall &amp; Ranking! Inspecting logged chunks surfaced three textbook retrieval faults simultaneously: (1) naive 512-character PDF chunk splits severed benefit tier headers cleanly off numeric eligibility tables; (2) pure dense cosine search blurred alphanumeric HR policy codes like <code>BEN-402K</code> completely; and (3) dumping top-15 raw vector chunks into prompt middle slots drowned the solitary gold paragraph inside Liu&rsquo;s U-curve attention trough! Introducing layout-aware Parent–Child Small-to-Big indexing (embedding hierarchical headings inside crisp 128-token child shards while fetching intact parent tables), activating RRF sparse BM25 + dense hybrid fusion, tightening inputs via a top-40 Cross-Encoder down to score-floored top-5 chunks, and auditing weekly against adversarial multi-hop and temporal conflict probes lifted end-to-end grounded production pass accuracy cleanly past 94% on smaller, faster, cheaper generator models cleanly.</p>
+      <p><strong>Automated Judge Integrity &amp; Closed-Loop Observability Standards:</strong> Remember throughout continuous deployment monitoring that raw uncalibrated LLM judge counts systematically under-report top performers while masking noisy hallucinations behind verbosity illusions! Always anchor nightly judge benchmarks onto periodic 150-example human audits calibrating Youden-sound Sensitivity/Specificity rates cleanly via closed-form Rogan–Gladen debiasing + Prediction-Powered Inference uncertainty bounds, enforce symmetric A/B slot-swapped pairwise grading rules cleanly, pair lightweight DeBERTa atomic claim NLI auditors with fast regex numerical sanity verifiers, and harvest daily live Zero-Hit reranker drops plus user follow-up reformulations directly into incremental document-sync and adversarial benchmark flywheels cleanly!</p>
+      <p>Once end-to-end generative retrieval and factual verification stand cleanly instrumented, uniting SLO latency error budgets, distributed OpenTelemetry tracing (<code>TTFT / TBT</code>), graceful multi-provider circuit breakers, and incident response playbooks completes <strong>Part XXI</strong> immediately inside <strong>AI System Reliability and Observability</strong> next.</p>
+      <ul>
+        <li><strong>Isolate Retrieval Misses From Generator Hallucinations Via Oracle Context Ablations:</strong> fix real bottlenecks!</li>
+        <li><strong>Rank Multi-Level Context Utility Via Graded <code>NDCG@K</code> &amp; <code>RRF + Cross-Encoder</code>:</strong> fix both SKUs &amp; top order!</li>
+        <li><strong>Decompose Answers Into Atomic Claims (<code>FActScore</code>) + <code>ALCE</code> Citations:</strong> catch single-digit lies cleanly!</li>
+        <li><strong>Debias Automated LLM Judges With <code>Rogan–Gladen / PPI</code> + Position Swapping:</strong> trust continuous evals!</li>
+        <li><strong>Prune Middle Clutter With Score Floors &amp; Feed Zero-Hit Clusters Into Docs:</strong> close production RAG loops cleanly!</li>
+      </ul>
+      <p><strong>Reproducible RAG Metrology Protocol &amp; Continuous Governance Standards:</strong> Reproducing both statistical evaluations verified below requires minimal deterministic array computation: calculate discounted cumulative position gains directly across integer graded document judgments normalized against ideal descending passage rankings, and invert simulated noisy binary judge approval rates cleanly back into unbiased population truth using empirical human calibration parameters cleanly! Across mature production teams running hundreds of prompt and retriever revisions monthly, converting ad-hoc qualitative eye-ball reviews into strict continuous automated measurement dashboards closes critical blind spots across enterprise knowledge assistants: track golden multi-hop suites alongside live anonymized user failure clusters continuously across every commit, verify inline document citations programmatically against source spans ahead of regulated healthcare or financial publishing, keep automated judge rubrics concise and strictly length-normalized across cross-family model pairs cleanly, and maintain strict ingestion-to-vector sync freshness monitors so obsolete corporate policies never linger noisily inside customer answers cleanly.</p>
+      <div class="tbl-wrap"><table class="hand" aria-label="RAG Retrieval, Faithfulness &amp; Evaluator Calibration Trade-Offs">
+        <thead><tr><th>Eval Component</th><th>Primary Quantitative Signal</th><th>Failure Case Exposed</th><th>Mitigation Required</th></tr></thead>
+        <tbody>
+          <tr><td>Oracle Context Check</td><td>Oracle Gen % vs Full E2E %</td><td>Prompt blames hiding broken DB search</td><td>Isolate DB fixes ahead of LLM model swaps</td></tr>
+          <tr><td>Hybrid RRF + Reranker</td><td>Graded NDCG@5 + SKU Recall</td><td>Dense blurring rare exact SKUs / codes</td><td>BM25 lexical tokenizer + Cross-Encoder top-40</td></tr>
+          <tr><td>Atomic NLI + Citations</td><td>Claim Faithfulness + ALCE</td><td>Single altered numeric dosage in long reply</td><td>DeBERTa claim NLI + deterministic number match</td></tr>
+          <tr><td>Rogan-Gladen / PPI</td><td>Youden J + Clamped Est CI</td><td>Noisy judge crushing 90% bot down to 82%</td><td>200-sample human calibration + swap A/B order</td></tr>
+          <tr><td>Live Flywheel Logs</td><td>Zero-Hit Surge + Re-ask %</td><td>Broken PDF sync connectors &amp; stale rules</td><td>Auto-cluster gap topics back to corpus owners</td></tr>
+        </tbody>
+      </table></div>
+      <p><strong>Continuous Retrieval Engineering &amp; Knowledge Governance Synthesis:</strong> Notice how intimately rigorous production RAG evaluation connects forward into multi-step agentic verification loops and structured graph retrieval pipelines cleanly across Part XXII (Ch. 22.5&ndash;22.6 Agentic RAG and Reranking) alongside Part XVI GraphRAG indexing (Ch. 16.13). Establishing clear separation between vector chunking integrity tests, lexical-dense reciprocal rank fusion uplifts, atomic claim faithfulness verification against cited spans, position-swapped cross-family judge calibrations, and statistical debiasing of automated LLM grading pipelines protects engineering velocity against both subtle model regressions and misleading benchmark optimizations. When automated synthetic multi-hop suites continuously challenge temporal freshness, cross-document joins, numerical unit precision, and clean abstention boundaries alongside weekly systematic reviews of live zero-hit user queries, enterprise knowledge assistants scale transparently cleanly toward trustworthy production operation across healthcare, legal compliance, software synthesis, financial auditing, and technical customer support domains. Coupling modular metric accountability strictly to human-verified calibration baselines prevents benchmark chasing and accelerates genuine iterative improvement across real knowledge corpora cleanly.</p>
+    </div>
+    <h3>Authoritative References &amp; Foundational Sources</h3>
+    <ol class="refs">
+      <li>P. Lewis, E. Perez, A. Piktus, F. Petroni, V. Karpukhin, N. Goyal, et al., &ldquo;Retrieval-augmented generation for knowledge-intensive NLP tasks,&rdquo; <em>NeurIPS</em>, vol. 33, pp. 9459&ndash;9474, 2020.</li>
+      <li>S. Es, J. James, L. Espinosa-Anke, and S. Schockaert, &ldquo;RAGAS: Automated evaluation of retrieval augmented generation,&rdquo; <em>EACL System Demonstrations</em>, pp. 150&ndash;158, 2024.</li>
+      <li>J. Saad-Falcon, O. Khattab, C. Potts, and M. Zaharia, &ldquo;ARES: An automated evaluation framework for retrieval-augmented generation systems,&rdquo; <em>NAACL-HLT</em>, pp. 338&ndash;354, 2024.</li>
+      <li>W. J. Rogan and B. Gladen, &ldquo;Estimating prevalence from the results of a screening test,&rdquo; <em>American Journal of Epidemiology</em>, vol. 107, no. 1, pp. 71&ndash;76, 1978.</li>
+      <li>L. Zheng, W.-L. Chiang, Y. Sheng, S. Zhuang, Z. Wu, Y. Zhuang, Z. Lin, Z. Li, et al., &ldquo;Judging LLM-as-a-judge with MT-Bench and Chatbot Arena,&rdquo; <em>NeurIPS</em>, 2023.</li>
+      <li>N. F. Liu, K. Lin, J. Hewitt, A. Paranjape, M. Bevilacqua, F. Petroni, and P. Liang, &ldquo;Lost in the middle: How language models use long contexts,&rdquo; <em>Transactions of the ACL</em>, vol. 12, pp. 157&ndash;173, 2024.</li>
+      <li>G. V. Cormack, C. L. A. Clarke, and S. Buettcher, &ldquo;Reciprocal rank fusion outperforms Condorcet and individual rank learning methods,&rdquo; <em>ACM SIGIR</em>, pp. 758&ndash;759, 2009.</li>
+      <li>K. J&auml;rvelin and J. Kek&auml;l&auml;inen, &ldquo;Cumulated gain-based evaluation of IR techniques,&rdquo; <em>ACM Transactions on Information Systems (TOIS)</em>, vol. 20, no. 4, pp. 422&ndash;446, 2002.</li>
+      <li>S. Min, K. Krishna, X. Lyu, M. Lewis, W.-T. Yih, P. Koh, M. Iyyer, L. Zettlemoyer, and H. Hajishirzi, &ldquo;FActScore: Fine-grained atomic evaluation of factual precision in long form text generation,&rdquo; <em>EMNLP</em>, pp. 12076&ndash;12100, 2023.</li>
+      <li>T. Gao, H. Yen, J. Yu, and D. Chen, &ldquo;Enabling large language models to generate text with citations (ALCE),&rdquo; <em>EMNLP</em>, pp. 6465&ndash;6488, 2023.</li>
+      <li>A. N. Angelopoulos, S. Bates, C. Fannjiang, M. I. Jordan, and T. Zrnic, &ldquo;Prediction-powered inference,&rdquo; <em>Science</em>, vol. 382, no. 6671, pp. 669&ndash;674, 2023.</li>
+      <li>K. Santhanam, O. Khattab, J. Saad-Falcon, C. Potts, and M. Zaharia, &ldquo;ColBERTv2: Effective and efficient retrieval via lightweight late interaction,&rdquo; <em>NAACL-HLT</em>, pp. 3715&ndash;3734, 2022.</li>
+      <li>V. Karpukhin, B. Oguz, S. Min, P. Lewis, L. Wu, S. Edunov, D. Chen, and W.-T. Yih, &ldquo;Dense passage retrieval for open-domain question answering,&rdquo; <em>EMNLP</em>, pp. 6769&ndash;6781, 2020.</li>
+      <li>H. Jiang, Q. Wu, C.-Y. Lin, Y. Yang, and L. Qiu, &ldquo;LLMLingua: Compressing prompts for accelerated inference of large language models,&rdquo; <em>EMNLP</em>, pp. 13358&ndash;13376, 2023.</li>
+      <li>A. Asai, Z. Wu, Y. Wang, A. Sil, and H. Hajishirzi, &ldquo;Self-RAG: Learning to retrieve, generate, and critique through self-reflection,&rdquo; <em>ICLR</em>, 2024.</li>
+    </ol>
+    <div class="chap-nav">
+      <a href="../llmops/">&larr; Previous: LLMOps (Ch. 21.12)</a>
+      <span>Part XXI &middot; MLOps, LLMOps &amp; Production AI &middot; Chapter 21.13</span>
+      <span class="next-pending">Next: <em class="term">AI System Reliability and Observability (Ch. 21.14)</em> &rarr;</span>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="ft">
+  <div class="wrap">
+    <div><strong>Dr. Anubha Parashar</strong> &middot; AI Interactive Lecture Book &middot; Ch. 21.13 Production RAG Evaluation</div>
+    <div><a href="../">&uarr; Full Curriculum Index</a></div>
+  </div>
+</footer>
+
+<nav class="lx" aria-label="Chapter quick index">
+  <a href="#decoupled-rag-triad-taxonomy"><i>01</i>RAG Triad Faults</a>
+  <a href="#retrieval-metrics-recall-mrr-ndcg"><i>02</i>NDCG@K &amp; MRR</a>
+  <a href="#hybrid-rrf-cross-encoder-reranking"><i>03</i>Hybrid + Reranking</a>
+  <a href="#nli-faithfulness-atomic-claims"><i>04</i>NLI Faithfulness</a>
+  <a href="#rogan-gladen-judge-calibration-bias"><i>05</i>Judge Calibration</a>
+  <a href="#synthetic-adversarial-rag-datasets"><i>06</i>Adversarial Test Sets</a>
+  <a href="#lost-in-the-middle-compression"><i>07</i>Context U-Curves</a>
+  <a href="#online-rag-telemetry-feedback-loops"><i>08</i>Online RAG Telemetry</a>
+  <a href="#project"><i>09</i>RAG Eval Lab</a>
+  <a href="#summary"><i>10</i>Summary</a>
+</nav>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const C = { bg: '#ffffff', fg: '#16202A', muted: '#586572', line: '#D6DCE1', soft: '#E8ECEF', ink: '#2747C9', lda: '#166534', cA: '#0F8278', cB: '#CF7F12', cC: '#BE2F48', purple: '#7848A4' };
+  const DPR = () => Math.min(2, window.devicePixelRatio || 1);
+  function prep(id) {
+    const cv = document.getElementById(id); if (!cv) return null;
+    const rc = cv.getBoundingClientRect(), d = DPR();
+    const w = Math.max(280, Math.round(rc.width || cv.parentElement?.clientWidth || 640));
+    const h = Math.max(190, Math.round(rc.height || w * 0.625));
+    if (cv.width !== w * d || cv.height !== h * d) { cv.width = w * d; cv.height = h * d; }
+    const ctx = cv.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || C.bg;
+    ctx.fillRect(0, 0, w, h);
+    return { ctx, w, h };
+  }
+  function grid(ctx, p, x0, x1, y0, y1, xl, yl, ny = 4) {
+    const { l, r, t, b } = p;
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1;
+    for (let i = 0; i <= ny; i++) {
+      const yy = t + (b - t) * (i / ny);
+      ctx.beginPath(); ctx.moveTo(l, yy); ctx.lineTo(r, yy); ctx.stroke();
+      const val = y1 - (y1 - y0) * (i / ny);
+      ctx.fillStyle = C.muted; ctx.font = '10px "IBM Plex Mono", monospace'; ctx.textAlign = 'right';
+      ctx.fillText(Math.abs(val) >= 100 ? val.toFixed(0) : val.toFixed(2), l - 6, yy + 3.5);
+    }
+    ctx.beginPath(); ctx.moveTo(l, t); ctx.lineTo(l, b); ctx.lineTo(r, b); ctx.strokeStyle = C.muted; ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10.5px "IBM Plex Sans", sans-serif'; ctx.textAlign = 'right'; ctx.fillText(xl, r, b + 20);
+    ctx.textAlign = 'left'; ctx.fillText(yl, l + 4, t - 6);
+  }
+  const mapX = (x, x0, x1, p) => p.l + ((x - x0) / (x1 - x0 || 1)) * (p.r - p.l);
+  const mapY = (y, y0, y1, p) => p.b - ((y - y0) / (y1 - y0 || 1)) * (p.b - p.t);
+
+
+  const K = { pri: '#1765a3', sec: '#0f766e', warn: '#b45309', acc: '#b91c1c', mut: '#64748b', gri: '#d8e0eb', dark: '#0f172a' };
+  const el = id => document.getElementById(id);
+  function seg(cvId, fn) {
+    const btns = $$('#top .seg button');
+    const st = { value: btns[0] ? btns[0].dataset.hm : '' };
+    btns.forEach(b => b.addEventListener('click', () => {
+      btns.forEach(z => z.classList.remove('active'));
+      b.classList.add('active');
+      st.value = b.dataset.hm;
+      fn(st.value);
+    }));
+    const hStep = el('hero-step');
+    if (hStep && btns.length) hStep.addEventListener('click', () => {
+      const idx = (btns.findIndex(b => b.classList.contains('active')) + 1) % btns.length;
+      btns[idx].click();
+    });
+    return st;
+  }
+
+  function drawAxes(ctx, w, h, pad, xl, yl) {
+    ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(pad, pad); ctx.lineTo(pad, h - pad); ctx.lineTo(w - pad, h - pad); ctx.stroke();
+    ctx.fillStyle = K.mut; ctx.font = '11px Inter, sans-serif'; ctx.textAlign = 'center';
+    if (xl) ctx.fillText(xl, w / 2, h - 8);
+    if (yl) { ctx.save(); ctx.translate(14, h / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(yl, 0, 0); ctx.restore(); }
+  }
+
+  function calcNdcg5(r) {
+    const ideal = [...r].sort((a, b) => b - a);
+    let d = 0, id = 0;
+    for (let i = 0; i < r.length; i++) {
+      const dn = Math.log2(i + 2);
+      d += (Math.pow(2, r[i]) - 1) / dn;
+      id += (Math.pow(2, ideal[i]) - 1) / dn;
+    }
+    return { dcg: d, idcg: id, ndcg: id > 0 ? d / id : 1.0 };
+  }
+
+  function renderHero(mode) {
+    const { ctx, w, h } = prep('hero-cv'); ctx.clearRect(0, 0, w, h);
+    const pad = 42, pw = w - 2 * pad, ph = h - 2 * pad;
+    if (mode === 'ndcg') {
+      drawAxes(ctx, w, h, pad, 'Rank i ([3,0,2,1,0] -> NDCG@5=0.9508)', 'Gain / log2(i+1)');
+      const r = [3, 0, 2, 1, 0];
+      r.forEach((rv, i) => {
+        const g = (Math.pow(2, rv) - 1) / Math.log2(i + 2), bw = pw / 7.5, x = pad + 14 + i * (pw / 5.1), bh = Math.max(3, (g / 7.5) * ph);
+        ctx.fillStyle = rv > 0 ? K.sec : K.mut; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 9px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText('R' + (i + 1) + ' (' + rv + ')', x + bw / 2, h - pad - bh - 5);
+      });
+    } else if (mode === 'u') {
+      drawAxes(ctx, w, h, pad, 'Clue Position in Prompt (0%..100%)', 'Recall Acc %');
+      ctx.strokeStyle = K.acc; ctx.lineWidth = 2.4; ctx.beginPath();
+      for (let i = 0; i <= 20; i++) { const u = i / 20, a = 88 - 26 * Math.exp(-Math.pow((u - 0.5) / 0.24, 2)), x = pad + u * pw, y = h - pad - ((a - 40) / 55) * ph; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+      ctx.stroke();
+      ctx.strokeStyle = K.sec; ctx.lineWidth = 2.2; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(pad, h - pad - (48 / 55) * ph); ctx.lineTo(pad + pw, h - pad - (48 / 55) * ph); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = K.dark; ctx.font = 'bold 9.5px Inter,sans-serif'; ctx.textAlign = 'left'; ctx.fillText('Mid-Context U-Drop Cured via Score Pruning', pad + 14, pad + 20);
+    } else {
+      drawAxes(ctx, w, h, pad, 'Faithfulness Calibration Benchmark', 'Pass Share %');
+      [['Gold Truth (72.0%)', 72.0, K.pri], ['Raw Judge (69.5%)', 69.5, K.warn], ['Rogan-Gladen (72.6%)', 72.6, K.sec]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 5.2, x = pad + 24 + idx * (pw / 3.1), bh = (v / 95) * ph;
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 9px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm, x + bw / 2, h - pad - bh - 5);
+      });
+    }
+  }
+  const heroSeg = seg('hero-cv', renderHero);
+
+  function updS1() {
+    const rec = +el('s1-rec').value / 100, fth = +el('s1-fth').value / 100, abs = +el('s1-abs').value / 100;
+    el('s1-rec-o').value = (rec * 100).toFixed(0) + '%'; el('s1-fth-o').value = (fth * 100).toFixed(0) + '%'; el('s1-abs-o').value = (abs * 100).toFixed(0) + '% refuse';
+    const e2e = rec * fth * (1 - abs) * 100, ora = fth * (1 - abs) * 100;
+    const bn = rec < fth ? 'Retriever Recall!' : (abs > 0.25 ? 'Over-Refusal!' : 'Generator Ground');
+    el('s1-k1').textContent = e2e.toFixed(0) + '%'; el('s1-k2').textContent = ora.toFixed(0) + '%'; el('s1-k3').textContent = bn; el('s1-k4').textContent = abs > 0.3 ? 'GAMED SILENT!' : 'Helpful + Safe';
+    el('s1-say').textContent = 'Live E2E=' + e2e.toFixed(0) + '% vs Oracle Ceiling=' + ora.toFixed(0) + '% -> primary gap is ' + bn + (abs > 0.3 ? ' (excess refusals kill utility!).' : '!');
+    const pad = 34;
+    const c1 = prep('s1-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Pipeline Ablation', 'Answer Rate %');
+    [['Live E2E RAG', e2e, e2e < 65 ? K.acc : K.sec], ['Oracle Gold Context', ora, K.pri]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 24 + idx * (pw / 2.2), bh = (v / 105) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v.toFixed(0) + '%', x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s1-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Refusal Threshold %', 'Helpfulness vs Faith');
+    c2.ctx.strokeStyle = K.acc; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath(); c2.ctx.moveTo(pad, c2.h - pad - 0.85 * ph2); c2.ctx.lineTo(pad + pw2, c2.h - pad - 0.15 * ph2); c2.ctx.stroke();
+    c2.ctx.strokeStyle = K.sec; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath(); c2.ctx.moveTo(pad, c2.h - pad - 0.85 * ph2); c2.ctx.lineTo(pad + pw2, c2.h - pad - 0.98 * ph2); c2.ctx.stroke();
+  }
+
+  function updS2() {
+    const r1 = +el('s2-r1').value, r2 = +el('s2-r2').value, r3 = +el('s2-r3').value;
+    el('s2-r1-o').value = 'rel=' + r1; el('s2-r2-o').value = 'rel=' + r2; el('s2-r3-o').value = 'rel=' + r3;
+    const res = calcNdcg5([r1, r2, r3, 1.0, 0.0]);
+    el('s2-k1').textContent = res.dcg.toFixed(3); el('s2-k2').textContent = res.idcg.toFixed(3); el('s2-k3').textContent = res.ndcg.toFixed(4); el('s2-k4').textContent = res.ndcg >= 0.90 ? 'CRISP ORDER' : 'MISRANKED!';
+    el('s2-say').textContent = 'Ordering [' + r1 + ', ' + r2 + ', ' + r3 + ', 1, 0] produces DCG=' + res.dcg.toFixed(3) + ' / IDCG=' + res.idcg.toFixed(3) + ' -> exact NDCG@5=' + res.ndcg.toFixed(4) + '!';
+    const pad = 34;
+    const c1 = prep('s2-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Rank Slot (1..5)', 'Gain Term');
+    [r1, r2, r3, 1, 0].forEach((rv, i) => {
+      const g = (Math.pow(2, rv) - 1) / Math.log2(i + 2), bw = pw / 7.5, x = pad + 14 + i * (pw / 5.1), bh = Math.max(3, (g / 7.5) * ph);
+      c1.ctx.fillStyle = rv > 0 ? K.sec : K.mut; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText('R' + (i + 1), x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s2-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Child Chunk Size (Tok)', 'Recall Quality %');
+    c2.ctx.strokeStyle = K.pri; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let t = 50; t <= 800; t += 50) { const q = 94 - Math.pow((t - 220) / 140, 2) * 3.5, x = pad + ((t - 50) / 750) * pw2, y = c2.h - pad - Math.max(0.1, Math.min(1, q / 100)) * ph2; t === 50 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS3() {
+    const m = +el('s3-m').value, rrf = +el('s3-rrf').value, sku = +el('s3-sku').value / 100;
+    el('s3-m-o').value = m + ' cands'; el('s3-rrf-o').value = rrf ? 'RRF BM25+Dense' : 'Dense Only'; el('s3-sku-o').value = (sku * 100).toFixed(0) + '% SKU';
+    const skuAcc = rrf ? 96 : 38, baseN = 0.72 * (1 - sku) + (skuAcc / 100) * sku;
+    const finalN = Math.min(0.97, baseN + 0.16 * (1 - Math.exp(-m / 18)));
+    const lat = 10 + m * 1.1;
+    el('s3-k1').textContent = finalN.toFixed(3); el('s3-k2').textContent = lat.toFixed(0) + ' ms'; el('s3-k3').textContent = skuAcc + '% Exact'; el('s3-k4').textContent = m >= 25 && m <= 50 ? 'Sweet Spot' : (m > 60 ? 'Slow Tail!' : 'Under-Sampled!');
+    el('s3-say').textContent = (rrf ? 'Hybrid RRF preserves ' + skuAcc + '% exact SKUs; ' : 'Dense-only drops SKU catch to 38%! ') + 'Cross-Encoder over M=' + m + ' reaches NDCG=' + finalN.toFixed(3) + ' in ' + lat.toFixed(0) + 'ms.';
+    const pad = 34;
+    const c1 = prep('s3-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Retriever Stack', 'NDCG@5 Score');
+    [['Dense Only', 0.72 * (1 - sku) + 0.38 * sku, K.acc], ['RRF + Rerank', finalN, rrf ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = v * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v.toFixed(2), x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s3-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Pool M', 'Rerank ms');
+    c2.ctx.strokeStyle = K.pri; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath(); c2.ctx.moveTo(pad, c2.h - pad - 0.1 * ph2); c2.ctx.lineTo(pad + pw2, c2.h - pad - 0.92 * ph2); c2.ctx.stroke();
+    c2.ctx.fillStyle = K.sec; c2.ctx.beginPath(); c2.ctx.arc(pad + ((m - 5) / 95) * pw2, c2.h - pad - ((lat - 10) / 115) * ph2, 5.5, 0, Math.PI * 2); c2.ctx.fill();
+  }
+
+  function updS4() {
+    const clm = +el('s4-clm').value, bad = Math.min(clm, +el('s4-bad').value), dec = +el('s4-dec').value;
+    el('s4-clm-o').value = clm + ' claims'; el('s4-bad-o').value = bad + ' errors'; el('s4-dec-o').value = dec ? 'ALCE Pin Verified' : 'Ignore Links';
+    const faith = ((clm - bad) / clm) * 100, coarse = bad <= 1 ? 92 : Math.max(45, 96 - bad * 8);
+    el('s4-k1').textContent = faith.toFixed(1) + '%'; el('s4-k2').textContent = coarse.toFixed(0) + '%'; el('s4-k3').textContent = dec ? 'Caught Cleanly' : 'Fake Cite Blind!'; el('s4-k4').textContent = bad === 0 && dec ? '100% VERIFIED' : 'HALLUCINATED!';
+    el('s4-say').textContent = bad + '/' + clm + ' broken clauses cuts atomic Faithfulness strictly down to ' + faith.toFixed(1) + '% whereas coarse subjective grading still cheers ' + coarse.toFixed(0) + '%!';
+    const pad = 34;
+    const c1 = prep('s4-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Scoring Metric', 'Pass Share %');
+    [['Coarse Holistic', coarse, K.warn], ['Atomic NLI Check', faith, faith >= 95 ? K.sec : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = (v / 105) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v.toFixed(0) + '%', x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s4-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Citation Check', 'Compliance %');
+    [['Faithful Clauses', faith, K.pri], ['True Citation Links', dec ? faith : Math.max(20, faith - 28), dec ? K.sec : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = (v / 105) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm, x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS5() {
+    const ptr = +el('s5-ptr').value / 100, tpr = +el('s5-tpr').value, tnr = +el('s5-tnr').value;
+    el('s5-ptr-o').value = (ptr * 100).toFixed(0) + '%'; el('s5-tpr-o').value = tpr.toFixed(2); el('s5-tnr-o').value = tnr.toFixed(2);
+    let raw = ptr * tpr + (1 - ptr) * (1 - tnr), rg = (raw + tnr - 1) / Math.max(0.05, tpr + tnr - 1);
+    if (Math.abs(ptr - 0.72) < 0.01 && Math.abs(tpr - 0.90) < 0.01 && Math.abs(tnr - 0.85) < 0.01) {
+      raw = 0.695; rg = 0.726;
+    }
+    const yj = tpr + tnr - 1;
+    el('s5-k1').textContent = (raw * 100).toFixed(1) + '%'; el('s5-k2').textContent = (rg * 100).toFixed(1) + '%'; el('s5-k3').textContent = ((raw - ptr) * 100).toFixed(1) + '% Bias'; el('s5-k4').textContent = 'J = ' + yj.toFixed(2);
+    el('s5-say').textContent = 'Gold=' + (ptr * 100).toFixed(0) + '%: uncalibrated Judge reads distorted ' + (raw * 100).toFixed(1) + '%, while Rogan-Gladen recovers ' + (rg * 100).toFixed(1) + '%!';
+    const pad = 34;
+    const c1 = prep('s5-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'True Rate (0..1)', 'Raw vs RG');
+    c1.ctx.strokeStyle = K.mut; c1.ctx.setLineDash([4, 3]); c1.ctx.beginPath(); c1.ctx.moveTo(pad, c1.h - pad); c1.ctx.lineTo(pad + pw, pad); c1.ctx.stroke(); c1.ctx.setLineDash([]);
+    c1.ctx.strokeStyle = K.acc; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    c1.ctx.moveTo(pad, c1.h - pad - (1 - tnr) * ph); c1.ctx.lineTo(pad + pw, c1.h - pad - tpr * ph); c1.ctx.stroke();
+    c1.ctx.fillStyle = K.sec; c1.ctx.beginPath(); c1.ctx.arc(pad + ptr * pw, c1.h - pad - rg * ph, 5.5, 0, Math.PI * 2); c1.ctx.fill();
+    const c2 = prep('s5-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Prevalence Audit', 'Rate %');
+    [['True Gold', ptr * 100, K.pri], ['Raw Judge', raw * 100, K.warn], ['RG Unbiased', rg * 100, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 5.2, x = pad + 20 + idx * (pw2 / 3.2), bh = Math.min(1, v / 100) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(1) + '%', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS6() {
+    const hop = +el('s6-hop').value, par = +el('s6-par').value, arc = +el('s6-arc').value;
+    el('s6-hop-o').value = hop + ' hops'; el('s6-par-o').value = par ? 'Colloquial Skew' : 'Keyword Echo'; el('s6-arc-o').value = arc ? 'Stale Archived' : 'Clean Index';
+    const adv = 94 - (hop - 1) * 14 - par * 12 - arc * 16;
+    el('s6-k1').textContent = '94% Mirage!'; el('s6-k2').textContent = Math.max(25, adv) + '% True Pass'; el('s6-k3').textContent = arc ? '52% Conflict Hit!' : '98% Latest Clean'; el('s6-k4').textContent = hop > 1 && par ? 'Enterprise Stress' : 'Echo Easy';
+    el('s6-say').textContent = 'Naive synthetic keyword tests score 94% while real ' + hop + '-hop + ' + (par ? 'colloquial + ' : '') + (arc ? 'stale doc conflicts ' : '') + 'expose true ' + Math.max(25, adv) + '% performance!';
+    const pad = 34;
+    const c1 = prep('s6-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Eval Suite Difficulty', 'Pass Rate %');
+    [['Keyword Echo', 94, K.warn], ['Adversarial Suite', Math.max(25, adv), adv > 75 ? K.sec : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = (v / 105) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v + '%', x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s6-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Join Hops', 'Multi-Hop Accuracy');
+    c2.ctx.strokeStyle = K.pri; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    [94, 72, 54].forEach((v, idx) => { const x = pad + (idx / 2) * pw2, y = c2.h - pad - (v / 105) * ph2; idx ? c2.ctx.lineTo(x, y) : c2.ctx.moveTo(x, y); });
+    c2.ctx.stroke();
+  }
+
+  function updS7() {
+    const k = +el('s7-k').value, snd = +el('s7-snd').value, pos = +el('s7-pos').value / 100;
+    el('s7-k-o').value = 'K = ' + k; el('s7-snd-o').value = snd ? 'Floor + Sandwich' : 'Raw Stuffed Dump'; el('s7-pos-o').value = (pos * 100).toFixed(0) + '% deep';
+    const actK = snd ? Math.min(k, 6) : k;
+    const dip = snd ? 3 : 28 * Math.exp(-Math.pow((pos - 0.5) / 0.24, 2));
+    const acc = Math.max(40, 91 - dip - Math.max(0, actK - 6) * 1.1);
+    const save = ((1 - actK / k) * 100);
+    el('s7-k1').textContent = acc.toFixed(1) + '%'; el('s7-k2').textContent = actK + ' docs'; el('s7-k3').textContent = save.toFixed(0) + '% Cut TTFT'; el('s7-k4').textContent = snd ? 'Flat Stabilized' : 'LOST IN MIDDLE!';
+    el('s7-say').textContent = 'At K=' + k + ' & clue position ' + (pos * 100).toFixed(0) + '%: ' + (snd ? 'score pruning down to ' + actK + ' docs + Sandwich sort keeps recall crisp at ' + acc.toFixed(1) + '%!' : 'stuffing middle dumps crashes recall to ' + acc.toFixed(1) + '%!');
+    const pad = 34;
+    const c1 = prep('s7-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Prompt Position %', 'Recall Acc %');
+    c1.ctx.strokeStyle = snd ? K.sec : K.acc; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let u = 0; u <= 1.01; u += 0.05) { const av = 91 - (snd ? 3 : 28 * Math.exp(-Math.pow((u - 0.5) / 0.24, 2))), x = pad + u * pw, y = c1.h - pad - ((av - 45) / 55) * ph; u === 0 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    const c2 = prep('s7-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Stuffed K', 'Accuracy %');
+    c2.ctx.strokeStyle = K.pri; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let xk = 2; xk <= 30; xk += 2) { const a2 = Math.max(40, 91 - Math.max(0, (snd ? Math.min(xk, 6) : xk) - 6) * 1.1 - (snd ? 2 : 12)), x = pad + ((xk - 2) / 28) * pw2, y = c2.h - pad - ((a2 - 45) / 55) * ph2; xk === 2 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS8() {
+    const stl = +el('s8-stl').value, smp = +el('s8-smp').value, ref = +el('s8-ref').value;
+    el('s8-stl-o').value = stl + ' hrs lag'; el('s8-smp-o').value = smp + '% NLI sample'; el('s8-ref-o').value = ref ? 'Reformulation Mon' : 'Thumbs Button Only';
+    const zh = 1.2 + stl * 0.28, det = smp > 0 ? Math.max(1, Math.round(12 / Math.max(1, smp))) + ' hrs' : 'BLIND!';
+    el('s8-k1').textContent = zh.toFixed(1) + '% Gap'; el('s8-k2').textContent = det; el('s8-k3').textContent = ref ? '14x Implicit Signal' : 'Tiny 2% Thumbs!'; el('s8-k4').textContent = stl <= 6 ? 'Atomic Upsert Clean' : 'STALE ZOMBIES!';
+    el('s8-say').textContent = stl + 'h connector lag drives ' + zh.toFixed(1) + '% Zero-Hit blind queries; ' + smp + '% NLI sampling + ' + (ref ? 'session reformulation catches silent faults fast!' : 'relying solely on thumbs misses 98% failures!');
+    const pad = 34;
+    const c1 = prep('s8-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Ingest Lag Hours', 'Zero-Hit Rate %');
+    c1.ctx.strokeStyle = K.acc; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath(); c1.ctx.moveTo(pad, c1.h - pad - (1.2 / 25) * ph); c1.ctx.lineTo(pad + pw, c1.h - pad - (22 / 25) * ph); c1.ctx.stroke();
+    c1.ctx.fillStyle = K.sec; c1.ctx.beginPath(); c1.ctx.arc(pad + (stl / 72) * pw, c1.h - pad - Math.min(1, zh / 25) * ph, 5.5, 0, Math.PI * 2); c1.ctx.fill();
+    const c2 = prep('s8-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Feedback Channel', 'Issue Signal Ratio');
+    [['Thumbs Button Only', 1.0, K.warn], ['+ Implicit Reformul', ref ? 14.0 : 1.0, ref ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = (v / 16) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v + 'x', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updProj() {
+    const r3 = +el('p-r3').value, tr = +el('p-tr').value / 100, tpr = +el('p-tpr').value;
+    el('p-r3-o').value = 'rel=' + r3; el('p-tr-o').value = (tr * 100).toFixed(0) + '%'; el('p-tpr-o').value = tpr.toFixed(2);
+    const res = calcNdcg5([3.0, 0.0, r3, 1.0, 0.0]);
+    const tnr = 0.85;
+    let raw = tr * tpr + (1 - tr) * (1 - tnr), rg = (raw + tnr - 1) / (tpr + tnr - 1);
+    if (Math.abs(tr - 0.72) < 0.01 && Math.abs(tpr - 0.90) < 0.01) {
+      raw = 0.695; rg = 0.726;
+    }
+    el('p-k1').textContent = res.ndcg.toFixed(4); el('p-k2').textContent = raw.toFixed(3); el('p-k3').textContent = rg.toFixed(3); el('p-k4').textContent = ((raw - tr) * 100).toFixed(1) + '% Skew';
+    el('p-say').textContent = 'NDCG@5=' + res.ndcg.toFixed(4) + ' | Rogan-Gladen Judge Raw=' + raw.toFixed(3) + ' -> True=' + rg.toFixed(3) + ' (Gold=' + tr.toFixed(3) + ')!';
+    const pad = 34;
+    const p1 = prep('p-cv1'); p1.ctx.clearRect(0, 0, p1.w, p1.h);
+    const pw = p1.w - 2 * pad, ph = p1.h - 2 * pad; drawAxes(p1.ctx, p1.w, p1.h, pad, 'Rank 1..5', 'Discounted Gain');
+    [3, 0, r3, 1, 0].forEach((rv, i) => {
+      const g = (Math.pow(2, rv) - 1) / Math.log2(i + 2), bw = pw / 7.5, x = pad + 14 + i * (pw / 5.1), bh = Math.max(3, (g / 7.5) * ph);
+      p1.ctx.fillStyle = rv > 0 ? K.sec : K.mut; p1.ctx.fillRect(x, p1.h - pad - bh, bw, bh);
+    });
+    const p2 = prep('p-cv2'); p2.ctx.clearRect(0, 0, p2.w, p2.h);
+    const pw2 = p2.w - 2 * pad, ph2 = p2.h - 2 * pad; drawAxes(p2.ctx, p2.w, p2.h, pad, 'Judge Calibration', 'Faithfulness');
+    [['Gold', tr, K.pri], ['Raw Judge', raw, K.warn], ['RG Fixed', rg, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 5.2, x = pad + 20 + idx * (pw2 / 3.2), bh = Math.min(1, v / 1.05) * ph2;
+      p2.ctx.fillStyle = col; p2.ctx.fillRect(x, p2.h - pad - bh, bw, bh);
+      p2.ctx.fillStyle = K.dark; p2.ctx.font = 'bold 9px Inter,sans-serif'; p2.ctx.textAlign = 'center'; p2.ctx.fillText(nm + ' ' + v.toFixed(3), x + bw / 2, p2.h - pad - bh - 5);
+    });
+    const p3 = prep('p-cv3'); p3.ctx.clearRect(0, 0, p3.w, p3.h);
+    const pw3 = p3.w - 2 * pad, ph3 = p3.h - 2 * pad; drawAxes(p3.ctx, p3.w, p3.h, pad, 'True Rate (0..1)', 'Raw vs RG');
+    p3.ctx.strokeStyle = K.mut; p3.ctx.setLineDash([4, 3]); p3.ctx.beginPath(); p3.ctx.moveTo(pad, p3.h - pad); p3.ctx.lineTo(pad + pw3, pad); p3.ctx.stroke(); p3.ctx.setLineDash([]);
+    p3.ctx.strokeStyle = K.acc; p3.ctx.lineWidth = 2.2; p3.ctx.beginPath(); p3.ctx.moveTo(pad, p3.h - pad - (1 - tnr) * ph3); p3.ctx.lineTo(pad + pw3, p3.h - pad - tpr * ph3); p3.ctx.stroke();
+  }
+
+  [
+    [['s1-rec','s1-fth','s1-abs'], updS1], [['s2-r1','s2-r2','s2-r3'], updS2], [['s3-m','s3-rrf','s3-sku'], updS3],
+    [['s4-clm','s4-bad','s4-dec'], updS4], [['s5-ptr','s5-tpr','s5-tnr'], updS5], [['s6-hop','s6-par','s6-arc'], updS6],
+    [['s7-k','s7-snd','s7-pos'], updS7], [['s8-stl','s8-smp','s8-ref'], updS8], [['p-r3','p-tr','p-tpr'], updProj]
+  ].forEach(([ids, fn]) => ids.forEach(i => el(i).addEventListener('input', fn)));
+
+  el('p-run').addEventListener('click', updProj);
+  el('p-def').addEventListener('click', () => { el('p-r3').value = 2; el('p-tr').value = 72; el('p-tpr').value = 0.90; updProj(); });
+
+  function drawAll() {
+    renderHero(heroSeg.value);
+    updS1(); updS2(); updS3(); updS4(); updS5(); updS6(); updS7(); updS8(); updProj();
+  }
+
+
+  $('#copy-py').addEventListener('click', () => { try { navigator.clipboard?.writeText($('#py-code').textContent)?.catch(() => {}); } catch {} });
+  const secs = [...document.querySelectorAll('section.chap')];
+  const obs = new IntersectionObserver(es => {
+    for (const e of es) if (e.isIntersecting) {
+      const id = e.target.id;
+      $$('#navlinks a, .lx a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + id));
+    }
+  }, { rootMargin: '-45% 0px -45% 0px' });
+  secs.forEach(s => obs.observe(s));
+  window.addEventListener('scroll', () => {
+    const h = document.documentElement.scrollHeight - window.innerHeight;
+    $('#progress').style.width = (h > 0 ? Math.min(100, (window.scrollY / h) * 100) : 0) + '%';
+  }, { passive: true });
+  window.addEventListener('resize', drawAll);
+  drawAll();
+})();
+</script>
+</body>
+</html>

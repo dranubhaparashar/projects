@@ -355,13 +355,13 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 | 21.5 | Model Registries | model-registries | done | `145KB, 8523w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 21.6 | Training Pipelines | training-pipelines | done | `143KB, 8544w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 21.7 | Continuous Integration and Deployment for AI | ci-cd-for-ai | done | `145KB, 8501w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
-| 21.8 | Model Monitoring | model-monitoring | pending | pending | pending | pending | planned |
-| 21.9 | Data Drift and Concept Drift | data-drift-concept-drift | pending | pending | pending | pending | planned |
-| 21.10 | Model Serving and Kubernetes | model-serving-kubernetes | pending | pending | pending | pending | planned |
-| 21.11 | Distributed AI Infrastructure | distributed-ai-infrastructure | pending | pending | pending | pending | planned |
-| 21.12 | LLMOps | llmops | pending | pending | pending | pending | planned |
-| 21.13 | Production RAG Evaluation | production-rag-evaluation | pending | pending | pending | pending | planned |
-| 21.14 | AI System Reliability and Observability | ai-reliability-observability | pending | pending | pending | pending | planned |
+| 21.8 | Model Monitoring | model-monitoring | done | `146KB, 8507w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 21.9 | Data Drift and Concept Drift | data-drift-concept-drift | done | `144KB, 8578w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 21.10 | Model Serving and Kubernetes | model-serving-kubernetes | done | `144KB, 8506w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 21.11 | Distributed AI Infrastructure | distributed-ai-infrastructure | done | `144KB, 8524w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 21.12 | LLMOps | llmops | done | `144KB, 8530w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 21.13 | Production RAG Evaluation | production-rag-evaluation | done | `144KB, 8507w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 21.14 | AI System Reliability and Observability | ai-reliability-observability | done | `143KB, 8524w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 
 ### Part 22: Advanced LLM Reasoning & Agentic Systems (12 chapters)
 

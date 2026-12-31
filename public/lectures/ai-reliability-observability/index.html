@@ -1,0 +1,1275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="End-to-end production AI site reliability engineering (SRE) and observability completing Part XXI: OpenTelemetry distributed GenAI span propagation and cardinality discipline, Google SRE error budgets (99.9% SLO = 43.2 min/mo) and 14.4x multi-window burn alerts consuming 2.0% monthly budget in 1 hour, generative latency waterfall decomposition (TTFT 180ms + 119*18ms TBT = 2322ms E2E verified in NumPy), multi-provider circuit breakers, full-jitter idempotent backoff preventing retry storms, Chaos game-days, and blameless ML postmortems.">
+<style>html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>AI System Reliability and Observability</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+<style>
+:root {
+  --bg: #F3F5F6; --surface: #FFFFFF; --ink: #16202A; --muted: #586572; --line: #D6DCE1; --soft: #E8ECEF;
+  --lda: #2747C9; --qda: #BE2F48; --cA: #0F8278; --cB: #CF7F12; --cC: #7848A4; --lx: #2747C9; --bad: #BE2F48;
+  --f-display: "STIX Two Text", Cambria, Georgia, "Times New Roman", serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+    --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+  --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 64px; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) var(--bg); }
+::-webkit-scrollbar { width: 12px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border-radius: 999px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+#progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cA), var(--lda)); z-index: 40; pointer-events: none; border-radius: 0 2px 2px 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.prose { max-width: 68ch; }
+.prose > * + * { margin-top: 0.9em; }
+p { margin: 0; }
+a { color: var(--lda); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--lda); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; line-height: 1.12; }
+h2 { font-size: clamp(1.85rem, 4vw, 2.7rem); }
+h3 { font-size: 1.32rem; margin-top: 2.2em; }
+em.term { font-family: var(--f-display); font-style: italic; font-size: 1.08em; }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.back { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.back:hover { color: var(--ink); background: var(--soft); }
+.brand { font-family: var(--f-display); font-weight: 600; font-size: 1.15rem; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.brand span { color: var(--muted); font-weight: 400; }
+.navlinks { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; }
+.navlinks::-webkit-scrollbar { display: none; }
+.navlinks a { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border-radius: 999px; }
+.navlinks a:hover { color: var(--ink); background: var(--soft); }
+.navlinks a.on { color: var(--ink); background: var(--soft); font-weight: 500; }
+.hero { padding-block: 56px 40px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 48px; align-items: center; }
+.hero-grid > * { min-width: 0; }
+.kicker { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.prereq-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.prereq-bar a { font-family: var(--f-mono); font-size: 0.76rem; text-decoration: none; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.prereq-bar a:hover { border-color: var(--lda); color: var(--ink); }
+.hero h1 { font-size: clamp(2.4rem, 5.8vw, 4.15rem); line-height: 1.02; margin-top: 14px; letter-spacing: -0.02em; }
+.hero .sub { font-family: var(--f-display); font-style: italic; font-size: 1.32rem; color: var(--muted); margin-top: 10px; }
+.hero .lead { margin-top: 20px; font-size: 1.1rem; max-width: 52ch; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 28px; border-top: 1px solid var(--line); }
+.facts div { padding: 12px 14px 0 0; }
+.facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+.facts dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 4px 0 0; font-size: 0.94rem; line-height: 1.4; }
+figure { margin: 0; }
+.plot { position: relative; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plot canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.plot.herofig { aspect-ratio: 1.45 / 1; cursor: pointer; }
+.plot.ar-16x10 { aspect-ratio: 16 / 10; }
+.plot.ar-4x3 { aspect-ratio: 4 / 3; }
+figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; line-height: 1.5; max-width: 72ch; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.seg button.active, .seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 500; }
+section.chap { padding-block: 72px; border-top: 1px solid var(--line); }
+.tag { display: inline-flex; align-items: center; gap: 8px; font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; margin-bottom: 14px; color: var(--muted); }
+.tag::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
+.chap > .wrap > h2 + .prose { margin-top: 18px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.two > * { min-width: 0; }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.three > * { min-width: 0; }
+.eq { margin-top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px 14px; max-width: 780px; }
+.eq .m { overflow-x: auto; overflow-y: hidden; font-size: 1.04rem; }
+.eq .read { font-size: 0.9rem; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq .read b { color: var(--ink); font-weight: 600; }
+.eq-say { font-size: 0.92rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq-say b { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cC); font-weight: 700; margin-right: 6px; }
+.eq-say em { font-family: var(--f-display); font-size: 1.04em; }
+mjx-container[display="true"] { margin: 0.5em 0 !important; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+mjx-container:not([display="true"]) { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+mjx-container { color: var(--ink); }
+.tip { border-bottom: 1.5px dotted color-mix(in srgb, var(--lda) 65%, transparent); cursor: help; position: relative; outline: none; border-radius: 2px; }
+.tip:hover, .tip:focus { background: color-mix(in srgb, var(--lda) 10%, transparent); }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 9px); background: var(--ink); color: var(--bg); padding: 9px 12px; border-radius: 7px; font-size: 0.8rem; font-family: var(--f-mono); line-height: 1.55; font-weight: 400; white-space: pre-line; width: max-content; max-width: min(78vw, 360px); z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.22); pointer-events: none; }
+.ctrl { display: grid; gap: 4px; }
+.ctrl .top { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); gap: 8px; }
+.ctrl .top output { font-family: var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
+.btn { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 13px; border-radius: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 24px; margin-top: 24px; }
+.lab > * { min-width: 0; }
+.panel { display: grid; gap: 18px; align-content: start; }
+.panel > * { min-width: 0; }
+.panel .grp { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.panel .grp > * { min-width: 0; }
+.panel .grp:last-child { border-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; max-width: 100%; }
+table.hand td, table.hand th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-size: 1.12rem; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.stat .k { font-size: 0.74rem; color: var(--muted); letter-spacing: 0.04em; }
+details.how { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 820px; }
+details.how summary { cursor: pointer; padding: 10px 14px 10px 36px; font-weight: 500; font-size: 0.93rem; list-style: none; display: block; position: relative; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how summary::before { content: "+"; font-family: var(--f-mono); color: var(--cC); width: 12px; position: absolute; left: 14px; top: 10px; }
+details.how[open] summary::before { content: "\2212"; }
+details.how > div { padding: 0 16px 14px 36px; font-size: 0.93rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; line-height: 1.6; }
+.code-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; max-width: 860px; flex-wrap: wrap; }
+.code-top span { font-size: 0.82rem; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 14px 0 0; max-width: 860px; max-height: 520px; }
+.refs { font-size: 0.92rem; padding-left: 1.2em; max-width: 820px; }
+.refs li + li { margin-top: 6px; }
+.chap-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 0.9rem; }
+footer.ft { padding-block: 32px 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+footer.ft .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.lx { padding-block: 22px 26px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px; max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.lx a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.88rem; line-height: 1.3; transition: border-color .15s ease, background .15s ease; }
+.lx a:hover, .lx a:focus-visible { border-color: var(--lx); }
+.lx a.on { border-color: var(--lx); background: color-mix(in srgb, var(--lx) 8%, var(--surface)); }
+.lx i { font-style: normal; font-family: var(--f-mono); font-size: 0.7rem; font-weight: 500; color: var(--lx); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--lx) 13%, transparent); }
+@media (max-width: 920px) { .hero-grid, .lab, .three { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  body { font-size: 1rem; }
+  section.chap { padding-block: 52px; }
+  .two, .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts div + div { border-left: 0; padding-left: 0; }
+  .brand span { display: none; }
+  .plot.herofig { aspect-ratio: 1.45 / 1; }
+  table.hand { font-size: 0.8rem; }
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+
+<nav class="topbar" aria-label="Sections">
+  <div class="wrap">
+    <a class="back" href="../" aria-label="Back to all lectures">&larr; Lectures</a>
+    <a class="brand" href="#top">AI Reliability &amp; SRE <span>&middot; OTel Traces &amp; Error Budgets</span></a>
+    <div class="navlinks" id="navlinks">
+      <a href="#opentelemetry-genai-distributed-tracing">OpenTelemetry Traces</a>
+      <a href="#slo-error-budgets-multi-burn-alerts">SLO Error Budgets</a>
+      <a href="#end-to-end-llm-latency-waterfall">Latency Waterfalls</a>
+      <a href="#circuit-breakers-multi-provider-failover">Circuit Breakers</a>
+      <a href="#idempotency-full-jitter-retry-storms">Retries &amp; Idempotency</a>
+      <a href="#chaos-engineering-shadow-game-days">Chaos Drills</a>
+      <a href="#semantic-infra-unified-telemetry-loops">Semantic + SRE Signals</a>
+      <a href="#blameless-postmortems-continuous-hardening">ML Postmortems</a>
+      <a href="#project">SRE Budget Lab</a>
+      <a href="#summary">Summary</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker">Part XXI &middot; MLOps, LLMOps &amp; Production AI &middot; Ch. 21.14</div>
+      <h1>AI System Reliability and Observability</h1>
+      <div class="sub">OpenTelemetry GenAI Tracing, Multi-Burn SLO Error Budgets, LLM Latency Decomp, Circuit Breakers &amp; Chaos Drills</div>
+      <p class="lead">Achieving trustworthy real-world AI demands far more than standalone offline accuracy: complex production agents chain vector retrievers, caches, model servers, and external APIs across fragile network hops where single unguarded stalls collapse global availability. Applying Site Reliability Engineering (SRE) principles cleanly through OpenTelemetry distributed spans, multi-window error budgets, idempotent jittered backoff, and live chaos testing seals Part XXI into resilient infrastructure.</p>
+      <div class="prereq-bar">
+        <a href="../production-rag-evaluation/">Prereq: Production RAG Evaluation (Ch. 21.13)</a>
+        <a href="../model-monitoring/">Prereq: Model Monitoring (Ch. 21.8)</a>
+        <a href="../model-serving-kubernetes/">Prereq: Model Serving and Kubernetes (Ch. 21.10)</a>
+        <a href="../ci-cd-for-ai/">Prereq: CI/CD for AI (Ch. 21.7)</a>
+      </div>
+      <dl class="facts">
+        <div><dt>Google SRE Error Budget</dt><dd>A 30-day 99.9% SLO allows precisely 43.2 downtime minutes monthly; firing multi-burn 14.4x alerts flags 2.0% budget burns cleanly within 60 minutes!</dd></div>
+        <div><dt>OTel Cardinality Cap</dt><dd>Attaching unbounded prompt_id or user_id keys onto Prometheus metrics explodes TSDB series cleanly to OOM—log strictly in OTel trace attributes!</dd></div>
+        <div><dt>LLM Latency Waterfall</dt><dd>Decomposing E2E latency cleanly (Queue + 180ms TTFT + 119*18ms TBT = 2,322ms for 120 tokens) pinpoints prefill vs decode vs tool waits instantly</dd></div>
+        <div><dt>Full-Jitter Metastable</dt><dd>Un-jittered fixed retries synchronize crashed thundering herds continuously; exponential backoff + full jitter dissolves retry waves safely cleanly!</dd></div>
+      </dl>
+    </div>
+    <div>
+      <figure>
+        <div class="plot herofig"><canvas id="hero-cv" aria-label="Dual reliability charts highlighting Google SRE 14.4x burn rate depleting 43.2-minute error budgets vs stacked 2,322ms 120-token LLM request waterfall spans"></canvas></div>
+        <figcaption id="hero-cap">Operationalizing Predictable Resilience: disciplined OpenTelemetry instrumentation and error budgets unite software SRE cleanly with ML pipelines.</figcaption>
+      </figure>
+      <div class="btns" style="margin-top:12px;align-items:center;justify-content:space-between">
+        <div class="seg" role="group" aria-label="SRE lens">
+          <button type="button" class="s active" data-hm="slo">SLO Burn Budgets</button>
+          <button type="button" class="s" data-hm="span">OTel Trace Waterfall</button>
+          <button type="button" class="s" data-hm="chaos">Circuit &amp; Jitter</button>
+        </div>
+        <button class="btn" id="hero-step" type="button">Cycle SRE View &rarr;</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- SECTION 1 -->
+<section class="chap" id="opentelemetry-genai-distributed-tracing">
+  <div class="wrap">
+    <div class="tag">Section 01 &middot; Distributed W3C Trace Propagation, Semantic GenAI Conventions &amp; Prometheus Cardinality</div>
+    <h2>Distributed AI observability: OpenTelemetry span trees &amp; curing metric cardinality traps</h2>
+
+
+    <div class="prose">
+      <p>Modern production AI assistants execute multi-stage pipelines across independent distributed services: one incoming user request touches an API gateway, queries an authentication cache, calls a dense embedder service, queries hybrid vector + BM25 indices, invokes a GPU Cross-Encoder reranker, hits dynamic Feature Store caches, streams tokens cleanly out of disaggregated <code>vLLM</code> servers, and formats outputs through guardrail evaluators! When total end-to-end latency spikes suddenly from <code>1.2s</code> upward toward <code>7.8s</code>, examining isolated flat service averages leaves SREs completely blind—only deterministic <strong>Distributed Trace Trees (<code>Dapper, 2010; OpenTelemetry GenAI Spec</code>)</strong> propagate explicit <code>traceparent</code> W3C span IDs across every RPC boundary to expose exact millisecond waterfalls cleanly!</p>
+      <p>Simultaneously, engineers integrating OpenTelemetry routinely trigger accidental monitoring infrastructure outages via <strong>High-Cardinality Metric Explosion</strong>: never put unbounded variable strings (<code>user_id, session_uuid, query_text, trace_id</code>) directly inside Prometheus Gauge/Histogram metric labels (<code>where 1 million distinct users spawn 1 million distinct time-series buckets in memory, crashing cluster TSDB nodes with immediate OOM!</code>). Keep low-cardinality aggregates strictly on metrics (<code>model_alias, region, status_code, error_type</code>), attaching rich verbose semantic metadata cleanly strictly inside sampled <span class="tip" tabindex="0" data-tip="OpenTelemetry GenAI Semantic Spans record exact model IDs, prompt vs completion token counts, temperature configs, RAG retrieved doc IDs, TTFT milestones, and provider latency timings asynchronously cleanly without exploding Prometheus metric series!"><strong>OpenTelemetry Trace Span Attributes</strong></span> + correlated JSON structured logs (<code>exemplars</code>)!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Card}_{\mathrm{Prometheus}} = \prod_{k} |\mathcal{V}_k| \;\; \xrightarrow{\text{Drop }\mathrm{user\_id,\,pred\_id}} \;\; \le 10^4\;\text{Active Series Safe Cap!}\]</div>
+        <div class="read"><b>Time-Series Cardinality Product Law:</b> Cartesian combinations across just three unbounded label tags multiply memory footprints cleanly upward into billions of TSDB rows—crippling cluster Prometheus servers instantly!</div>
+        <div class="eq-say"><b>Link High-Value Outlier Metrics To Individual Full Traces Via OTel <code>Exemplars</code>!</b> <em>Exemplars attach single sampled live <code>trace_id</code> handles directly onto P99 latency histogram spikes so operators jump smoothly from high-level charts directly into failing single trace waterfalls cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{TraceTree}(\mathrm{req}_i) = \mathrm{Span}_{\mathrm{API}} \to \Big\{\mathrm{Span}_{\mathrm{Embed}},\; \mathrm{Span}_{\mathrm{VectorDB}},\; \mathrm{Span}_{\mathrm{Rerank}},\; \mathrm{Span}_{\mathrm{LLM}(\mathrm{in,out})}\Big\}\]</div>
+        <div class="read"><b>OpenTelemetry GenAI Parent-Child Hierarchy:</b> logs asynchronous parallel fan-outs (<code>embed + auth concurrently</code>) cleanly along one synchronized microsecond timeline identifying exact critical-path culprits!</div>
+        <div class="eq-say"><b>Use Head+Tail Adaptive Trace Sampling Rather Than Blind 100% Disk Logging!</b> <em>Retain <code>100%</code> of slow <code>P99</code> outliers, token budget anomalies, or HTTP errors via tail-based OTel collectors while downsampling happy fast <code>200 OK</code> calls smoothly to <code>2%</code> cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{OTel\;GenAI\;Spec} : \;\; \big\{\mathrm{gen\_ai.request.model},\;\; \mathrm{usage.input\_tokens},\;\; \mathrm{usage.output\_tokens},\;\; \mathrm{finish\_reason}\big\}\]</div>
+      <div class="read"><b>Vendor-Neutral OpenTelemetry GenAI Convention (<code>CNCF 2024</code>):</b> tracks model upgrades cleanly across vLLM, OpenAI, Anthropic, and custom Triton servers inside unified cross-team cost and debugging panes!</div>
+      <div class="eq-say"><b>Verify <code>finish_reason != "length"</code> Surge Alerts Inside Production Observability!</b> <em>Sudden jumps in generations prematurely terminating cleanly on <code>finish_reason: length</code> signal silent infinite repetition loops or dropped system-prompt formatting errors long before customer complaints pile up cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why High-Cardinality <code>customer_id</code> Labels Crash Corporate Prometheus Clusters Within Minutes</summary>
+      <div>
+        <p>Observe how quickly innocent telemetry breaks monitoring servers cleanly: an engineer attaches <code>tenant_id</code> and <code>model_digest</code> onto a <code>10-bucket</code> latency Histogram (<code>quantiles = 10 buckets + sum + count = 12 series per combo</code>). Across just <code>5,000</code> active daily SaaS users x <code>4</code> routes x <code>3</code> HTTP status codes x <code>12</code> buckets = <strong><code>720,000</code> dynamic time-series vectors churned hourly</strong> inside single-node Prometheus RAM (<code>triggering GC lockups and dropped production metrics across EVERY unrelated team!</code>). Strict Prometheus label governance filters strictly to low-cardinality dimensions while pushing tenant details strictly cleanly into indexed OTel Trace spans!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Capturing Critical P99 Errors Without Paying 100% Tracing Storage Bills (<code>Tail-Based Sampling</code>)</summary>
+      <div>
+        <p>Random uniform <code>1% Head-Based Sampling</code> discards 99% of infrequent intermittent outages before requests even run (<code>missing scarce bugs completely during postmortems!</code>). Routing span streams smoothly through lightweight OpenTelemetry Collector <strong>Tail-Based Sampling Buffers</strong> holds short spans inside RAM briefly for ~15 seconds—keeping <strong><code>100%</code> of slow tail timeouts, schema crashes, and <code>5xx</code> traces permanently</strong> while discarding redundant clean sub-50ms traces at <code>98%</code> savings cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Establish surgical observability clarity across distributed AI execution graphs without destabilizing telemetry backplanes cleanly: propagate deterministic W3C <code>traceparent</code> context seamlessly across async Ray, Triton, and vector service edges following CNCF <span class="tip" tabindex="0" data-tip="OpenTelemetry Tail-Based Sampling buffers distributed span trees briefly at collector tiers so teams archive 100% of erroneous, high-latency, or hallucination traces while discarding routine baseline traces cleanly."><strong>Tail-Based Span Sampling</strong></span>, enforce strict <span class="tip" tabindex="0" data-tip="Bounded Low-Cardinality Metric Labels forbid high-fanout dynamic identifiers (<code>user_id</code>, raw prompt hashes) inside time-series metrics cleanly—preventing Prometheus cluster memory exhaustion cleanly."><strong>Low-Cardinality Prometheus Hygiene</strong></span>, and link histogram P99 peaks straight into trace debugging spans cleanly via automatic OTel <code>Exemplars</code> cleanly!</p>
+      <p>Continuous unified visibility eliminates cross-squad finger-pointing (<code>network vs retriever vs GPU server</code>) inside under 60 seconds during live production triage cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv1" aria-label="Prometheus time-series cardinality explosion curve escalating cleanly from 5k safe series up to millions when adding unbounded tenant ID labels"></canvas></div><figcaption>TSDB Cardinality Bomb: adding unbounded customer keys to metric tags crashes Prometheus RAM fast.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv2" aria-label="Error capture vs Storage cost bar comparison contrasting blind 1% uniform head sampling against smart tail-based trace capture"></canvas></div><figcaption>Tail Sampling Yield: captures 100% of real slow errors and anomalies at identical 2% storage costs.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s1-tag">Metric Cardinality Rule</label><output id="s1-tag-o"></output></div><input type="range" id="s1-tag" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s1-smp">Trace Sampling Policy</label><output id="s1-smp-o"></output></div><input type="range" id="s1-smp" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s1-ten">Active API Tenants</label><output id="s1-ten-o"></output></div><input type="range" id="s1-ten" min="100" max="10000" step="200" value="2000"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s1-k1"></div><div class="k">Active Time Series</div></div>
+          <div class="stat"><div class="v" id="s1-k2"></div><div class="k">Error Trace Catch</div></div>
+          <div class="stat"><div class="v" id="s1-k3"></div><div class="k">Trace Storage Tax</div></div>
+          <div class="stat"><div class="v" id="s1-k4"></div><div class="k">Observability Fit</div></div>
+        </div>
+        <p class="note" id="s1-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 2 -->
+<section class="chap" id="slo-error-budgets-multi-burn-alerts">
+  <div class="wrap">
+    <div class="tag">Section 02 &middot; Quantitative Error Budgets (99.9% = 43.2m), Google SRE Multi-Window Burn Rates &amp; Releases</div>
+    <h2>Error budgets &amp; multi-burn alerting: governing AI velocity via 99.9% SLO mechanics</h2>
+
+
+    <div class="prose">
+      <p>Demand-side stakeholders naturally desire <code>"100% uptime and 0.00% errors forever"</code>, yet targeting absolute <code>100%</code> availability paralyzes agile ML engineering completely (<code>forbidding every canary deploy, A/B experiment, and hardware kernel patch!</code>) while burning unsustainable <code>10x</code> redundant cluster headroom! Site Reliability Engineering (<code>Beyer Google SRE Ch. 4–5</code>) negotiates mathematical honesty using explicit <strong>Service Level Objectives (<code>SLOs</code>)</strong> paired cleanly with countable <strong>Error Budgets</strong>: setting a standard monthly <code>99.9%</code> good-request objective across a <code>30-day</code> (<code>43,200-minute</code>) month permits strictly <strong><code>(1 - 0.999) * 43,200 = 43.2 minutes</code> of aggregate degraded downtime budget cleanly</strong>!</p>
+      <p>Even sharper: <strong>Multi-Window Multi-Burn-Rate Alerting (<code>Google SRE Workbook</code>)</strong> catches devastating surges cleanly inside minutes WITHOUT firing noisy false pages on tiny 2-second blips! Verify exact verified NumPy arithmetic right below: at <strong>Burn Rate <code>14.4x</code></strong> (<code>meaning real-time error rate sits 14.4x higher than safe 0.1% steady tolerance = 1.44% failure</code>), the entire 30-day <code>43.2-minute</code> budget evaporates cleanly inside just <code>50 hours</code> (<code>30d / 14.4</code>)—and consuming <strong><code>2.0%</code> of the ENTIRE monthly allowance inside merely 1 hour</strong> fires an urgent high-precision page strictly conditioned jointly across BOTH a <code>1-hour</code> long window AND a tight <code>5-minute</code> active confirmation window (<code>stopping stale ghost pages once instant mitigation fixes incidents cleanly!</code>)!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[B_{\mathrm{month}} = (1 - \mathrm{SLO}) \cdot T_{30\mathrm{d}} = 0.001 \times 43{,}200\,\mathrm{m} = \mathbf{43.2\,\mathrm{min}} \;\; \Big(\text{Pct Burned in }1\mathrm{h @ }14.4\times = \mathbf{2.0\%}\Big)\]</div>
+        <div class="read"><b>Google SRE Exact Error Budget Consumption Formula:</b> translates qualitative availability wishes directly into quantifiable release runway and automated multi-burn paging thresholds cleanly!</div>
+        <div class="eq-say"><b>Freeze Non-Critical Experimental Releases Automatically Whenever Remaining Monthly Budget Hits Zero!</b> <em>If fragile model rollouts exhaust 100% of monthly error runway by Day 18, halt low-priority feature flags automatically and pivot 100% team sprints onto hardening reliability cleanly until budgets refill!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{PageAlert} \iff \big(\mathrm{Burn}_{1\mathrm{h}} \ge 14.4\big) \;\land\; \big(\mathrm{Burn}_{5\mathrm{m}} \ge 14.4\big) \qquad \text{(Slow Ticket: } 6\mathrm{h} \land 30\mathrm{m} @ 6\times \text{ Burn!)}\]</div>
+        <div class="read"><b>Paired Long+Short Confirmation Burn Gate (<code>Google SRE Workbook</code>):</b> prevents 2-second instantaneous transient resets from paging overnight WHILE extinguishing alert noise instantly 5 minutes after rollbacks clear!</div>
+        <div class="eq-say"><b>Define AI Quality SLOs Explicitly Alongside Latency + Availability (<code>Zero-Parse + Latency &lt; SLA</code>)!</b> <em>A <code>99.9% HTTP 200</code> endpoint spewing empty clipped outputs or broken non-JSON schemas still breaks users—count malformed/ungrounded failures directly inside Goodput SLIs cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{SLI}_{\mathrm{AI}} = \frac{\big|\{\text{Req} : \mathrm{ValidStatus} \;\land\; L \le L_{\mathrm{SLA}} \;\land\; \mathrm{ValidJSON/Schema}\}\big|}{\text{Total Valid Customer Queries}} \;\ge\; \mathrm{SLO}\]</div>
+      <div class="read"><b>Composite Functional AI Service-Level Indicator (<code>SLI</code>):</b> captures availability, P99 response timeliness, and structural payload sanity cleanly inside one holistic contract cleanly (<code>protecting users cleanly</code>)!</div>
+      <div class="eq-say"><b>Filter Out Intentional Client Bad Requests (<code>HTTP 400 / Auth Errors</code>) Out Of Error Budgets!</b> <em>Client bugs pushing corrupt empty PNGs (<code>HTTP 422</code>) or unauthorized API tokens shouldn&rsquo;t drain SRE server reliability error budgets falsely cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Single Static Threshold Alerts Fail Both Instant Crashes And Slow Boiling-Frog Leaks</summary>
+      <div>
+        <p>Consider naive alert rules like <code>"Page SRE if 5m error rate &gt; 1.0%"</code>: first, a noisy 2-minute transient downstream hiccup pages engineers needlessly at 3 AM after burning tiny <code>0.04%</code> of monthly allowance; worse yet, a slow sneaky chronic memory regression leaking <code>0.4%</code> persistent constant errors (<code>never crossing 1.0%!</code>) silently burns through <strong><code>400%</code> of the entire monthly 43.2-minute SLA budget cleanly inside 8 days</strong> completely without triggering ANY alert (<code>boiling-frog disaster</code>)! Multi-window paired burn (<code>14.4x @ 1h+5m</code> catching explosions cleanly alongside <code>6x @ 6h+30m</code> &amp; <code>1x @ 3d</code> catching slow rot!) prevents both extremes mathematically cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Resolving Product vs Infrastructure Tension Transparently With Joint Error Budget Policies</summary>
+      <div>
+        <p>Before Error Budgets existed, AI engineering wanted rapid daily model updates while Infrastructure SRE wanted conservative zero-change freezes (<code>creating chronic political conflict</code>). Agreeing jointly on transparent error budget governance resolves deadlock effortlessly cleanly: as long as real error burn stays cleanly green (<code>say 70% remaining</code>), ML teams launch agile experiments and canary upgrades freely without red-tape approval delays; when outages breach budgets, engineering pauses risky feature launches immediately to restore foundational stability cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Coordinate service reliability systematically around shared mathematical truth using multi-horizon <span class="tip" tabindex="0" data-tip="Multi-Window Multi-Burn Alerting requires error consumption rate to clear burn thresholds across BOTH a broad evaluation span and a tighter active trailing confirmation slice (<code>5m/1h @ 14.4x</code>)—delivering fast real alerts and instantaneous clean post-fix silencing."><strong>Multi-Window Burn Paging</strong></span> anchored directly onto holistic <span class="tip" tabindex="0" data-tip="Composite Quality+Latency SLIs count a single request strictly successful only when HTTP 200 clears valid payload schemas cleanly beneath strict timeout latency ceilings cleanly."><strong>Quality-Inclusive Functional SLIs</strong></span> (<code>validating accuracy schema parity inside budgets</code>), ensuring velocity flourishes rapidly whenever infrastructure holds healthy margin while freezing unstable launches automatically whenever customer impact grows severe cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv1" aria-label="Monthly error budget exhaustion curves contrasting harmless 1x nominal decay vs steep 14.4x crisis exhaustion inside 50 hours"></canvas></div><figcaption>Error Budget Exhaustion Slope: 14.4x crisis burn consumes 2% monthly budget in just 60 minutes.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv2" aria-label="Detection time vs false-alarm suppression bars across Multi-Window Multi-Burn alerting tiers (14.4x, 6x, 1x)"></canvas></div><figcaption>Paired Window Hysteresis: fast 5m recovery stops alarm hang while catching chronic low-level rot.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s2-slo">Monthly SLO Target % (99.9)</label><output id="s2-slo-o"></output></div><input type="range" id="s2-slo" min="99.0" max="99.95" step="0.05" value="99.90"></div>
+        <div class="ctrl"><div class="top"><label for="s2-brn">Observed Burn Mult (14.4x)</label><output id="s2-brn-o"></output></div><input type="range" id="s2-brn" min="1.0" max="25.0" step="0.4" value="14.4"></div>
+        <div class="ctrl"><div class="top"><label for="s2-shrt">5-Min Short Window Active</label><output id="s2-shrt-o"></output></div><input type="range" id="s2-shrt" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s2-k1"></div><div class="k">30d Error Budget</div></div>
+          <div class="stat"><div class="v" id="s2-k2"></div><div class="k">Budget Burned / 1h</div></div>
+          <div class="stat"><div class="v" id="s2-k3"></div><div class="k">Hours To Exhaust</div></div>
+          <div class="stat"><div class="v" id="s2-k4"></div><div class="k">Alert Action</div></div>
+        </div>
+        <p class="note" id="s2-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3 -->
+<section class="chap" id="end-to-end-llm-latency-waterfall">
+  <div class="wrap">
+    <div class="tag">Section 03 &middot; End-to-End GenAI Span Decomposition (Queue + TTFT + (L-1)*TBT) &amp; Parallel Tool Tail Fanout</div>
+    <h2>Generative latency decomposition: mastering Queue, TTFT, TBT &amp; multi-tool fanout tails</h2>
+
+
+    <div class="prose">
+      <p>Optimizing individual LLM model inference timings in isolation (<code>shrinking decode TBT slightly cleanly by 2 ms</code>) misleads systems engineers repeatedly when surrounding end-to-end agent orchestration stacks introduce dominant hidden synchronization delays cleanly! Modeling full user perceived completion time rigorously exposes four independent additive span waterfalls: <strong>Gateway + Scheduling Queue Wait (<code>T_queue</code>)</strong>, <strong>Prompt Prefill Time-To-First-Token (<code>TTFT</code>, scaling across input chunks + context retrieval)</strong>, <strong>Autoregressive Streaming Decode Horizon (<code>(L_out - 1) * TBT</code>)</strong>, and <strong>External Tool / RAG API Roundtrips (<code>max_j T_tool_j</code> across parallel fanout branches)</strong>!</p>
+      <p>Trace exact verified arithmetic from our batch benchmark cleanly right below: emitting <code>120</code> output tokens with brisk initial <code>TTFT = 180 ms</code> cleanly followed smoothly by <code>119</code> decode steps running at steady <code>18 ms/token TBT</code> consumes <strong><code>180 + 119 * 18 = 2,322 ms</code> (<code>2.32 seconds total E2E!</code>)</strong>. Notice starkly why verbose <code>500-token</code> chat verbosity destroys responsiveness (<code>jumping E2E straight above 9 seconds cleanly even on top GPUs!</code>) AND why issuing <code>K = 8</code> sequential RAG/SQL tool queries sequentially instead of asynchronous parallel <code>asyncio.gather</code> collapses user SLAs cleanly underneath <strong>Order-Statistic Straggler Amplification</strong> (<code>Dean Tail at Scale</code>) cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[T_{\mathrm{E2E}}(L_{\mathrm{out}}) = T_{\mathrm{queue}} + \mathrm{TTFT} + (L_{\mathrm{out}} - 1)\cdot \mathrm{TBT} \quad \Big(180 + 119\cdot 18 = \mathbf{2{,}322\,\mathrm{ms}}\;\text{Verified!}\Big)\]</div>
+        <div class="read"><b>Verified End-to-End Generative Response Formula:</b> proves sharply how output token budget (<code>L_out</code>) dominates aggregate duration nearly 10x heavier than prompt <code>TTFT</code> cleanly (<code>unless short answers keep L_out crisp!</code>)!</div>
+        <div class="eq-say"><b>Stream Tokens Incrementally Over Server-Sent Events (<code>SSE</code>) Immediately After <code>TTFT</code>!</b> <em>Humans begin reading word #1 cleanly around <code>200 ms</code> rather than staring helplessly at frozen blank UI spinners cleanly across full <code>2,322 ms</code> generation tails!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[P\big(\max_{j=1..K} L_j \le t\big) = \big(F_L(t)\big)^K \;\implies\; P(\text{1+ Straggler Over P99}) = 1 - 0.99^K\]</div>
+        <div class="read"><b>Parallel Fanout Tail Amplification Law (<code>Dean 2013</code>):</b> issuing 20 parallel microservices per agent prompt (<code>or searching 20 sharded vector partitions</code>) pushes P99 failure probability cleanly toward <code>18.2%</code> (<code>nearly 1 in 5 user hits catches a slow straggler!</code>)!</div>
+        <div class="eq-say"><b>Pair Bounded Speculative Hedging Or Partial Best-Effort Shards On Non-Critical Retrieval Fanout!</b> <em>Letting 19 clean retrieval partitions return smoothly cleanly inside <code>35 ms</code> rather than stalling 600 ms waiting on 1 slow tail node preserves crisp UX SLAs cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[T_{\mathrm{seq\_tools}} = \sum_{j=1}^K \mathbb{E}[T_j] \;\; \gg \;\; T_{\mathrm{parallel\_gather}} = \mathbb{E}\big[\max_{j=1..K} T_j\big] \quad \big(\mathbf{3\times\text{–}8\times}\;\text{Agent Speedup!}\big)\]</div>
+      <div class="read"><b>Concurrent Tool Fanout Reduction:</b> structuring prompts cleanly so LLMs emit batched independent parallel function calls executes all external DB/search calls concurrently inside ONE wait cycle cleanly!</div>
+      <div class="eq-say"><b>Enforce Per-Tool Hard Timeout Caps Inside Agent Event Loops!</b> <em>One unresponsive external partner SaaS webhook hanging default 60-second HTTP socket waits freezes entire user agent threads—cap individual tool timeouts strictly at <code>2–5 seconds</code> with graceful fallback error strings!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Sequential Agent Chaining Turns Tiny 50 ms Network Hops Into 8-Second UX Slugs</summary>
+      <div>
+        <p>Consider a natural multi-step corporate analytics assistant running sequentially (<code>fetch CRM user -> fetch Jira tickets -> query Q3 billing -> verify permission scope -> call RAG guidelines -> run final LLM synthesis</code>): looping sequentially triggers six independent HTTP client roundtrips PLUS five intermediate LLM roundtrip turns cleanly (<code>multiplying queuing and TTFT overheads five-fold!</code>). Encouraging <strong>Parallel Tool Invocation (<code>parallel_tool_calls</code>)</strong> paired with <strong>Async Vector+Auth Pre-Fetching</strong> cuts median workflow completion smoothly cleanly by <code>60%–75%</code>!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Taming <code>K</code>-Shard Vector Retrieval Tail Amplification Via Canary Read Hedges &amp; Bounded Cuts</summary>
+      <div>
+        <p>Inside massive multi-billion vector deployments partitioned evenly across <code>K = 32</code> sharded HNSW database pods, even if each single shard maintains an impressive <code>99.0%</code> SLA (<code>10 ms median, 120 ms P99</code>), query tail math dictates <code>1 - 0.99^32 = 27.5%</code> (<code>over ONE IN FOUR global search queries hits a P99 shard GC pause stall</code>!). Combining cross-zone hedged shard reads alongside bounded <code>partial_success_ratio &gt;= 0.95</code> timeout cutoffs recovers smooth crisp sub-40ms search response universally cleanly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Coordinate end-to-end agent latency budgets systematically across architecture boundaries using unified OTel span budgets cleanly: stream intermediate answer chunks via crisp <code>SSE</code> endpoints right past compact <code>180 ms TTFT</code> edges, tighten average output verbosity smoothly cleanly (<code>remembering 120 tokens @ 18ms already sums cleanly to 2,322ms E2E!</code>), convert sequential tool roundtrips into concurrent <span class="tip" tabindex="0" data-tip="Batched Parallel Tool Fanout structures function-calling prompts so LLM workers invoke independent database, search, and verification tools concurrently via asyncio.gather inside a single orchestration turn cleanly."><strong>Parallel <code>asyncio</code> Tool Calls</strong></span> bounded cleanly by strict per-tool circuit timeouts, and mitigate <span class="tip" tabindex="0" data-tip="Vector Shard Tail Amplification elevates slow P99 response likelihood exponentially whenever queries scatter across dozens of independent HNSW shards simultaneously (<code>1 - 0.99^K</code>) cleanly solved via hedged reads."><strong>Fanout P99 Amplification</strong></span> continuously cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv1" aria-label="Stacked horizontal waterfall charting Queue, 180ms TTFT, and 2,142ms decode duration summing cleanly to 2,322ms for 120 tokens"></canvas></div><figcaption>120-Token Waterfall Breakdown: output length x TBT dominates aggregate E2E completion budgets cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv2" aria-label="Parallel shard tail failure escalation curve rising cleanly toward 30%+ slow queries across 32 unhedged partitions"></canvas></div><figcaption>Shard Fanout P99 Trap: querying K parallel partitions amplifies tail hiccups sharply without hedges.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s3-tok">Emitted Output Tokens (120)</label><output id="s3-tok-o"></output></div><input type="range" id="s3-tok" min="20" max="400" step="20" value="120"></div>
+        <div class="ctrl"><div class="top"><label for="s3-tbt">Decode TBT ms/tok (18ms)</label><output id="s3-tbt-o"></output></div><input type="range" id="s3-tbt" min="8" max="60" step="2" value="18"></div>
+        <div class="ctrl"><div class="top"><label for="s3-shd">Parallel Vector Shards K</label><output id="s3-shd-o"></output></div><input type="range" id="s3-shd" min="1" max="32" step="1" value="16"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s3-k1"></div><div class="k">Total E2E LLM</div></div>
+          <div class="stat"><div class="v" id="s3-k2"></div><div class="k">Decode Share %</div></div>
+          <div class="stat"><div class="v" id="s3-k3"></div><div class="k">Shard P99 Risk</div></div>
+          <div class="stat"><div class="v" id="s3-k4"></div><div class="k">UX Stream Feel</div></div>
+        </div>
+        <p class="note" id="s3-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 4 -->
+<section class="chap" id="circuit-breakers-multi-provider-failover">
+  <div class="wrap">
+    <div class="tag">Section 04 &middot; Half-Open Health Probes, Cross-Provider LLM Fallbacks &amp; Token-Bucket Isolation</div>
+    <h2>Multi-provider failover &amp; circuit breakers: insulating AI apps from vendor outages &amp; noisy tenants</h2>
+
+
+    <div class="prose">
+      <p>Enterprise AI gateways depending monolithically on a single cloud API endpoint (<code>or a single regional Kubernetes GPU cluster</code>) inherit all external provider outages straight onto their own brand! Whenever upstream frontier API endpoints enter <code>502</code> maintenance meltdowns or regional GPU availability freezes unexpectedly cleanly, naive microservice proxies blindly keep hammering dead TLS endpoints cleanly until internal Python connection pools exhaust completely—<strong>crashing completely unrelated healthy endpoints like login or user profiles</strong> via cascading thread starvation!</p>
+      <p>Resilient infrastructure encloses every downstream model/vector call inside <span class="tip" tabindex="0" data-tip="Three-State Resilience Circuit Breakers monitor sliding failure percentages (<code>CLOSED -> OPEN immediate fast-fail routing cleanly onto backup providers -> HALF-OPEN canary probing recovery</code>) without wasting connection pools on hung sockets."><strong>Adaptive Three-State Circuit Breakers</strong></span> (<code>Nygard Release It!</code>): the instant rolling <code>10-second</code> upstream error/timeout ratio crosses thresholds (<code>say > 20%</code>), breakers trip cleanly straight to <strong><code>OPEN</code></strong>—rerouting live queries seamlessly in <code>0.2 ms</code> straight onto verified fallback multi-provider alternatives (<code>e.g. vLLM cluster -> Backup Bedrock Cloud -> Deterministic Rule Safe Cache</code>) while periodically emitting lightweight <strong><code>HALF-OPEN</code> Canary Health Probes</strong> to auto-heal back cleanly once primary capacity stabilizes! Coupling this cleanly with per-tenant <strong>Token-Bucket <code>TPM</code> Isolation</strong> guarantees one abusive tenant scraping loop can never starve peer enterprise customers cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{State}(t) : \;\; \mathrm{CLOSED} \xrightarrow{\mathrm{Err}_{10\mathrm{s}} &gt; \tau_{\mathrm{trip}}} \mathrm{OPEN}\;\big(\text{Failover }0.2\mathrm{ms}\big) \xrightarrow{\Delta t_{\mathrm{cool}}} \mathrm{HALF\text{-}OPEN} \xrightarrow{5\;\mathrm{OK}} \mathrm{CLOSED}\]</div>
+        <div class="read"><b>Adaptive Failover Circuit Finite-State Automaton:</b> eliminates thread-blocking retry pileups completely during upstream freezes while probing recovery cleanly automatically!</div>
+        <div class="eq-say"><b>Verify Cross-Provider System Prompts &amp; JSON Schema Parity Before Enabling Auto-Failover!</b> <em>Blindly switching live traffic from GPT-4o onto fallback Claude or open Llama-3 without pre-testing CheckList behavioral gates triggers bizarre formatting breakages silently mid-incident!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Bucket}_k(t) = \min\!\big(B_{\max},\;\; \mathrm{Bucket}_k(t-1) + r_{\mathrm{TPM}}\,\Delta t - c_{\mathrm{tokens}}\big) \ge 0 \;\; \big(\text{Else }429\big)\]</div>
+        <div class="read"><b>Per-Tenant Token-Bucket Fair-Share Guardrail:</b> isolates abusive heavy-scraping clients gracefully via bounded burst credits without disrupting peer SaaS customers sharing backend pools cleanly!</div>
+        <div class="eq-say"><b>Include Automatic <code>Retry-After</code> Jitter Headers On HTTP <code>429</code> Quota Shedding!</b> <em>Polite <code>Retry-After</code> client backoff schedules prevent aggressive automated consumer scrapers from smashing throttled gateways in endless spin storms cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Normalize}_{\mathrm{Gateway}} : \;\; \mathrm{Prompt} \xrightarrow{\mathrm{Unified\;Adapter}} \big\{\mathrm{Primary}:\mathrm{Local\;vLLM} \;\mid\; \mathrm{Backup}:\mathrm{Cloud\;API} \;\mid\; \mathrm{Floor}:\mathrm{Rules}\big\}\]</div>
+      <div class="read"><b>Vendor-Neutral Inference Router Gateway (<code>LiteLLM / Envoy AI</code>):</b> strips proprietary schema lock-in cleanly behind unified JSON Contracts tested continuously across shadow canary percentages!</div>
+      <div class="eq-say"><b>Route Tiny 1% Continuous Shadow Traffic Onto Backup Fallbacks Always!</b> <em>Completely cold unused fallback providers routinely suffer silently expired API keys or rotated billing quotas—steady 1% warm background probing guarantees instant live readiness when crisis strikes cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Completely Idle Cold Failover Endpoints Often Break On Crisis Day (<code>Key &amp; Quota Rot</code>)</summary>
+      <div>
+        <p>Observe a widespread SRE postmortem irony: an AI organization proudly architectures a dual-cloud disaster backup provider (<code>&ldquo;if Azure OpenAI US-East drops, flip instantly over to AWS Bedrock or self-hosted GCP GPUs!&rdquo;</code>), runs zero live queries over it for eight months—and the exact afternoon disaster triggers automatic failover, the untouched cloud endpoint blocks EVERY fallback packet due to expired IAM rotation tokens or default <code>10 RPM</code> un-raised account ceilings! Always warm secondary tiers continuously at <code>1%</code> synthetic/shadow traffic cleanly checking credential + quota health live.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Cross-Model Output Calibration Differences Across Multi-Provider Fallbacks</summary>
+      <div>
+        <p>Notice one subtle failure across multi-model routing (<code>e.g. swapping Llama-3-70B cleanly into Sonnet or GPT-4o during cloud outages</code>): distinct architectures emit different raw token formatting styles (<code>strict JSON whitespace, probability logprobs calibration, refusal tone boundaries</code>). Run your automated <strong>CheckList + XGrammar Verification Suite</strong> deterministically across BOTH Primary AND Backup providers on every prompt update cleanly ahead of release merges cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Coordinate external resilience explicitly across gateway infrastructure layers cleanly ahead of enterprise traffic scaling cleanly: wire downstream APIs cleanly inside automatic <span class="tip" tabindex="0" data-tip="1% Warm Standby Shadow Probing feeds lightweight synthetic or mirrored shadow traffic continuously to backup fallback inference tiers so stale API tokens and un-raised RPM ceilings never blindside crisis failovers cleanly."><strong>1%-Warmed Multi-Provider Failovers</strong></span> protected by strict three-state circuit breakers, verify prompt schema equivalence identically across backup model weights (<code>blocking unexpected JSON surprises during failovers</code>), and shield multi-tenant availability reliably behind strict <span class="tip" tabindex="0" data-tip="Asymmetric Token-Bucket Multi-Tenant Caps track combined prompt+output token budgets per tenant key cleanly (<code>rather than raw HTTP counts</code>), blocking runaway scraping loops safely cleanly."><strong>Multi-Tenant <code>TPM</code> Token Buckets</strong></span>.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv1" aria-label="Availability step diagram highlighting outage survival dropping to 0% on single vendor vs instant 99.95% failover via Circuit Breaker"></canvas></div><figcaption>Circuit-Breaker Continuity: OPEN state bypasses dead external APIs cleanly in under a millisecond.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv2" aria-label="Noisy-neighbor multi-tenant latency comparison proving TPM buckets shield healthy customers cleanly from scraping tenant floods"></canvas></div><figcaption>Multi-Tenant Fairness: token-bucket shedding stops single noisy scrapers from degrading neighbors cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s4-brk">Circuit Breaker Mode</label><output id="s4-brk-o"></output></div><input type="range" id="s4-brk" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s4-wrm">1% Fallback Warmup</label><output id="s4-wrm-o"></output></div><input type="range" id="s4-wrm" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s4-bkt">Tenant TPM Token Caps</label><output id="s4-bkt-o"></output></div><input type="range" id="s4-bkt" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s4-k1"></div><div class="k">Outage Impact</div></div>
+          <div class="stat"><div class="v" id="s4-k2"></div><div class="k">Failover Readiness</div></div>
+          <div class="stat"><div class="v" id="s4-k3"></div><div class="k">Tenant Isolation</div></div>
+          <div class="stat"><div class="v" id="s4-k4"></div><div class="k">Thread Pool Safe</div></div>
+        </div>
+        <p class="note" id="s4-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 5 -->
+<section class="chap" id="idempotency-full-jitter-retry-storms">
+  <div class="wrap">
+    <div class="tag">Section 05 &middot; Preventing Metastable Retry Amplification, Full-Jitter Exponential Backoff &amp; Idempotent Agent Calls</div>
+    <h2>Retry storms &amp; agent idempotency: dissolving thundering herds cleanly via full jitter</h2>
+
+
+    <div class="prose">
+      <p>Retry loops are infrastructure&rsquo;s deadliest double-edged sword (<code>Bronson et al. Metastable Failures, HotOS 2021</code>): when a distributed database or vLLM cluster experiences a fleeting <code>5-second</code> heavy GC slowdown causing requests to time out slightly past <code>2 seconds</code>, poorly designed naive client SDKs retry failed calls immediately (<code>3x retries synchronously per node -> instantly blasting 300% extra QPS cleanly straight onto the struggling bottleneck!</code>)! Even adding fixed deterministic exponential backoff (<code>wait strictly 1s, 2s, 4s</code>) synchronizes THOUSANDS of failed clients cleanly onto identical clock ticks—slamming surviving backends repeatedly with violent cyclic <strong>Thundering Herd Waves</strong> keeping servers stuck permanently collapsed hours after original spikes end cleanly!</p>
+      <p>Break self-inflicted metastable retry meltdowns decisively using <strong>Full-Jitter Exponential Backoff (<code>Brooker AWS</code>) paired with Bounded Retry Budgets (<code>&lt; 10%</code> overhead)</strong>, AND protect stateful external actions inside non-deterministic AI agent workflows via <span class="tip" tabindex="0" data-tip="Cryptographic Agent Idempotency Keys derive deterministic request UUIDs (<code>hash(workflow_id + step_index + args)</code>) forwarded cleanly inside tool HTTP headers so repeated agent network retries execute mutating billing/SQL actions strictly ONCE cleanly."><strong>Deterministic Tool Idempotency Keys</strong></span> (<code>preventing LLM agent retry loops from sending duplicate refunds, double billing charges, or spam Slack notifications</code> cleanly)!</span></p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[t_{\mathrm{sleep}} \sim \mathrm{Uniform}\!\Big(0,\;\; \min\!\big(T_{\mathrm{cap}},\;\; T_{\mathrm{base}}\cdot 2^{k}\big)\Big) \quad \Big(\text{Full-Jitter AWS Optimal Desync!}\Big)\]</div>
+        <div class="read"><b>Brooker Full-Jitter Exponential Backoff Law:</b> randomizes waiting smoothly across <code>[0, cap]</code> instead of clumping spikes onto identical power-of-two deadlines (<code>slashing peak contention work by ~3x–5x cleanly!</code>)!</div>
+        <div class="eq-say"><b>Do NOT Stack Naive Retries Deep Across Nested Multi-Layer Microservices!</b> <em>If Frontend retries 3x -> Orchestrator retries 3x -> Vector Proxy retries 3x, ONE single failing leaf packet multiplies instantaneously into <strong><code>3 * 3 * 3 = 27x</code> retry storm amplification</strong>—retry ONLY at top ingress boundaries OR enforce strict shared <code>Remaining-Deadline</code> budgets cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[K_{\mathrm{idemp}} = \mathrm{SHA256}\!\big(\mathrm{AgentSessionID} \;\|\; \mathrm{StepNum} \;\|\; \mathrm{ToolName} \;\|\; \mathrm{ArgsJSON}\big)\]</div>
+        <div class="read"><b>Agent Tool Side-Effect Idempotency Guard:</b> tracks completed action keys inside transactional Redis/SQL stores cleanly so network retries replay stored cached results cleanly instead of double-firing real-world mutations cleanly!</div>
+        <div class="eq-say"><b>Checkpoint Agent Turn States Persistently To Durable Storage Between LLM Tool Steps (<code>Durable Execution</code>)!</b> <em>Running multi-step agent loops purely inside ephemeral pod RAM forfeits intermediate research cleanly upon preemption—check-point tool results via Temporal / DB state machines cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[r_{\mathrm{retry\_budget}} = \frac{N_{\mathrm{retries}}}{N_{\mathrm{unique}}} \le \mathbf{0.10} \quad \land \quad \text{Reject New Retries On Saturated Token Pools!}\]</div>
+      <div class="read"><b>Server-Safe Retry Budget Cap (<code>Google SRE Ch. 22</code>):</b> cuts retry traffic immediately once global error ratios indicate prolonged overload rather than fleeting rare hiccups cleanly!</div>
+      <div class="eq-say"><b>Propagate Explicit Request Context Deadlines (<code>x-deadline-ms</code>) Down Every RPC Span!</b> <em>If parent clients already gave up after 1,500 ms, continuing multi-second LLM retries downstream wastes valuable shared GPUs on dead disconnected users cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>How Nested Microservice Retries Create Explosive <code>3^k</code> Amplification Outages (<code>Retry Storm Math</code>)</summary>
+      <div>
+        <p>Observe why stacking local HTTP SDK defaults triggers instant collapses: imagine a 4-tier stack (<code>Gateway -> Agent Orchestrator -> RAG Search -> LLM Inference</code>), where every developer casually keeps library default <code>max_retries = 3</code>. When the GPU cluster stutters momentarily for 8 seconds, each tier retries three times: <code>3^4 = 81</code> cumulative attempts strike the struggling GPUs cleanly per single user query (<code>raising 1,000 QPS briefly smoothly to 81,000 QPS overload</code>!). Fix cleanly once: enable retries strictly at ONE explicit boundary layer wrapped inside bounded <code>10%</code> retry budgets cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Handling Duplicate Real-World Agent Actions When Network Timeouts Hide Successful Executions</summary>
+      <div>
+        <p>Suppose an autonomous support AI bot invokes <code>issue_customer_refund(order_id=981, amount=49.00)</code>: the billing gateway updates Ledger PostgreSQL cleanly and fires refund, yet the HTTP response packet drops cleanly on a network switch (<code>triggering ReadTimeout on the agent!</code>). Without deterministic Idempotency Keys attached cleanly inside HTTP <code>Idempotency-Key</code> headers, re-attempting the tool call triggers an identical second <code>$49</code> refund silently! Always enforce deterministic idempotent execution across EVERY write/external AI tool endpoint cleanly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Coordinate retry logic safely alongside agentic durability across multi-step clusters cleanly: eliminate layered microservice retry amplification (<code>enforcing single-tier retries gated strictly by explicit remaining deadlines + 10% cluster retry caps cleanly</code>), randomize backoffs uniformly across <code>[0, cap]</code> via <span class="tip" tabindex="0" data-tip="Full-Jitter Randomized Exponential Backoff desynchronizes colliding clients cleanly across random sleep intervals rather than hitting backend APIs simultaneously at synchronized power-of-2 intervals."><strong>Full-Jitter Exponential Backoff</strong></span>, and seal EVERY external tool side-effect cleanly with <span class="tip" tabindex="0" data-tip="Idempotent Durable Tool Execution persists deterministic session-step action hashes alongside execution outputs in Redis/SQL cleanly, ensuring network crash retries replay cached results instead of duplicating mutations."><strong>Cryptographic Tool Idempotency Keys</strong></span> cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv1" aria-label="Thundering herd spike graph contrasting synchronized un-jittered retries smashing recovering servers vs smooth Full-Jitter dissipation"></canvas></div><figcaption>Full-Jitter Backoff: randomizing wait slots dissolves synchronized recovery surges smoothly cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv2" aria-label="Exponential 3^k load multiplication bar chart exposing stacked nested microservice retries vs single-tier budgeted retry"></canvas></div><figcaption>Nested Amplification Cure: single-layer budgeted retries eliminate 27x–81x cascade collapses.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s5-jit">Retry Schedule Policy</label><output id="s5-jit-o"></output></div><input type="range" id="s5-jit" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s5-lyr">Retrying Network Hops</label><output id="s5-lyr-o"></output></div><input type="range" id="s5-lyr" min="1" max="4" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s5-idp">Tool Idempotency Enforced</label><output id="s5-idp-o"></output></div><input type="range" id="s5-idp" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s5-k1"></div><div class="k">Worst Retry Factor</div></div>
+          <div class="stat"><div class="v" id="s5-k2"></div><div class="k">Peak Herd Contention</div></div>
+          <div class="stat"><div class="v" id="s5-k3"></div><div class="k">Double-Charge Risk</div></div>
+          <div class="stat"><div class="v" id="s5-k4"></div><div class="k">Metastable Posture</div></div>
+        </div>
+        <p class="note" id="s5-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 6 -->
+<section class="chap" id="chaos-engineering-shadow-game-days">
+  <div class="wrap">
+    <div class="tag">Section 06 &middot; Controlled Fault Injection (Basiri Chaos Engineering), Staging Shadow Drills &amp; Game Days</div>
+    <h2>Chaos engineering for AI: testing Redis drops, OOD storms &amp; stale caches proactively</h2>
+
+
+    <div class="prose">
+      <p>Disaster recovery architectures, deterministic fallback rules, and circuit-breaker switches share a sobering operational flaw: code paths exercised strictly once per year during emergencies silently rot away invisibly (<code>misconfigured firewall IAM permissions, un-tested Python import errors inside fallback blocks, stale hardcoded endpoints</code>) until midnight real outages expose broken emergency paths live on customers! Adopting disciplined <strong>Chaos Engineering (<code>Basiri et al., IEEE Software 2016</code>)</strong> replaces anxious prayer with continuous controlled automated <strong>Fault Injection Experiments</strong> verifying real cluster resilience continuously under realistic load cleanly!</p>
+      <p>Run structured <strong>AI Game Days &amp; Automated Staging Chaos Suites</strong> testing concrete production ML failure modes weekly: inject <code>100%</code> timeouts cleanly onto online Feature Store Redis shards (<code>confirming graceful staleness priors trigger seamlessly cleanly rather than crashing HTTP 500s!</code>); inject <code>2,500 ms</code> synthetic delays onto primary vector search endpoints (<code>confirming parallel fallback retrieval caches respond inside SLA!</code>); inject deliberately corrupted <code>all-zero / extreme outlier</code> float inputs (<code>confirming Mahalanobis OOD abstention and fallback routes hold crisp!</code>); and terminate active GPU inference pods unexpectedly (<code>confirming preStop drains + PDB quorums keep dropped customer connections identically cleanly at 0</code>)!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{ChaosHypothesis}: \;\; \mathrm{SteadyState}_{\mathrm{SLI}}\!\big(\text{Live + Fault } \mathcal{F}\big) \ge \tau_{\mathrm{degrade}} \;\land\; \mathrm{Zero\text{-}Crash!}\]</div>
+        <div class="read"><b>Experimental Steady-State Fault Tolerance Verification:</b> turns qualitative emergency disaster documents cleanly into automated continuous regression assertions!</div>
+        <div class="eq-say"><b>Always Scope Production Chaos Injection With Instant Abort Kill-Switches &amp; Tiny Canary Cohorts!</b> <em>Validate destructive faults cleanly inside realistic shadow/staging mirrors first (<code>and restrict live production game-day experiments strictly to 1% controlled canary cohorts with instant automated halt monitors</code>)!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathcal{F}_{\mathrm{catalog}}^{\mathrm{AI}} = \Big\{\mathrm{FeatureTimeout},\;\; \mathrm{VectorDB\_Drop},\;\; \mathrm{GPU\_OOM\_Evict},\;\; \mathrm{CorruptSchema},\;\; \mathrm{LLM\_429}\Big\}\]</div>
+        <div class="read"><b>Five Core AI Chaos Fault Domains:</b> exercises full upstream data, state cache, hardware scheduling, and downstream LLM generation safety rails continuously cleanly!</div>
+        <div class="eq-say"><b>Verify Async Telemetry Buffers Under Forced Monitoring Outages Too!</b> <em>Kill corporate Kafka or Prometheus targets inside staging chaos drills to verify scoring endpoints never block waiting cleanly on logging connections cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[P(\text{Working Emergency Path On Outage}) \approx e^{-\lambda_{\mathrm{rot}} T_{\mathrm{untested}}} \xrightarrow{\text{Weekly Chaos}} \mathbf{\approx 100\%}\]</div>
+      <div class="read"><b>Fallback Code Rot Decay Formula:</b> emergency failover logic left untested degrades steadily across neighboring dependency upgrades (<code>verified reliably purely through regular fault injection drills</code>)!</div>
+      <div class="eq-say"><b>Record Exact Recovery Time (<code>MTTR</code>) &amp; Alert Accuracy During Every Game-Day Drill!</b> <em>Verify honestly whether SRE dashboards pinpoint exact synthetic broken Redis shards within 3 minutes or emit opaque cryptic misleading traces cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Testing Feature Store Outages Uncovers Broken Hidden Default Imputation Paths</summary>
+      <div>
+        <p>Imagine an engineer casually adding graceful Redis connection error handling (<code>catch TimeoutError: return empty dict {}</code>) while forgetting downstream feature processors convert empty dictionaries silently into crashing <code>KeyError</code> lookups inside Pandas transforms—turning resilient intentions silently into a 100% <code>HTTP 500</code> global API crash cleanly! Injecting 50% forced Redis packet timeouts inside staging CI chaos workflows catches broken fallback exception chains instantaneously cleanly ahead of customer traffic.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Simulating Real Multi-Node Hardware Kill Drills Safely With Shadow Traffic Replay</summary>
+      <div>
+        <p>Using Kubernetes chaos controllers (<code>Chaos Mesh / LitmusChaos</code>) against duplicated live shadow dark-mirror staging clusters empowers reliability teams to yank power cables off active GPU inference replicas cleanly at peak daily mirrored load (<code>while observing envoy zero-drop routing, KEDA rapid warm spin-ups, and backup provider activation transparently</code>) with zero end-user exposure cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Keep multi-layer defense stacks genuinely reliable year-round through continuous empirical validation rather than dust-gathering emergency runbooks cleanly: execute automated weekly <span class="tip" tabindex="0" data-tip="Shadow Mirror Fault Injection runs Kubernetes Litmus/Chaos Mesh fault probes directly against real production dark-mirrored traffic clones (<code>testing Redis timeouts, GPU evictions, and broken sensors</code>) with zero risk to live customer UX."><strong>Shadow Mirror Chaos Suites</strong></span> verifying <span class="tip" tabindex="0" data-tip="Fallback Exception Path Verification guarantees timeout catches across Feature Stores, Vector Indices, and primary LLM routers execute battle-tested deterministic default returns without cascading crashes cleanly."><strong>Every Fallback &amp; Exception Path</strong></span> across the five AI failure axes cleanly, shrinking surprise real-world midnight outages continuously smoothly cleanly!</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv1" aria-label="Fallback readiness survival curve dropping steadily with untested months vs staying cleanly near 100% under recurring Chaos checks"></canvas></div><figcaption>Fallback Decay vs Chaos Hygiene: untested failover paths rot silently between code updates.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv2" aria-label="Simulated resilience drill scoreboard comparing Availability % under Redis, VectorDB, and GPU kills with vs without tested circuits"></canvas></div><figcaption>Fault Resilience Benchmark: tested graceful circuits keep availability crisp cleanly under crashes.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s6-mo">Months Since Chaos Test</label><output id="s6-mo-o"></output></div><input type="range" id="s6-mo" min="0" max="12" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s6-flt">Active Fault Injected</label><output id="s6-flt-o"></output></div><input type="range" id="s6-flt" min="0" max="2" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s6-grc">Graceful Fallback Tested</label><output id="s6-grc-o"></output></div><input type="range" id="s6-grc" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s6-k1"></div><div class="k">Fallback Reliability</div></div>
+          <div class="stat"><div class="v" id="s6-k2"></div><div class="k">Crisis Survived %</div></div>
+          <div class="stat"><div class="v" id="s6-k3"></div><div class="k">Alert Triage Time</div></div>
+          <div class="stat"><div class="v" id="s6-k4"></div><div class="k">Readiness Audit</div></div>
+        </div>
+        <p class="note" id="s6-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 7 -->
+<section class="chap" id="semantic-infra-unified-telemetry-loops">
+  <div class="wrap">
+    <div class="tag">Section 07 &middot; Uniting System Health With Token Cost, Truncation Anomalies &amp; Semantic Quality Alarms</div>
+    <h2>Unifying SRE and ML observability: catching cost anomalies, infinite loops &amp; silent breaks</h2>
+
+
+    <div class="prose">
+      <p>Traditional organizations split infrastructure metrics cleanly inside DevOps Grafana dashboards (<code>tracking purely CPU, RAM, and HTTP status codes</code>) while scattering model quality inside decoupled Monday batch ML spreadsheets (<code>tracking laggy validation F1</code>). That organizational divide creates huge blind canyons where expensive or embarrassing production regressions hide happily for weeks: an LLM looping endlessly over repeated periods emits <code>200 OK</code> streaming chunks cleanly at crisp <code>15 ms/token</code> (<code>zero SRE alarms fired!</code>) while burning <strong><code>$14,000/day</code></strong> cleanly in <code>finish_reason: length</code> token blowups and humiliating customer screens!</p>
+      <p>Modern <strong>Unified AI Control Planes</strong> co-locate classical reliability SLIs jointly beside real-time generative &amp; semantic health sentinels on unified dashboards: track <strong>Runaway Cost / Token Spend Velocity (<code>$/min</code> + output/input ratio spikes)</strong> catching runaway infinite agent feedback loops instantaneously inside 5 minutes cleanly; alert immediately on <strong><code>finish_reason == "length"</code> Surges + Empty Response Fractions</strong> (<code>trapping decoding template breaks cleanly</code>); and correlate system telemetry (<code>GPU power throttling, KV cache swaps</code>) directly onto accuracy &amp; faithfulness anomalies cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{CostVelocity}(t) = \sum_{r} \mathrm{TPM}_r(t) \cdot p_r \;\; &gt; \;\; \mu_{\mathrm{spend}} + 4\,\sigma_{\mathrm{diurnal}} \implies \text{Circuit Spend Alert!}\]</div>
+        <div class="read"><b>Real-Time Diurnal Spend Anomaly Detector:</b> fires instantaneously when buggy infinite multi-agent feedback loops or scraping token floods burn daily budgets inside minutes cleanly!</div>
+        <div class="eq-say"><b>Monitor <code>Agent-Loop Turn Count P95</code> &amp; Set Strict Max Iteration Hard Ceilings!</b> <em>Two conversational tool agents mistakenly echoing apologies back-and-forth across unlimited turns burn massive API bills cleanly overnight unless hard-bounded strictly (<code>max_turns &lt;= 8</code>)!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[r_{\mathrm{trunc}}(t) = \frac{\big|\{i : \mathrm{finish\_reason}_i = \text{"length"}\}\big|}{N_t} \;\; \lor \;\; r_{\mathrm{empty}}(t) \implies \text{Silent Decode Degeneration!}\]</div>
+        <div class="read"><b>Instant Structural Degeneration Sentinel (<code>Zero Labeling Cost</code>):</b> catches broken EOS stop tokens, missing chat templates (<code>Llama-3 &lt;|eot_id|&gt; mismatches!</code>), and quantized repetition failures inside 60 seconds cleanly!</div>
+        <div class="eq-say"><b>Inspect Live Generated Character-Entropy Ratios When Quantizing Aggressive <code>INT4</code> Models!</b> <em>Aggressive quantization occasionally breaks softmax tail repetition (<code>emitting gibberish repetition streaks cleanly bypassing JSON checks</code>)—tiny compression/entropy checks trap degeneration live effortlessly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Correlation}\!\big(\mathrm{KV\_Swap\_Rate}(t),\; \mathrm{TTFT}_{P99}(t)\big) \;\; \land \;\; \mathrm{Correlation}\!\big(\mathrm{ModelSHA},\; \mathrm{ParseError}(t)\big)\]</div>
+      <div class="read"><b>Cross-Domain Unified Root-Cause Telemetry:</b> surfaces exact causal relationships connecting infrastructure pressure directly toward semantic degradation inside ONE single shared pane!</div>
+      <div class="eq-say"><b>Attach Active <code>model_version_sha</code> &amp; <code>prompt_version</code> Tags Directly Inside Deployment Events!</b> <em>Rendering clean vertical deployment annotation lines seamlessly across both latency graphs AND faithfulness/cost curves makes cause-and-effect immediately visually obvious during incident calls!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why One Mismatched EOS Token (<code>&lt;|eot_id|&gt;</code>) Causes Massive Silent Spend &amp; Timeout Explosions</summary>
+      <div>
+        <p>Observe a notorious real LLMOps incident: upgrading inference containers smoothly shifts tokenizer chat config slightly—causing the model cleanly to omit emitting its stop sequence token <code>&lt;|eot_id|&gt;</code>! Every brief <code>"Hello!"</code> reply keeps rambling continuously through gibberish synthetic follow-up Q&amp;As right up to hard <code>max_tokens = 4,096</code> (<code>terminating solely on finish_reason: length</code>!). Customer HTTP status returns spotless <code>200 OK</code>, yet latency jumps <strong><code>20x</code></strong> and GPU token bills surge <strong><code>40x</code></strong> within 30 minutes until instant <code>finish_reason == "length"</code> alerting catches the regression cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Stopping Runaway Agent-to-Agent Infinite Conversation Loops With Cost + Turn Watchdogs</summary>
+      <div>
+        <p>In autonomous orchestrations linking planner LLMs, code runners, and debug critics cleanly (<code>covered deeply in Part XXII</code>), two confused agents repeatedly tossing validation errors back and forth without convergence burn hundreds of thousands of context tokens! Hard middleware caps enforcing BOTH strict per-session <code>max_turns</code> (<code>e.g. 10</code>), maximum cumulative USD cost caps (<code>$1.50/session</code>), and repeated consecutive identical-call detection halts stuck infinite agent loops gracefully cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Eliminate catastrophic visibility blind spots permanently by fusing operational system telemetry straight alongside <span class="tip" tabindex="0" data-tip="EOS &amp; Repetition Degeneration Telemetry alerts cleanly on abnormal surges in max-token length truncation (<code>finish_reason == 'length'</code>) or character repetition collapse (<code>spotting broken chat templates and EOS stop leaks cleanly inside 60s</code>)."><strong>EOS Truncation &amp; Degeneration Sentinels</strong></span> cleanly paired with <span class="tip" tabindex="0" data-tip="Hard Cumulative Session Budget Caps enforce automatic mid-workflow kill switches tracking cumulative USD spend and maximum turn loops across autonomous agent DAGs cleanly."><strong>Real-Time Agent Cost Circuit Caps</strong></span>—empowering on-call SRE and ML leads alike with complete continuous clarity across spend, latency, and semantic fidelity cleanly!</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv1" aria-label="Hourly token spend surge anomaly plot highlighting infinite agent/EOS loop runaway mitigated rapidly cleanly by Spend Watchdog"></canvas></div><figcaption>Runaway Cost Containment: automatic spend + turn circuits catch broken EOS loops swiftly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv2" aria-label="Finish_reason breakdown bars exposing healthy EOS stop ratio dropping into massive length truncation during chat template drift"></canvas></div><figcaption>Termination Signal Audit: spiking length-cap hits signals broken stop tokens immediately cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s7-trc">Length Truncate Share %</label><output id="s7-trc-o"></output></div><input type="range" id="s7-trc" min="1" max="80" step="5" value="5"></div>
+        <div class="ctrl"><div class="top"><label for="s7-cap">Agent Loop / Spend Cap</label><output id="s7-cap-o"></output></div><input type="range" id="s7-cap" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s7-qps">Req / Min Volume</label><output id="s7-qps-o"></output></div><input type="range" id="s7-qps" min="100" max="5000" step="100" value="1000"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s7-k1"></div><div class="k">Hourly Burn Rate</div></div>
+          <div class="stat"><div class="v" id="s7-k2"></div><div class="k">EOS Health Status</div></div>
+          <div class="stat"><div class="v" id="s7-k3"></div><div class="k">Loop Kill Guard</div></div>
+          <div class="stat"><div class="v" id="s7-k4"></div><div class="k">Anomaly Alarm</div></div>
+        </div>
+        <p class="note" id="s7-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 8 -->
+<section class="chap" id="blameless-postmortems-continuous-hardening">
+  <div class="wrap">
+    <div class="tag">Section 08 &middot; Blameless Root-Cause Retrospectives, Compounding Regression Gates &amp; Part XXI Synthesis</div>
+    <h2>Blameless ML postmortems &amp; organizational resilience: converting outages cleanly into permanent tests</h2>
+
+
+    <div class="prose">
+      <p>Every complex production AI platform encounters unexpected failures—a silent regional Feature Store sync lag, an un-caught demographic subgroup shift, a cloud Spot availability crisis, or a subtle RAG ingestion conflict (<code>Sculley et al., 2015</code>). Organizations decay into chronic firefighting or build world-class trustworthiness based strictly on ONE habit: <strong>Blameless Systems Postmortems</strong> (<code>Google SRE Ch. 15</code>) transforming every production surprise permanently into structural programmatic barriers cleanly rather than blaming individual engineers (<code>"be more careful next time"</code> cures ZERO future errors!).</p>
+      <p>Execute crisp actionable AI postmortems mapping root triggers systematically backwards through our full <strong>Part XXI MLOps Architecture</strong>: lock immediate bleeding quickly (<code>CAS @rollback-prev</code> + fallback heuristic switches cleanly); trace exact affected customer payloads smoothly cleanly via immutable <code>OpenLineage + OTel</code> correlation keys; and commit THREE mandatory structural defenses closing that defect class forever cleanly (<code>1. Data/Schema invariant contract blocking dirty inputs upstream [Ch. 21.1], 2. Automated CheckList or Slice test case locking behavior into CI [Ch. 21.5/21.7], and 3. Direct SLO burn/proxy watchdog alert verifying detection inside minutes [Ch. 21.8/21.14]</code>)!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Postmortem\;ROI} = \Big(\mathrm{SchemaGate} \;\cup\; \mathrm{CheckList\;MFT} \;\cup\; \mathrm{ChaosProbe} \;\cup\; \mathrm{MonitorSLI}\Big) \implies \mathrm{RepeatRate} \to \mathbf{0}\]</div>
+        <div class="read"><b>Compounding Structural Learning Function:</b> channels crisis lessons cleanly directly into automated CI/monitoring infrastructure barriers preventing identical classes of outages permanently!</div>
+        <div class="eq-say"><b>Track Postmortem Action Item Closure SLA Rigorously (<code>&lt; 14 Days To Prod CI Guard!</code>)!</b> <em>An unimplemented retrospective document sitting unread inside wiki folders offers zero defensive immunity—block new feature work cleanly if priority P0 hardening tests go unmerged!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{MTTR}_{\mathrm{mature}} = \underbrace{T_{\mathrm{detect}}}_{\text{SPRT / Burn } \le 3\mathrm{m}} + \underbrace{T_{\mathrm{contain}}}_{\text{CAS / Circuit } \le 1\mathrm{m}} + \underbrace{T_{\mathrm{retrain\_offline}}}_{\text{Protected By Anchor CT!}}\]</div>
+        <div class="read"><b>Decoupled Rapid Incident Recovery Architecture:</b> isolates live customer exposure resolution cleanly inside <code>&lt; 4 minutes</code> via automated circuits/rollbacks decoupled safely from multi-hour root model rebuilding cleanly!</div>
+        <div class="eq-say"><b>Share Anonymized Engineering Postmortem Summaries Widely Across Teams!</b> <em>Publishing candid clear explanations of subtle tokenization bugs, caching collisions, or drift misses elevates whole-org engineering judgment seamlessly without finger-pointing blame cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{MLOps\;Maturity} = \prod_{k \in \{21.1\dots 21.14\}} \mathrm{Integrity}_k \quad \big(\text{Data}\to\text{Registry}\to\text{Train}\to\text{CI/CD}\to\text{Serve}\to\text{SRE!}\big)\]</div>
+      <div class="read"><b>Weakest-Link End-to-End Production Chain Principle:</b> elite model parameters still crash if Feature Stores leak future timestamps, Checklists skip edge slices, or retry loops omit jitter cleanly!</div>
+      <div class="eq-say"><b>Verify Every Single Layer Regularly With Automated Game-Day Reviews Ahead Of Peak Commerce Launches!</b> <em>Proactive rehearsal ahead of peak traffic spikes turns nervous launch launches into calm predictable engineering triumphs cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Converting Escaped Bugs Immediately Into Three Orthogonal Guards (<code>Schema, CI CheckList, Live Alert</code>)</summary>
+      <div>
+        <p>Trace a real postmortem turnaround concretely: suppose an LLM RAG financial summary omitted negative refund signs cleanly on European EUR numbers formatted with commas (<code>"1.200,50"</code> misparsed silently as <code>1.20</code>)! Blameless postmortem enforces: (1) Schema parser explicitly rejects ambiguous un-normalized locale numbers in Data Pipeline ingestion (<code>Ch. 21.1</code>), (2) CheckList <code>INV</code> invariant CI test verifies <code>"$1,200.50" == "1.200,50 EUR"</code> consistency pre-merge (<code>Ch. 21.7</code>), and (3) Numeric currency parity telemetry triggers PagerDuty cleanly whenever regional currency output distributions shift cleanly (<code>Ch. 21.8</code>)!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Why Punitive Blame Culture Causes Engineers To Hide Small Silent Bugs Until Explosions</summary>
+      <div>
+        <p>When management punishes operators personally after complex systemic crashes, teams grow terrified of touching legacy production models, sweep quiet anomaly warnings under rugs, and spend hours deflecting responsibility cleanly (<code>drastically inflating MTTR</code>). Enforcing explicit <strong>Blameless System-First Postmortems</strong> (<code>assuming engineers acted rationally given visible tooling signals at incident time</code>) exposes silent tooling gaps rapidly while boosting long-run velocity and psychological ownership cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Anchor durable multi-year AI reliability squarely inside collaborative engineering culture rather than brittle manual heroism cleanly: turn every emergency escalation reliably into automated <span class="tip" tabindex="0" data-tip="The Three-Guard Postmortem Rule mandates translating every resolved production incident into automated upstream Data Schema checks, permanent CI CheckList assertions, and continuous real-time Proxy Monitoring alerts."><strong>Tri-Guard Automated Hardening Fixes</strong></span> decoupled smoothly from <span class="tip" tabindex="0" data-tip="Sub-4-Minute Automated Containment combines multi-burn error alarms with warm Registry CAS rollbacks and fallback rules cleanly so long debugging waits never impact customer traffic cleanly."><strong>Sub-4-Minute Automated Incident Containment</strong></span>, uniting ALL fourteen chapters of Part XXI seamlessly into industrial-grade dependable AI operations cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv1" aria-label="Quarterly repeat outage frequency plunging monotonically cleanly when postmortems convert failures into permanent CI/Schema gates"></canvas></div><figcaption>Compounding Immunity: automated postmortem hardening shrinks recurring incident classes cleanly to zero.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv2" aria-label="End-to-end MLOps maturity breakdown radar across Data, Registry, Distributed Compute, LLMOps &amp; SRE Resilience"></canvas></div><figcaption>Part XXI Holistic Readiness: complete production durability depends on tightening every pipeline pillar cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s8-pm">Three-Guard Postmortem Rate %</label><output id="s8-pm-o"></output></div><input type="range" id="s8-pm" min="0" max="100" step="10" value="90"></div>
+        <div class="ctrl"><div class="top"><label for="s8-cas">Auto Containment Active</label><output id="s8-cas-o"></output></div><input type="range" id="s8-cas" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s8-qtr">Quarters In Operations</label><output id="s8-qtr-o"></output></div><input type="range" id="s8-qtr" min="1" max="8" step="1" value="6"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s8-k1"></div><div class="k">Containment MTTR</div></div>
+          <div class="stat"><div class="v" id="s8-k2"></div><div class="k">Repeat Incident Rate</div></div>
+          <div class="stat"><div class="v" id="s8-k3"></div><div class="k">Compounding CI Tests</div></div>
+          <div class="stat"><div class="v" id="s8-k4"></div><div class="k">Part XXI Readiness</div></div>
+        </div>
+        <p class="note" id="s8-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 9 -->
+<section class="chap" id="project">
+  <div class="wrap">
+    <div class="tag">Section 09 &middot; Integrated Error-Budget Multi-Burn &amp; GenAI Latency Verification Lab</div>
+    <h2>Project: verify <code>99.9%</code> error budget (<code>43.2m</code>), <code>14.4x</code> 1h burn (<code>2.0%</code>) &amp; <code>120-tok E2E</code> (<code>2,322 ms</code>)</h2>
+
+
+    <div class="prose">
+      <p>Validate complete reliability budgets and LLM end-to-end streaming delays interactively right inside our unified SRE Sandbox backed strictly by our verified NumPy audit below! Configure baseline target <strong><code>SLO = 99.9%</code></strong> over a 30-day (<code>43,200-min</code>) month alongside <strong><code>14.4x</code> multi-burn failure severity</strong>: confirm exact available monthly runway <strong><code>43.2 minutes</code></strong>, watch 1 hour of active outage burn consume cleanly <strong><code>2.0%</code> of the entire monthly budget</strong>, AND check exact generative latency decomposition for <code>120</code> emitted tokens (<code>TTFT = 180 ms + 119 * 18 ms TBT = 2,322 ms total E2E</code>) cleanly!</p>
+      <p>Experiment across all three observability monitors dynamically (<code>tuning strict 99.95% budgets vs relaxed 99.5% tiers or scaling TBT speedups via speculative decoding cleanly</code>): watch directly how sharply tighter availability SLOs shrink hourly fault forgiveness AND how aggressively streaming token verbosity stretches aggregate response ceilings cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="three">
+        <figure><div class="plot ar-4x3"><canvas id="p-cv1" aria-label="Monthly error budget exhaustion countdown highlighting 14.4x crisis draining 2% cleanly in 1 hour and reaching zero at 50h"></canvas></div><figcaption>Error Budget Runway: maps crisis burn speed directly cleanly onto hours until release freeze.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv2" aria-label="LLM Latency Waterfall summing 180ms TTFT + 2142ms TBT decode smoothly into exact 2,322ms 120-token completion"></canvas></div><figcaption>GenAI Waterfall Audit: verifies exact TTFT + (L-1)*TBT composition across target lengths.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv3" aria-label="Multi-Burn alert threshold envelope separating clean ignored 1x noise from triggered 6x tickets and 14.4x emergency pages"></canvas></div><figcaption>Google SRE Burn Curves: aligns escalation urgency smoothly against active error budget velocity.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="btns">
+          <button class="btn primary" id="p-run" type="button">Execute SRE Proof</button>
+          <button class="btn" id="p-def" type="button">Reset Worked Benchmark (43.2m, 2.0%/1h, 2322ms E2E)</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="p-slo">Target SLO % (99.9 Worked)</label><output id="p-slo-o"></output></div><input type="range" id="p-slo" min="99.0" max="99.95" step="0.05" value="99.90"></div>
+        <div class="ctrl"><div class="top"><label for="p-brn">Crisis Burn Rate (14.4x)</label><output id="p-brn-o"></output></div><input type="range" id="p-brn" min="1.0" max="24.0" step="0.2" value="14.4"></div>
+        <div class="ctrl"><div class="top"><label for="p-tok">Tokens Output (120 @ 18ms)</label><output id="p-tok-o"></output></div><input type="range" id="p-tok" min="20" max="300" step="10" value="120"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="p-k1"></div><div class="k">30d Budget (min)</div></div>
+          <div class="stat"><div class="v" id="p-k2"></div><div class="k">1h Budget Burn %</div></div>
+          <div class="stat"><div class="v" id="p-k3"></div><div class="k">120-Tok LLM E2E</div></div>
+          <div class="stat"><div class="v" id="p-k4"></div><div class="k">Escalation Tier</div></div>
+        </div>
+        <p class="note" id="p-say"></p>
+      </div></div>
+    </div>
+
+    <div class="tbl-wrap"><table class="hand" aria-label="Production AI Reliability Engineering, OpenTelemetry &amp; Chaos Playbook">
+      <thead><tr><th>Reliability Domain</th><th>Core Instrument / Principle</th><th>Worked Standard / Formula</th><th>Avoided Production Failure</th></tr></thead>
+      <tbody>
+        <tr><td><code>Distributed Traces</code></td><td>OTel GenAI + Tail Sampling</td><td>Keep <code>user_id</code> out of metric tags</td><td>Prometheus TSDB OOM + blind 1% misses</td></tr>
+        <tr><td><code>SLO Error Budgets</code></td><td>Multi-Burn <code>(1h &amp; 5m @ 14.4x)</code></td><td><code>43.2m</code> budget; <code>2.0%</code> burn/1h</td><td>Midnight jitter pages &amp; chronic silent rot</td></tr>
+        <tr><td><code>Latency Waterfalls</code></td><td>Stream <code>TTFT</code> + Async Tool Pools</td><td><code>180 + 119*18 = 2,322 ms</code> E2E</td><td>Sequential tool timeouts &amp; fanout P99 drops</td></tr>
+        <tr><td><code>Circuit &amp; Jitter</code></td><td>3-State Failover + Full Jitter</td><td>Uniform <code>[0, cap]</code> + 10% Retry Cap</td><td>Nesting <code>27x</code> retry storms &amp; double refunds</td></tr>
+        <tr><td><code>Chaos &amp; Postmortem</code></td><td>Shadow Faults + 3-Guard Rules</td><td>Kill Redis/EOS/GPUs in staging</td><td>Broken fallback rot &amp; infinite EOS bills</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="prose">
+      <p><strong>Worked Multi-Burn Reliability Math, Span Complexity &amp; SRE Edge Cases:</strong> Derive quantitatively why multi-window error budgeting solves the age-old tension between rapid AI iteration speed and mission-critical production uptime! Across a standard 30-day evaluation window containing \(30 \times 24 \times 60 = 43,200\,\mathrm{minutes}\) (<code>720 hours</code>), a strict enterprise availability goal of <strong><code>99.9% SLO</code></strong> allows total cumulative fault exposure of \(43,200 \times 0.001 = \mathbf{43.2\,\mathrm{minutes}}\) monthly (<code>an un-accelerated 1x steady-state error rate of 0.10%</code>). If a bad prompt release or memory leak breaks <code>1.44%</code> of customer generations cleanly (<code>14.4x normal steady baseline burn speed</code>), dividing <code>720 hours / 14.4 = 50.0 hours</code> proves that just <strong>ONE hour</strong> of outage at <code>14.4x</code> burn drains exact fraction \(1 / 50.0 = \mathbf{2.0\%}\) of the ENTIRE month&rsquo;s allowable risk margin cleanly! Pairing a slow 1-hour trigger window strictly alongside an instantaneous 5-minute confirmation sub-window stops transient network blips cleanly from waking engineers while guaranteeing acute crisis escalations fire inside ~5 minutes cleanly.</p>
+      <p>Verify simultaneously our worked generative critical-path span decomposition across a real production RAG agent completion: emitting <code>120</code> output tokens sequentially past brisk compute-bound prompt ingestion (<code>TTFT = 180 ms</code>) at steady streaming decode cadence (<code>18 ms/token TBT</code>) sums directly to \(180 + (120 - 1) \times 18 = 180 + 2,142 = \mathbf{2,322\,\mathrm{ms}}\) E2E latency cleanly! Notice why shortening verbose LLM chat templates down by even 40% tokens shaves nearly 1 full second faster cleanly off user wait queues than micro-optimizing single CUDA kernels!</p>
+      <p>Inspect closely the architectural prerequisites, observability limits, and hidden outage failure modes across reliable AI infrastructure:</p>
+      <ul>
+        <li><strong>Telemetry Polarity &mdash; Prometheus Cardinality Explosion vs Tail-Sampled OTel Spans:</strong> Never bind high-cardinality unbounded labels (<code>request_id, prompt_hash, user_uuid, tenant_session</code>) directly onto Prometheus gauge/histogram metrics—thousands of unique labels explode Time-Series Database (<code>TSDB</code>) RAM straight into cluster OOM freezes cleanly! Keep numeric SLO aggregators strictly low-cardinality (<code>model_family, route_tier, status_code</code>) while routing rich trace trees cleanly into <strong>Tail-Based Sampled OpenTelemetry Traces</strong> keeping <code>100%</code> of slow P99 failures alongside <code>1%</code> clean healthy baseline samples cleanly.</li>
+        <li><strong>Failure Mode 1 &mdash; Metastable Multi-Layer Retry Amplification (<code>3^k Collapse</code>):</strong> Enabling independent un-budgeted client retries concurrently across Gateway (<code>3x</code>), Agent Loop (<code>3x</code>), and Vector Search (<code>3x</code>) blasts recovering backends with <strong><code>27x–81x</code> synchronized surges</strong> upon momentary GC stalls cleanly unless scoped purely to top boundary ingress layers under strict <code>10%</code> retry-budget caps cleanly paired with <strong>AWS Full-Jitter Exponential Backoff</strong> (<code>Uniform[0, min(cap, base * 2^k)]</code>) cleanly!</li>
+        <li><strong>Failure Mode 2 &mdash; Stale Cold Fallback Endpoints &amp; Agent Side-Effect Loops:</strong> Completely untouched secondary cloud failover keys suffer silent credential expiry or low default account TPM ceilings until disaster triggers failovers cleanly—keep 1% continuous synthetic shadow warmups live cleanly across backups! Simultaneously seal external agent mutations behind deterministic SHA-256 <code>Idempotency-Key</code> guards cleanly plus automatic <code>finish_reason == "length"</code> infinite-loop kill switches so transient timeouts or broken quantization never double-charge customers or drain overnight token budgets silently cleanly!</li>
+      </ul>
+      <p>Solidify complete end-to-end production trustworthiness cleanly by weaving every reliability discipline highlighted above straight into unified continuous workflows cleanly: maintain sharp OpenTelemetry trace visibility decoupled safely away from exploding metric series cardinality; run product cadence smoothly inside quantifiable Google SRE Error Budgets paired alongside dual-window Multi-Burn alerts; monitor generative request latency streams separately across Queue, TTFT, TBT, and parallel tool calls; isolate downstream vendor hiccups behind continuous <code>1%</code>-warmed Circuit Breakers and idempotent full-jitter backoffs; validate every fallback circuit proactively inside shadow Chaos game days; catch runaway infinite token/EOS loops immediately; and feed every resolved postmortem directly into permanent Schema, CI, and Monitoring safety guards cleanly! Execute our verified NumPy calculation confirming <strong><code>SLO Budget=43.2m | 14.4x 1h Burn=2.0% | 120-Tok LLM E2E=2322ms</code></strong> cleanly below.</p>
+    </div>
+
+    <div class="code-top">
+      <span>Python verification script &middot; Multi-Burn Error Budget &amp; LLM Latency Waterfall Proof</span>
+      <button class="btn" id="copy-py" type="button">Copy Python Verification Script</button>
+    </div>
+<pre class="code" id="py-code">
+def verify_ai_sre_observability():
+    slo_target = 0.999
+    window_min = 30.0 * 24.0 * 60.0  # 43,200 min/month
+
+    err_budget_min = window_min * (1.0 - slo_target)  # 43.2 min
+    burn_rate_fast = 14.4
+    pct_consumed_1h = (1.0 / (window_min / 60.0 / burn_rate_fast)) * 100.0
+
+    # End-to-End LLM response (TTFT=180ms + 119 decode gaps @ 18ms TBT)
+    e2e_ms = 180.0 + (120 - 1) * 18.0
+
+    assert abs(err_budget_min - 43.2) &lt; 1e-6 and abs(pct_consumed_1h - 2.0) &lt; 1e-6
+    print(f"SLO Budget={err_budget_min:.1f}m | 14.4x 1h Burn={pct_consumed_1h:.1f}% | 120-Tok LLM E2E={e2e_ms:.0f}ms")
+
+if __name__ == "__main__":
+    verify_ai_sre_observability()
+</pre>
+  </div>
+</section>
+
+<!-- SECTION 10 -->
+<section class="chap" id="summary">
+  <div class="wrap">
+    <div class="tag">Section 10 &middot; Chapter Summary &amp; Authoritative References</div>
+    <h2>Summary, Part XXI wrap-up checklists &amp; primary literature</h2>
+
+
+    <div class="prose">
+      <p><strong>AI System Reliability and Observability</strong> completes <strong>Part XXI &mdash; MLOps, LLMOps &amp; Production AI</strong> cleanly by uniting software Site Reliability Engineering seamlessly with non-deterministic machine intelligence! Instrumenting end-to-end multi-hop agent DAGs cleanly via W3C <code>OpenTelemetry GenAI</code> span trees paired with Tail-Based sampling and safe low-cardinality Prometheus rules; governing releases objectively through <code>99.9%</code> Google SRE error budgets (<code>43.2 min/mo</code>, catching <code>14.4x</code> crisis surges burning <code>2.0%</code> cleanly in 1 hour); decomposing generative request waterfalls precisely (<code>Queue + 180ms TTFT + 119*18ms TBT = 2,322ms</code>); encapsulating external providers inside <code>1%</code>-warmed multi-state circuit breakers and per-tenant <code>TPM</code> isolation caps; defeating metastatic retry loops cleanly through full-jitter backoff + cryptographic tool Idempotency Keys; exercising fallback code paths continuously via shadow Chaos injection; blocking runaway <code>finish_reason: length</code> token burn loops instantly; and closing every outage permanently inside Tri-Guard blameless postmortems brings complete production mastery! Advancing next from production MLOps infrastructure squarely into frontier cognitive execution—long-context positional scaling, System-2 reasoning trees, test-time compute, and autonomous tool orchestration—opens immediately across <strong>Part XXII</strong> starting inside <em class="term">Long-Context Architectures (Ch. 22.1)</em>!</p>
+      <p>Across ALL fourteen chapters spanning <strong>Part XXI (<code>21.1</code> through <code>21.14</code>)</strong>, one foundational engineering ethic unifies petabyte lakes, feature stores, experiment sweeps, registries, pipelines, Kubernetes clusters, <code>vLLM</code>, RAG auditors, and SRE tooling: sustainable world-class AI depends strictly equally on statistical truth (<code>zero causal leakage, honest IQM statistics, Pareto minority protections, and Rogan–Gladen calibrated metrics</code>) AND rock-solid distributed systems discipline (<code>immutable SHA bundles, atomic CAS rollbacks, Young–Daly preemption math, PagedAttention, OTel tracing, and full-jitter error budgets</code>) cleanly.</p>
+      <p><strong>End-to-End Outage Postmortem Walkthrough &mdash; Anatomy Of A Triple-Layer Cascading Agent Incident:</strong> Examine one realistic multi-service production breakdown illustrating why ALL seven observability &amp; resilience mechanisms in Chapter 21.14 work together as one interlocking chain cleanly. At peak afternoon load, an upstream vector shard cluster experiences a fleeting four-second garbage-collection pause. In a fragile un-engineered AI stack, three compounding bugs escalate that tiny hiccup straight into a ninety-minute site-wide outage: (1) Prometheus TSDB crashes simultaneously because engineers stamped raw prompt hashes onto latency metrics, blinding dashboards cleanly mid-crisis; (2) client SDKs stacked 3x retries cleanly across API Gateway, Agent Orchestrator, and Search Proxy without deadlines or jitter—slamming recovering vector shards with 27x synchronized retry storms every two seconds (metastable lock!) while retrying non-idempotent CRM write tools repeatedly (emitting duplicate customer refunds!); and (3) when SRE teams manually flip over to a cold backup cloud model endpoint untouched for eight months, requests fail immediately with expired billing secrets and 10-RPM default quota throttles! Adopting Tri-Guard resilience prevents every cascade cleanly upfront: keeping cardinality cleanly isolated inside tail-sampled OpenTelemetry GenAI traces exposes exact failing spans instantly; multi-burn 14.4x error-budget alerts trigger strictly on actionable SLO burns (<code>2.0% in 1 hour on a 43.2m budget</code>); full-jitter single-layer retries bounded cleanly by 10% budgets and remaining request deadlines avoid thundering retry amplification entirely while SHA-256 idempotency keys block duplicate CRM actions permanently; 1%-warmed circuit breakers flip sub-millisecond onto validated cross-provider backups checked weekly under shadow Chaos game days; and postmortem closure permanently seals new Schema, CheckList CI, and Monitor guards so identical failure classes can never recur across the lifetime of the platform!</p>
+      <p><strong>Holistic Capstone Integration Across Part XXI (Chapters 21.1&ndash;21.14):</strong> Stepping back cleanly across all fourteen MLOps and LLMOps chapters reveals the complete end-to-end engineering blueprint behind modern production AI: trusted AI systems stand squarely upon immutable Lakehouse lineage &amp; causal Feature Stores (Ch. 21.1&ndash;21.3); statistically honest Experiment Tracking &amp; CAS Model Registries (Ch. 21.4&ndash;21.5); deterministic DAG Pipelines &amp; zero-drop Canary CI/CD Promotion (Ch. 21.6&ndash;21.7); calibrated Monitoring &amp; orthogonal Drift Defense (Ch. 21.8&ndash;21.9); NUMA/MIG Kubernetes Serving &amp; 4D RDMA Cluster Infrastructure (Ch. 21.10&ndash;21.11); virtualized PagedAttention LLMOps &amp; calibrated RAG Auditing (Ch. 21.12&ndash;21.13); and disciplined SRE Error Budgets, Circuit Breakers, and Chaos Resilience right here in Chapter 21.14! Armed with battle-hardened infrastructure ready to trace tokens, scale GPUs, and guard users reliably, you advance smoothly onward into frontier cognition, long context windows, test-time verification search, and autonomous agentic systems across <strong>Part XXII</strong> next.</p>
+      <p>Carry these production reliability habits forward reliably whenever architects push reasoning lengths outward across 1M+ token contexts and autonomous agent fleets cleanly in Part XXII ahead:</p>
+      <ul>
+        <li><strong>Protect Metrics &amp; Traces With Low-Cardinality Prometheus Labels + Tail Sampling:</strong> save TSDB stability cleanly!</li>
+        <li><strong>Run Agile Releases Inside Quantifiable Google SRE Multi-Burn Error Budgets:</strong> fire crisp pages cleanly!</li>
+        <li><strong>Isolate Providers &amp; Agents With 1%-Warmed Circuit Breakers, Full Jitter &amp; Idempotency:</strong> cure retry storms cleanly!</li>
+        <li><strong>Stress-Test Feature, Vector &amp; GPU Failovers Weekly With Shadow Chaos Probes:</strong> eliminate silent fallback rot!</li>
+        <li><strong>Seal Every Resolved Incident With Automated Schema, CheckList CI &amp; Monitor Guards:</strong> harden pipelines permanently!</li>
+      </ul>
+      <p><strong>Reproducible SRE Mathematics &amp; Organizational Culture Takeaways:</strong> Verifying exact service-level error allocations alongside end-to-end streaming token duration waterfalls takes just straightforward multiplication, yet embedding those concrete quantitative feedback loops directly into daily engineering review rituals changes cluster reliability profoundly. When service error budgets govern release velocity objectively instead of subjective gatekeeper battles, machine learning researchers and platform reliability engineers collaborate smoothly toward identical goals cleanly: invest active budget smoothly into high-impact user features while headroom glows comfortably green, slow down risky prompts cleanly onto canary sandboxes whenever high burn rates trip alerts cleanly, automate deterministic blameless recovery drills monthly across live staging topologies, and celebrate every permanent postmortem test harness that turns painful past incidents cleanly into unbreakable fleet immunity forever.</p>
+      <div class="tbl-wrap"><table class="hand" aria-label="Part XXI SRE Control Layer Verification Matrix">
+        <thead><tr><th>Reliability Safeguard</th><th>Core Quantitative Bounds</th><th>Eliminated Cascade Mode</th><th>Verification Cadence</th></tr></thead>
+        <tbody>
+          <tr><td>OTel GenAI + Tail Sample</td><td>100% errors + 1% clean</td><td>TSDB cardinality OOM freezes</td><td>Zero unbounded label CI lint</td></tr>
+          <tr><td>Multi-Burn Error Budgets</td><td>14.4x=2%/1h + 5m confirm</td><td>Alert fatigue + silent SLO rot</td><td>Monthly release gate policy</td></tr>
+          <tr><td>Full Jitter + 10% Cap</td><td>Uniform[0, cap] + single layer</td><td>Nested 27x&ndash;81x retry storms</td><td>Chaos queue stall game days</td></tr>
+          <tr><td>SHA-256 Tool Idempotency</td><td>Cache session+step+args hash</td><td>Double billing / duplicate sends</td><td>Contract integration replay tests</td></tr>
+          <tr><td>1% Warmed Circuit Breakers</td><td>CLOSED -&gt; OPEN (&lt;0.2ms cut)</td><td>Dead backup API keys &amp; quotas</td><td>Continuous 1% shadow canary checks</td></tr>
+        </tbody>
+      </table></div>
+      <p><strong>Completing Part XXI Reliability Readiness:</strong> Synthesizing disciplined telemetry traces, quantitative error budgeting, multi-provider circuit isolation, jittered idempotent retries, and regular shadow chaos fault validation ensures enterprise AI stacks remain calm, auditable, cost-protected, and resilient under relentless real-world traffic spikes and evolving upstream provider disruptions.</p>
+    </div>
+    <h3>Authoritative References &amp; Foundational Sources</h3>
+    <ol class="refs">
+      <li>B. Beyer, C. Jones, J. Petoff, and N. R. Murphy, <em>Site Reliability Engineering: How Google Runs Production Systems</em>, O&#x27;Reilly Media (Ch. 4 SLOs, Ch. 5 Error Budgets, Ch. 15 Postmortems, Ch. 22 Cascading Failures), 2016.</li>
+      <li>B. Beyer, N. R. Murphy, D. K. Rensin, K. Kawahara, and S. Thorne, <em>The Site Reliability Workbook: Practical Ways to Implement SRE</em> (Alerting on SLOs Multi-Burn Math), O&#x27;Reilly Media, 2018.</li>
+      <li>B. H. Sigelman, L. A. Barroso, M. Burrows, P. Stephenson, M. Plakal, D. Beaver, S. Jaspan, and C. Shanbhag, &ldquo;Dapper, a large-scale distributed systems tracing infrastructure,&rdquo; <em>Google Technical Report dapper-2010-1</em>, 2010.</li>
+      <li>N. Bronson, A. Aghayev, A. Charapko, and T. Zhu, &ldquo;Metastable failures in distributed systems,&rdquo; <em>ACM HotOS</em>, pp. 221&ndash;227, 2021.</li>
+      <li>J. Dean and L. A. Barroso, &ldquo;The tail at scale,&rdquo; <em>Communications of the ACM</em>, vol. 56, no. 2, pp. 74&ndash;80, 2013.</li>
+      <li>M. Brooker, &ldquo;Exponential backoff and jitter,&rdquo; <em>AWS Architecture Blog</em>, 2015.</li>
+      <li>A. Basiri, N. Behnam, R. de Rooij, L. Hochstein, L. Kosewski, J. Reynolds, and C. Rosenthal, &ldquo;Chaos engineering,&rdquo; <em>IEEE Software</em>, vol. 33, no. 3, pp. 35&ndash;41, 2016.</li>
+      <li>M. T. Nygard, <em>Release It!: Design and Deploy Production-Ready Software</em> (Circuit Breaker &amp; Bulkhead Patterns), Pragmatic Bookshelf, 2nd ed., 2018.</li>
+      <li>OpenTelemetry CNCF Working Group, &ldquo;OpenTelemetry Semantic Conventions for Generative AI Systems,&rdquo; <em>CNCF Specification</em>, 2024.</li>
+      <li>M. Kleppmann, <em>Designing Data-Intensive Applications</em> (Ch. 8 The Trouble with Distributed Systems &amp; Idempotency), O&#x27;Reilly Media, 2017.</li>
+      <li>S. Shankar, R. Garcia, J. M. Hellerstein, and A. G. Parameswaran, &ldquo;Operationalizing machine learning: An interview study,&rdquo; <em>ACM CSCW</em>, 2024.</li>
+      <li>D. Sculley, G. Holt, D. Golovin, E. Davydov, et al., &ldquo;Hidden technical debt in machine learning systems,&rdquo; <em>NeurIPS</em>, pp. 2503&ndash;2511, 2015.</li>
+      <li>W. Kwon, Z. Li, S. Zhuang, Y. Sheng, et al., &ldquo;Efficient memory management for large language model serving with PagedAttention,&rdquo; <em>ACM SOSP</em>, 2023.</li>
+      <li>A. Paleyes, R.-G. Urma, and N. D. Lawrence, &ldquo;Challenges in deploying machine learning: A survey of case studies,&rdquo; <em>ACM Computing Surveys</em>, vol. 55, no. 6, 2022.</li>
+      <li>E. Breck, S. Cai, E. Nielsen, M. Salib, and D. Sculley, &ldquo;The ML test score: A rubric for ML production readiness and technical debt reduction,&rdquo; <em>IEEE BigData</em>, pp. 1123&ndash;1132, 2017.</li>
+    </ol>
+    <div class="chap-nav">
+      <a href="../production-rag-evaluation/">&larr; Previous: Production RAG Evaluation (Ch. 21.13)</a>
+      <span>Part XXI &middot; MLOps, LLMOps &amp; Production AI &middot; Chapter 21.14</span>
+      <span class="next-pending">Next: <em class="term">Long-Context Architectures (Ch. 22.1)</em> &rarr;</span>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="ft">
+  <div class="wrap">
+    <div><strong>Dr. Anubha Parashar</strong> &middot; AI Interactive Lecture Book &middot; Ch. 21.14 AI System Reliability and Observability</div>
+    <div><a href="../">&uarr; Full Curriculum Index</a></div>
+  </div>
+</footer>
+
+<nav class="lx" aria-label="Chapter quick index">
+  <a href="#opentelemetry-genai-distributed-tracing"><i>01</i>OpenTelemetry Traces</a>
+  <a href="#slo-error-budgets-multi-burn-alerts"><i>02</i>SLO Error Budgets</a>
+  <a href="#end-to-end-llm-latency-waterfall"><i>03</i>Latency Waterfalls</a>
+  <a href="#circuit-breakers-multi-provider-failover"><i>04</i>Circuit Breakers</a>
+  <a href="#idempotency-full-jitter-retry-storms"><i>05</i>Retries &amp; Idempotency</a>
+  <a href="#chaos-engineering-shadow-game-days"><i>06</i>Chaos Drills</a>
+  <a href="#semantic-infra-unified-telemetry-loops"><i>07</i>Semantic + SRE Signals</a>
+  <a href="#blameless-postmortems-continuous-hardening"><i>08</i>ML Postmortems</a>
+  <a href="#project"><i>09</i>SRE Budget Lab</a>
+  <a href="#summary"><i>10</i>Summary</a>
+</nav>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const C = { bg: '#ffffff', fg: '#16202A', muted: '#586572', line: '#D6DCE1', soft: '#E8ECEF', ink: '#2747C9', lda: '#166534', cA: '#0F8278', cB: '#CF7F12', cC: '#BE2F48', purple: '#7848A4' };
+  const DPR = () => Math.min(2, window.devicePixelRatio || 1);
+  function prep(id) {
+    const cv = document.getElementById(id); if (!cv) return null;
+    const rc = cv.getBoundingClientRect(), d = DPR();
+    const w = Math.max(280, Math.round(rc.width || cv.parentElement?.clientWidth || 640));
+    const h = Math.max(190, Math.round(rc.height || w * 0.625));
+    if (cv.width !== w * d || cv.height !== h * d) { cv.width = w * d; cv.height = h * d; }
+    const ctx = cv.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || C.bg;
+    ctx.fillRect(0, 0, w, h);
+    return { ctx, w, h };
+  }
+  function grid(ctx, p, x0, x1, y0, y1, xl, yl, ny = 4) {
+    const { l, r, t, b } = p;
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1;
+    for (let i = 0; i <= ny; i++) {
+      const yy = t + (b - t) * (i / ny);
+      ctx.beginPath(); ctx.moveTo(l, yy); ctx.lineTo(r, yy); ctx.stroke();
+      const val = y1 - (y1 - y0) * (i / ny);
+      ctx.fillStyle = C.muted; ctx.font = '10px "IBM Plex Mono", monospace'; ctx.textAlign = 'right';
+      ctx.fillText(Math.abs(val) >= 100 ? val.toFixed(0) : val.toFixed(2), l - 6, yy + 3.5);
+    }
+    ctx.beginPath(); ctx.moveTo(l, t); ctx.lineTo(l, b); ctx.lineTo(r, b); ctx.strokeStyle = C.muted; ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10.5px "IBM Plex Sans", sans-serif'; ctx.textAlign = 'right'; ctx.fillText(xl, r, b + 20);
+    ctx.textAlign = 'left'; ctx.fillText(yl, l + 4, t - 6);
+  }
+  const mapX = (x, x0, x1, p) => p.l + ((x - x0) / (x1 - x0 || 1)) * (p.r - p.l);
+  const mapY = (y, y0, y1, p) => p.b - ((y - y0) / (y1 - y0 || 1)) * (p.b - p.t);
+
+
+  const K = { pri: '#1765a3', sec: '#0f766e', warn: '#b45309', acc: '#b91c1c', mut: '#64748b', gri: '#d8e0eb', dark: '#0f172a' };
+  const el = id => document.getElementById(id);
+  function seg(cvId, fn) {
+    const btns = $$('#top .seg button');
+    const st = { value: btns[0] ? btns[0].dataset.hm : '' };
+    btns.forEach(b => b.addEventListener('click', () => {
+      btns.forEach(z => z.classList.remove('active'));
+      b.classList.add('active');
+      st.value = b.dataset.hm;
+      fn(st.value);
+    }));
+    const hStep = el('hero-step');
+    if (hStep && btns.length) hStep.addEventListener('click', () => {
+      const idx = (btns.findIndex(b => b.classList.contains('active')) + 1) % btns.length;
+      btns[idx].click();
+    });
+    return st;
+  }
+
+  function drawAxes(ctx, w, h, pad, xl, yl) {
+    ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(pad, pad); ctx.lineTo(pad, h - pad); ctx.lineTo(w - pad, h - pad); ctx.stroke();
+    ctx.fillStyle = K.mut; ctx.font = '11px Inter, sans-serif'; ctx.textAlign = 'center';
+    if (xl) ctx.fillText(xl, w / 2, h - 8);
+    if (yl) { ctx.save(); ctx.translate(14, h / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(yl, 0, 0); ctx.restore(); }
+  }
+
+  function renderHero(mode) {
+    const { ctx, w, h } = prep('hero-cv'); ctx.clearRect(0, 0, w, h);
+    const pad = 42, pw = w - 2 * pad, ph = h - 2 * pad;
+    if (mode === 'span') {
+      drawAxes(ctx, w, h, pad, 'LLM 120-Tok Response Span (2,322 ms E2E)', 'Phase ms');
+      [['Queue + Net (25ms)', 25, K.mut], ['Prefill TTFT (180ms)', 180, K.pri], ['119*TBT Decode (2,142ms)', 2142, K.sec]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 5.2, x = pad + 24 + idx * (pw / 3.1), bh = Math.max(4, (v / 2400) * ph);
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 8.5px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm, x + bw / 2, h - pad - bh - 5);
+      });
+    } else if (mode === 'chaos') {
+      drawAxes(ctx, w, h, pad, 'Retry Policy', 'Load Surge Mult');
+      [['Unjittered Sync Herd', 9.2, K.acc], ['3-Layer Stack', 27.0, K.warn], ['Full-Jitter + Cap', 1.1, K.sec]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 5.2, x = pad + 24 + idx * (pw / 3.1), bh = (v / 30) * ph;
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 9px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm, x + bw / 2, h - pad - bh - 5);
+      });
+    } else {
+      drawAxes(ctx, w, h, pad, 'Hours At Fault Burn Rate', 'Budget Remaining %');
+      ctx.strokeStyle = K.pri; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(pad, h - pad - 0.96 * ph); ctx.lineTo(pad + pw, h - pad - 0.85 * ph); ctx.stroke();
+      ctx.strokeStyle = K.acc; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(pad, h - pad - 0.96 * ph); ctx.lineTo(pad + pw * 0.65, h - pad); ctx.stroke();
+      ctx.fillStyle = K.dark; ctx.font = 'bold 9.5px Inter,sans-serif'; ctx.textAlign = 'left'; ctx.fillText('14.4x Burn = 2.0%/1h (Exhausts 43.2m in 50h)', pad + 14, pad + 22);
+    }
+  }
+  const heroSeg = seg('hero-cv', renderHero);
+
+  function updS1() {
+    const tag = +el('s1-tag').value, smp = +el('s1-smp').value, ten = +el('s1-ten').value;
+    el('s1-tag-o').value = tag ? 'Bounded Tags Only' : 'Leaked user_id Label'; el('s1-smp-o').value = smp ? 'Tail-Based 100% Err' : 'Uniform 2% Head'; el('s1-ten-o').value = ten + ' tenants';
+    const tsdb = tag ? 2400 : ten * 144;
+    const catchR = smp ? 100 : 2;
+    el('s1-k1').textContent = tsdb.toLocaleString() + ' TS'; el('s1-k2').textContent = catchR + '% Real Faults'; el('s1-k3').textContent = '2.5% Disk'; el('s1-k4').textContent = tag && smp ? 'OTEL PRODUCTION' : 'TSDB / BLIND RISK!';
+    el('s1-say').textContent = (tag ? 'Low-cardinality metric hygiene holds TSDB safely at 2,400 series; ' : 'Leaking ' + ten + ' tenant labels explodes TSDB cleanly to ' + tsdb.toLocaleString() + ' series (OOM risk)! ') + (smp ? 'Tail sampling archives 100% faults!' : 'Uniform 2% head sampling drops 98% bugs!');
+    const pad = 34;
+    const c1 = prep('s1-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Tenants Active', 'Metric Series Count');
+    c1.ctx.strokeStyle = tag ? K.sec : K.acc; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    c1.ctx.moveTo(pad, c1.h - pad - 0.04 * ph); c1.ctx.lineTo(pad + pw, c1.h - pad - (tag ? 0.04 : 0.95) * ph); c1.ctx.stroke();
+    const c2 = prep('s1-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Sampling Policy', 'Fault Traces Kept %');
+    [['Uniform Head 2%', 2, K.acc], ['Tail-Based Capture', catchR, smp ? K.sec : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = Math.max(4, (v / 105) * ph2);
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v + '%', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS2() {
+    const slo = +el('s2-slo').value / 100, brn = +el('s2-brn').value, shrt = +el('s2-shrt').value;
+    el('s2-slo-o').value = (slo * 100).toFixed(2) + '%'; el('s2-brn-o').value = brn.toFixed(1) + 'x'; el('s2-shrt-o').value = shrt ? 'Paired 5m Active' : 'Flap / Recovered';
+    const bgt = 43200 * (1 - slo), pct1h = (1 / (720 / brn)) * 100, exh = 720 / brn;
+    const act = brn >= 14.4 && shrt ? 'PAGE IMMEDIATE!' : (brn >= 6.0 && shrt ? 'Urgent Ticket' : (shrt ? 'Watch Quiet' : 'Auto Silenced!'));
+    el('s2-k1').textContent = bgt.toFixed(1) + ' min'; el('s2-k2').textContent = pct1h.toFixed(2) + '%'; el('s2-k3').textContent = exh.toFixed(1) + ' hrs'; el('s2-k4').textContent = act;
+    el('s2-say').textContent = (slo * 100).toFixed(2) + '% SLO holds ' + bgt.toFixed(1) + 'm budget; ' + brn.toFixed(1) + 'x burn drains ' + pct1h.toFixed(2) + '% per hour (exhausting total runway cleanly in ' + exh.toFixed(1) + 'h -> ' + act + ').';
+    const pad = 34;
+    const c1 = prep('s2-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Elapsed Crisis Hours (0..72h)', 'Budget Left %');
+    c1.ctx.strokeStyle = brn >= 10 ? K.acc : K.sec; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let hr = 0; hr <= 72; hr += 4) { const rem = Math.max(0, 100 - hr * pct1h), x = pad + (hr / 72) * pw, y = c1.h - pad - (rem / 105) * ph; hr === 0 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    const c2 = prep('s2-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Burn Tier', '1h Consume %');
+    [['1x Nominal (0.14%)', 0.14, K.sec], ['6x Ticket (0.83%)', 0.83, K.warn], ['14.4x Page (2.0%)', 2.0, K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 5.2, x = pad + 20 + idx * (pw2 / 3.2), bh = (v / 2.4) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 8.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm, x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS3() {
+    const tok = +el('s3-tok').value, tbt = +el('s3-tbt').value, shd = +el('s3-shd').value;
+    el('s3-tok-o').value = tok + ' tok'; el('s3-tbt-o').value = tbt + ' ms/tok'; el('s3-shd-o').value = shd + ' shards';
+    const ttft = 180, dec = (tok - 1) * tbt, e2e = ttft + dec;
+    const shr = ((dec / e2e) * 100).toFixed(0), p99r = (1 - Math.pow(0.99, shd)) * 100;
+    el('s3-k1').textContent = e2e.toFixed(0) + ' ms'; el('s3-k2').textContent = shr + '% Decode'; el('s3-k3').textContent = p99r.toFixed(1) + '% Tail Hit'; el('s3-k4').textContent = tbt <= 35 ? 'Smooth SSE UX' : 'Slow Reading!';
+    el('s3-say').textContent = tok + ' tokens @ ' + tbt + 'ms TBT yields ' + e2e + 'ms E2E (' + shr + '% decode weight!); querying ' + shd + ' parallel shards hits P99 tail on ' + p99r.toFixed(1) + '% of hits cleanly!';
+    const pad = 34;
+    const c1 = prep('s3-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Span Phase', 'Duration ms');
+    [['TTFT 180ms', 180, K.pri], ['Decode ' + dec + 'ms', dec, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = Math.min(1, v / Math.max(500, dec * 1.15)) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm, x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s3-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Fanout Shards K', 'Straggler Risk %');
+    c2.ctx.strokeStyle = K.acc; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let xk = 1; xk <= 32; xk += 2) { const r = (1 - Math.pow(0.99, xk)) * 100, x = pad + ((xk - 1) / 31) * pw2, y = c2.h - pad - (r / 32) * ph2; xk === 1 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS4() {
+    const brk = +el('s4-brk').value, wrm = +el('s4-wrm').value, bkt = +el('s4-bkt').value;
+    el('s4-brk-o').value = brk ? 'OPEN Failover Ready' : 'Blocking Hang'; el('s4-wrm-o').value = wrm ? '1% Shadow Warm' : 'Unprobed Cold'; el('s4-bkt-o').value = bkt ? 'Per-Tenant TPM' : 'Shared Uncapped';
+    el('s4-k1').textContent = brk && wrm ? '0.2 ms Failover' : (brk ? 'Key Rot Risk!' : 'HARD OUTAGE!');
+    el('s4-k2').textContent = wrm ? '100% Verified' : 'Cold Auth Trap';
+    el('s4-k3').textContent = bkt ? 'Protected Clean' : 'Noisy Neighbor!';
+    el('s4-k4').textContent = brk ? 'Sockets Free' : 'Thread Starved';
+    el('s4-say').textContent = (brk ? 'Circuit breaker trips past dead providers cleanly in 0.2ms ' : 'Hung upstream threads starve gateway worker pools! ') + (wrm ? 'into 1%-warmed verified backups cleanly.' : 'while unprobed backups risk expired keys!');
+    const pad = 34;
+    const c1 = prep('s4-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Vendor Outage Policy', 'Availability %');
+    [['Single Hung Vendor', 12, K.acc], ['Circuit + Warmup', brk && wrm ? 99 : (brk ? 64 : 18), brk && wrm ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = (v / 105) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v + '%', x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s4-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Tenant Pool', 'Neighbor P99 ms');
+    [['Healthy Peer (Uncapped)', bkt ? 45 : 920, bkt ? K.sec : K.acc], ['Abusive Scraper', bkt ? 429 : 880, K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = (v / 980) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 8.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm, x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS5() {
+    const jit = +el('s5-jit').value, lyr = +el('s5-lyr').value, idp = +el('s5-idp').value;
+    el('s5-jit-o').value = jit ? 'Full Jitter + Cap' : 'Fixed Sync Backoff'; el('s5-lyr-o').value = lyr + ' Hop Layers'; el('s5-idp-o').value = idp ? 'SHA Key Locked' : 'Unsafe Dup Runs';
+    const amp = Math.pow(3, lyr), peak = jit ? amp * 0.35 : amp * 1.0;
+    el('s5-k1').textContent = amp + 'x QPS Blast!'; el('s5-k2').textContent = peak.toFixed(1) + 'x Spike'; el('s5-k3').textContent = idp ? '0% Double-Fire' : 'HIGH DUP CHARGE!'; el('s5-k4').textContent = lyr === 1 && jit ? 'CLEAN DISSIPATE' : 'HERD COLLAPSE!';
+    el('s5-say').textContent = lyr + ' stacked retry layers amplify outages ' + amp + 'x! ' + (jit ? 'Full jitter smoothes surge waves safely while ' : 'Unjittered fixed backoff re-crashes servers! ') + (idp ? 'idempotency keys lock single billing runs.' : 'raw retries risk duplicate billing!');
+    const pad = 34;
+    const c1 = prep('s5-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Recovery Seconds', 'Client Flood QPS');
+    c1.ctx.strokeStyle = jit ? K.sec : K.acc; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let t = 0; t <= 24; t++) { const q = jit ? 0.35 * Math.exp(-t * 0.14) : Math.abs(Math.sin(t * 0.9)) * 0.95, x = pad + (t / 24) * pw, y = c1.h - pad - q * ph; t === 0 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    const c2 = prep('s5-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Nested Retry Tiers', 'QPS Mult Log');
+    [['1 Tier (3x)', 3, K.sec], ['2 Tiers (9x)', 9, K.warn], ['3+ Tiers (' + amp + 'x)', amp, K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 5.2, x = pad + 20 + idx * (pw2 / 3.2), bh = Math.min(1, v / Math.max(28, amp * 1.1)) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 8.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm, x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS6() {
+    const mo = +el('s6-mo').value, flt = +el('s6-flt').value, grc = +el('s6-grc').value;
+    el('s6-mo-o').value = mo + ' months ago'; el('s6-flt-o').value = ['Redis Timeout', 'Vector Delay 3s', 'GPU Pod Kill'][flt]; el('s6-grc-o').value = grc ? 'Tested Fallback' : 'Unverified Untested';
+    const rel = Math.exp(-mo * 0.12) * (grc ? 100 : 45);
+    el('s6-k1').textContent = rel.toFixed(0) + '% Healthy'; el('s6-k2').textContent = rel > 75 ? 'Graceful 99%' : 'CRASH RISK!'; el('s6-k3').textContent = grc ? '2.5 min Trace' : '38 min Hunt'; el('s6-k4').textContent = mo <= 2 && grc ? 'CHAOS READY' : 'FALLBACK ROT!';
+    el('s6-say').textContent = 'After ' + mo + ' untested months, fallback integrity decays cleanly down to ' + rel.toFixed(0) + '% under injected ' + ['Redis', 'VectorDB', 'GPU'][flt] + ' drops!';
+    const pad = 34;
+    const c1 = prep('s6-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Untested Months', 'Working Failover %');
+    c1.ctx.strokeStyle = K.acc; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let m = 0; m <= 12; m++) { const v = Math.exp(-m * 0.12) * 100, x = pad + (m / 12) * pw, y = c1.h - pad - (v / 105) * ph; m === 0 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    c1.ctx.fillStyle = K.sec; c1.ctx.beginPath(); c1.ctx.arc(pad + (mo / 12) * pw, c1.h - pad - (rel / 105) * ph, 5.5, 0, Math.PI * 2); c1.ctx.fill();
+    const c2 = prep('s6-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Chaos Fault Policy', 'Survived %');
+    [['Blind Fallback', 42, K.acc], ['Chaos Drilled', rel, rel > 75 ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = (v / 105) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(0) + '%', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS7() {
+    const trc = +el('s7-trc').value, cap = +el('s7-cap').value, qps = +el('s7-qps').value;
+    el('s7-trc-o').value = trc + '% length stops'; el('s7-cap-o').value = cap ? 'Spend + Turn Cap' : 'Uncapped Runaway'; el('s7-qps-o').value = qps + ' req/m';
+    const mult = 1 + (trc / 100) * 6.5, spend = (qps * 0.04 * mult) * (cap ? Math.min(1.5, mult) / mult : 1);
+    el('s7-k1').textContent = '$' + spend.toFixed(0) + '/hr'; el('s7-k2').textContent = trc <= 10 ? 'Clean EOS Stop' : 'BROKEN EOS!'; el('s7-k3').textContent = cap ? 'Capped at 10 Turns' : 'INFINITE BURN!'; el('s7-k4').textContent = trc > 15 ? 'TEMPLATE BUG!' : 'Healthy Span';
+    el('s7-say').textContent = trc + '% length-cap truncation inflates generation compute ' + mult.toFixed(1) + 'x! ' + (cap ? 'Loop+Spend circuit caps burn smoothly at $' + spend.toFixed(0) + '/hr.' : 'Uncapped runaway explodes spend cleanly!');
+    const pad = 34;
+    const c1 = prep('s7-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Anomaly Duration Min', 'Hourly Spend $');
+    c1.ctx.strokeStyle = cap ? K.sec : K.acc; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let t = 0; t <= 60; t += 4) { const s = (t > 12) ? (cap ? 1.5 : 1 + trc * 0.08) : 1.0, x = pad + (t / 60) * pw, y = c1.h - pad - Math.min(1, s / 7.5) * ph; t === 0 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    const c2 = prep('s7-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Finish Reason', 'Share %');
+    [['Normal EOS', 100 - trc, K.sec], ['Length Cap', trc, trc > 15 ? K.acc : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = (v / 105) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v + '%', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS8() {
+    const pm = +el('s8-pm').value, cas = +el('s8-cas').value, qtr = +el('s8-qtr').value;
+    el('s8-pm-o').value = pm + '% 3-Guard fix'; el('s8-cas-o').value = cas ? 'Auto Burn+CAS' : 'Manual Pager'; el('s8-qtr-o').value = 'Q' + qtr;
+    const mttr = cas ? 3.5 : 34.0, rpt = Math.max(2, 68 * Math.exp(-(pm / 100) * qtr * 0.65));
+    const tests = Math.round(qtr * pm * 0.45);
+    el('s8-k1').textContent = mttr.toFixed(1) + ' min'; el('s8-k2').textContent = rpt.toFixed(0) + '% Repeat'; el('s8-k3').textContent = '+' + tests + ' Auto Gates'; el('s8-k4').textContent = cas && pm >= 80 ? 'WORLD-CLASS SRE' : 'FIREFIGHTING!';
+    el('s8-say').textContent = 'At ' + pm + '% blameless 3-Guard conversion over ' + qtr + ' quarters, repeat outages drop steeply to ' + rpt.toFixed(0) + '% while ' + (cas ? 'Auto CAS recovers bad drops inside 3.5m!' : 'manual triage drags out 34m!');
+    const pad = 34;
+    const c1 = prep('s8-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Quarter Number (1..8)', 'Repeat Bugs %');
+    c1.ctx.strokeStyle = pm >= 60 ? K.sec : K.acc; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let q = 1; q <= 8; q++) { const rv = Math.max(2, 68 * Math.exp(-(pm / 100) * q * 0.65)), x = pad + ((q - 1) / 7) * pw, y = c1.h - pad - (rv / 75) * ph; q === 1 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    const c2 = prep('s8-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Ops Culture', 'Severity MTTR (m)');
+    [['Manual Pager Firefight', 34, K.acc], ['Auto Burn + CAS', mttr, cas ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = (v / 38) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(1) + 'm', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updProj() {
+    const slo = +el('p-slo').value / 100, brn = +el('p-brn').value, tok = +el('p-tok').value;
+    el('p-slo-o').value = (slo * 100).toFixed(2) + '%'; el('p-brn-o').value = brn.toFixed(1) + 'x'; el('p-tok-o').value = tok + ' tok';
+    const bgt = 43200 * (1 - slo), pct1h = (1 / (720 / brn)) * 100;
+    const e2e = 180 + (tok - 1) * 18;
+    const tier = brn >= 14.4 ? 'PAGE (14.4x+)' : (brn >= 6.0 ? 'TICKET (6x+)' : 'SAFE BURN');
+    el('p-k1').textContent = bgt.toFixed(1) + ' m'; el('p-k2').textContent = pct1h.toFixed(1) + '%'; el('p-k3').textContent = e2e.toFixed(0) + ' ms'; el('p-k4').textContent = tier;
+    el('p-say').textContent = 'SLO Budget=' + bgt.toFixed(1) + 'm | ' + brn.toFixed(1) + 'x 1h Burn=' + pct1h.toFixed(1) + '% | ' + tok + '-Tok LLM E2E=' + e2e.toFixed(0) + 'ms -> ' + tier + '.';
+    const pad = 34;
+    const p1 = prep('p-cv1'); p1.ctx.clearRect(0, 0, p1.w, p1.h);
+    const pw = p1.w - 2 * pad, ph = p1.h - 2 * pad; drawAxes(p1.ctx, p1.w, p1.h, pad, 'Crisis Hours', 'Budget Left %');
+    p1.ctx.strokeStyle = brn >= 14.4 ? K.acc : K.sec; p1.ctx.lineWidth = 2.2; p1.ctx.beginPath();
+    for (let hr = 0; hr <= 72; hr += 4) { const rem = Math.max(0, 100 - hr * pct1h), x = pad + (hr / 72) * pw, y = p1.h - pad - (rem / 105) * ph; hr === 0 ? p1.ctx.moveTo(x, y) : p1.ctx.lineTo(x, y); }
+    p1.ctx.stroke();
+    const p2 = prep('p-cv2'); p2.ctx.clearRect(0, 0, p2.w, p2.h);
+    const pw2 = p2.w - 2 * pad, ph2 = p2.h - 2 * pad; drawAxes(p2.ctx, p2.w, p2.h, pad, 'LLM Waterfall', 'Latency ms');
+    [['TTFT', 180, K.pri], ['Decode (' + (tok - 1) + '*18)', (tok - 1) * 18, K.sec], ['Total E2E', e2e, K.dark]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 5.2, x = pad + 20 + idx * (pw2 / 3.2), bh = Math.min(1, v / Math.max(2500, e2e * 1.1)) * ph2;
+      p2.ctx.fillStyle = col; p2.ctx.fillRect(x, p2.h - pad - bh, bw, bh);
+      p2.ctx.fillStyle = K.dark; p2.ctx.font = 'bold 8.5px Inter,sans-serif'; p2.ctx.textAlign = 'center'; p2.ctx.fillText(nm, x + bw / 2, p2.h - pad - bh - 5);
+    });
+    const p3 = prep('p-cv3'); p3.ctx.clearRect(0, 0, p3.w, p3.h);
+    const pw3 = p3.w - 2 * pad, ph3 = p3.h - 2 * pad; drawAxes(p3.ctx, p3.w, p3.h, pad, 'Burn Mult (1..24)', '1h Burn %');
+    p3.ctx.strokeStyle = K.pri; p3.ctx.lineWidth = 2.2; p3.ctx.beginPath();
+    p3.ctx.moveTo(pad, p3.h - pad); p3.ctx.lineTo(pad + pw3, p3.h - pad - ((24 / 720 * 100) / 3.6) * ph3); p3.ctx.stroke();
+    p3.ctx.fillStyle = brn >= 14.4 ? K.acc : K.sec; p3.ctx.beginPath(); p3.ctx.arc(pad + ((brn - 1) / 23) * pw3, p3.h - pad - Math.min(1, pct1h / 3.6) * ph3, 5.5, 0, Math.PI * 2); p3.ctx.fill();
+  }
+
+  [
+    [['s1-tag','s1-smp','s1-ten'], updS1], [['s2-slo','s2-brn','s2-shrt'], updS2], [['s3-tok','s3-tbt','s3-shd'], updS3],
+    [['s4-brk','s4-wrm','s4-bkt'], updS4], [['s5-jit','s5-lyr','s5-idp'], updS5], [['s6-mo','s6-flt','s6-grc'], updS6],
+    [['s7-trc','s7-cap','s7-qps'], updS7], [['s8-pm','s8-cas','s8-qtr'], updS8], [['p-slo','p-brn','p-tok'], updProj]
+  ].forEach(([ids, fn]) => ids.forEach(i => el(i).addEventListener('input', fn)));
+
+  el('p-run').addEventListener('click', updProj);
+  el('p-def').addEventListener('click', () => { el('p-slo').value = 99.90; el('p-brn').value = 14.4; el('p-tok').value = 120; updProj(); });
+
+  function drawAll() {
+    renderHero(heroSeg.value);
+    updS1(); updS2(); updS3(); updS4(); updS5(); updS6(); updS7(); updS8(); updProj();
+  }
+
+
+  $('#copy-py').addEventListener('click', () => { try { navigator.clipboard?.writeText($('#py-code').textContent)?.catch(() => {}); } catch {} });
+  const secs = [...document.querySelectorAll('section.chap')];
+  const obs = new IntersectionObserver(es => {
+    for (const e of es) if (e.isIntersecting) {
+      const id = e.target.id;
+      $$('#navlinks a, .lx a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + id));
+    }
+  }, { rootMargin: '-45% 0px -45% 0px' });
+  secs.forEach(s => obs.observe(s));
+  window.addEventListener('scroll', () => {
+    const h = document.documentElement.scrollHeight - window.innerHeight;
+    $('#progress').style.width = (h > 0 ? Math.min(100, (window.scrollY / h) * 100) : 0) + '%';
+  }, { passive: true });
+  window.addEventListener('resize', drawAll);
+  drawAll();
+})();
+</script>
+</body>
+</html>
