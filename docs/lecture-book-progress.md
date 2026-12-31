@@ -434,10 +434,10 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 
 | Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
 |---|---|---|---|---|---|---|---|
-| 26.1 | Data-Centric AI, Label Quality and Learning with Noisy Labels | data-centric-noisy-labels | pending | pending | pending | pending | planned |
-| 26.2 | Active Learning and Weak Supervision | active-learning-weak-supervision | pending | pending | pending | pending | planned |
-| 26.3 | Imbalanced Learning, Long-Tail Distributions and Rare Events | imbalanced-long-tail-learning | pending | pending | pending | pending | planned |
-| 26.4 | Semi-Supervised and Positive-Unlabelled Learning | semi-supervised-pu-learning | pending | pending | pending | pending | planned |
+| 26.1 | Data-Centric AI, Label Quality and Learning with Noisy Labels | data-centric-noisy-labels | done | `141KB, 8550w, 20cv, 24eq, 9how` | OK | desktop+mobile clean | indexed (branch) |
+| 26.2 | Active Learning and Weak Supervision | active-learning-weak-supervision | done | `139KB, 8517w, 20cv, 24eq, 9how` | OK | desktop+mobile clean | indexed (branch) |
+| 26.3 | Imbalanced Learning, Long-Tail Distributions and Rare Events | imbalanced-long-tail-learning | done | `139KB, 8561w, 20cv, 24eq, 9how` | OK | desktop+mobile clean | indexed (branch) |
+| 26.4 | Semi-Supervised and Positive-Unlabelled Learning | semi-supervised-pu-learning | done | `142KB, 8621w, 20cv, 24eq, 9how` | OK | desktop+mobile clean | indexed (branch) |
 | 26.5 | Continual and Lifelong Learning | continual-lifelong-learning | pending | pending | pending | pending | planned |
 | 26.6 | Meta-Learning and Few-Shot Adaptation | meta-learning-few-shot | pending | pending | pending | pending | planned |
 | 26.7 | Domain Generalisation, Distribution Shift and Test-Time Adaptation | domain-generalisation-tta | pending | pending | pending | pending | planned |
