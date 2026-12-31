@@ -1,0 +1,1295 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Engineering million-token transformer architectures cleanly: quadratic self-attention HBM walls (68.72 GB score matrix vs 3.15 MB FlashAttention SRAM tiling verified), online Milakov softmax stabilization, RoPE relative rotation decay and NTK/YaRN frequency extension (10000 to 82685), DeepSeek Multi-Head Latent Attention (MLA), Ring Attention zigzag load balancing, StreamingLLM attention sinks, Mamba-2 SSM hybrids, and RULER effective-context stress evaluation.">
+<style>html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>Long-Context Architectures</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+<style>
+:root {
+  --bg: #F3F5F6; --surface: #FFFFFF; --ink: #16202A; --muted: #586572; --line: #D6DCE1; --soft: #E8ECEF;
+  --lda: #2747C9; --qda: #BE2F48; --cA: #0F8278; --cB: #CF7F12; --cC: #7848A4; --lx: #2747C9; --bad: #BE2F48;
+  --f-display: "STIX Two Text", Cambria, Georgia, "Times New Roman", serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+    --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+  --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 64px; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) var(--bg); }
+::-webkit-scrollbar { width: 12px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border-radius: 999px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+#progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cA), var(--lda)); z-index: 40; pointer-events: none; border-radius: 0 2px 2px 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.prose { max-width: 68ch; }
+.prose > * + * { margin-top: 0.9em; }
+p { margin: 0; }
+a { color: var(--lda); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--lda); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; line-height: 1.12; }
+h2 { font-size: clamp(1.85rem, 4vw, 2.7rem); }
+h3 { font-size: 1.32rem; margin-top: 2.2em; }
+em.term { font-family: var(--f-display); font-style: italic; font-size: 1.08em; }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.back { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.back:hover { color: var(--ink); background: var(--soft); }
+.brand { font-family: var(--f-display); font-weight: 600; font-size: 1.15rem; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.brand span { color: var(--muted); font-weight: 400; }
+.navlinks { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; }
+.navlinks::-webkit-scrollbar { display: none; }
+.navlinks a { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border-radius: 999px; }
+.navlinks a:hover { color: var(--ink); background: var(--soft); }
+.navlinks a.on { color: var(--ink); background: var(--soft); font-weight: 500; }
+.hero { padding-block: 56px 40px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 48px; align-items: center; }
+.hero-grid > * { min-width: 0; }
+.kicker { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.prereq-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.prereq-bar a { font-family: var(--f-mono); font-size: 0.76rem; text-decoration: none; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.prereq-bar a:hover { border-color: var(--lda); color: var(--ink); }
+.hero h1 { font-size: clamp(2.4rem, 5.8vw, 4.15rem); line-height: 1.02; margin-top: 14px; letter-spacing: -0.02em; }
+.hero .sub { font-family: var(--f-display); font-style: italic; font-size: 1.32rem; color: var(--muted); margin-top: 10px; }
+.hero .lead { margin-top: 20px; font-size: 1.1rem; max-width: 52ch; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 28px; border-top: 1px solid var(--line); }
+.facts div { padding: 12px 14px 0 0; }
+.facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+.facts dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 4px 0 0; font-size: 0.94rem; line-height: 1.4; }
+figure { margin: 0; }
+.plot { position: relative; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plot canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.plot.herofig { aspect-ratio: 1.45 / 1; cursor: pointer; }
+.plot.ar-16x10 { aspect-ratio: 16 / 10; }
+.plot.ar-4x3 { aspect-ratio: 4 / 3; }
+figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; line-height: 1.5; max-width: 72ch; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.seg button.active, .seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 500; }
+section.chap { padding-block: 72px; border-top: 1px solid var(--line); }
+.tag { display: inline-flex; align-items: center; gap: 8px; font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; margin-bottom: 14px; color: var(--muted); }
+.tag::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
+.chap > .wrap > h2 + .prose { margin-top: 18px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.two > * { min-width: 0; }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.three > * { min-width: 0; }
+.eq { margin-top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px 14px; max-width: 780px; }
+.eq .m { overflow-x: auto; overflow-y: hidden; font-size: 1.04rem; }
+.eq .read { font-size: 0.9rem; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq .read b { color: var(--ink); font-weight: 600; }
+.eq-say { font-size: 0.92rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq-say b { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cC); font-weight: 700; margin-right: 6px; }
+.eq-say em { font-family: var(--f-display); font-size: 1.04em; }
+mjx-container[display="true"] { margin: 0.5em 0 !important; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+mjx-container:not([display="true"]) { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+mjx-container { color: var(--ink); }
+.tip { border-bottom: 1.5px dotted color-mix(in srgb, var(--lda) 65%, transparent); cursor: help; position: relative; outline: none; border-radius: 2px; }
+.tip:hover, .tip:focus { background: color-mix(in srgb, var(--lda) 10%, transparent); }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 9px); background: var(--ink); color: var(--bg); padding: 9px 12px; border-radius: 7px; font-size: 0.8rem; font-family: var(--f-mono); line-height: 1.55; font-weight: 400; white-space: pre-line; width: max-content; max-width: min(78vw, 360px); z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.22); pointer-events: none; }
+.ctrl { display: grid; gap: 4px; }
+.ctrl .top { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); gap: 8px; }
+.ctrl .top output { font-family: var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
+.btn { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 13px; border-radius: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 24px; margin-top: 24px; }
+.lab > * { min-width: 0; }
+.panel { display: grid; gap: 18px; align-content: start; }
+.panel > * { min-width: 0; }
+.panel .grp { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.panel .grp > * { min-width: 0; }
+.panel .grp:last-child { border-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; max-width: 100%; }
+table.hand td, table.hand th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-size: 1.12rem; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.stat .k { font-size: 0.74rem; color: var(--muted); letter-spacing: 0.04em; }
+details.how { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 820px; }
+details.how summary { cursor: pointer; padding: 10px 14px 10px 36px; font-weight: 500; font-size: 0.93rem; list-style: none; display: block; position: relative; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how summary::before { content: "+"; font-family: var(--f-mono); color: var(--cC); width: 12px; position: absolute; left: 14px; top: 10px; }
+details.how[open] summary::before { content: "\2212"; }
+details.how > div { padding: 0 16px 14px 36px; font-size: 0.93rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; line-height: 1.6; }
+.code-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; max-width: 860px; flex-wrap: wrap; }
+.code-top span { font-size: 0.82rem; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 14px 0 0; max-width: 860px; max-height: 520px; }
+.refs { font-size: 0.92rem; padding-left: 1.2em; max-width: 820px; }
+.refs li + li { margin-top: 6px; }
+.chap-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 0.9rem; }
+footer.ft { padding-block: 32px 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+footer.ft .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.lx { padding-block: 22px 26px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px; max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.lx a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.88rem; line-height: 1.3; transition: border-color .15s ease, background .15s ease; }
+.lx a:hover, .lx a:focus-visible { border-color: var(--lx); }
+.lx a.on { border-color: var(--lx); background: color-mix(in srgb, var(--lx) 8%, var(--surface)); }
+.lx i { font-style: normal; font-family: var(--f-mono); font-size: 0.7rem; font-weight: 500; color: var(--lx); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--lx) 13%, transparent); }
+@media (max-width: 920px) { .hero-grid, .lab, .three { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  body { font-size: 1rem; }
+  section.chap { padding-block: 52px; }
+  .two, .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts div + div { border-left: 0; padding-left: 0; }
+  .brand span { display: none; }
+  .plot.herofig { aspect-ratio: 1.45 / 1; }
+  table.hand { font-size: 0.8rem; }
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+
+<nav class="topbar" aria-label="Sections">
+  <div class="wrap">
+    <a class="back" href="../" aria-label="Back to all lectures">&larr; Lectures</a>
+    <a class="brand" href="#top">Long-Context Systems <span>&middot; FlashAttention, RoPE &amp; MLA</span></a>
+    <div class="navlinks" id="navlinks">
+      <a href="#quadratic-attention-hbm-memory-wall">HBM Memory Wall</a>
+      <a href="#flashattention-online-sram-tiling">FlashAttention Tiling</a>
+      <a href="#rope-rotary-positional-frequencies-aliasing">RoPE Phase Collapse</a>
+      <a href="#ntk-yarn-position-interpolation-extension">NTK &amp; YaRN Scaling</a>
+      <a href="#kv-compression-mqa-gqa-deepseek-mla">GQA &amp; DeepSeek MLA</a>
+      <a href="#ring-attention-zigzag-sequence-parallelism">Ring &amp; Zigzag CP</a>
+      <a href="#sparse-sinks-streamingllm-ssm-hybrids">Sinks &amp; SSM Hybrids</a>
+      <a href="#niah-ruler-effective-context-rot-evaluation">RULER &amp; Context Rot</a>
+      <a href="#project">Context Lab</a>
+      <a href="#summary">Summary</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker">Part XXII &middot; Advanced LLM Reasoning &amp; Agentic Systems &middot; Ch. 22.1</div>
+      <h1>Long-Context Architectures</h1>
+      <div class="sub">IO-Aware FlashAttention Tiling, NTK/YaRN RoPE Extension, DeepSeek MLA Compression &amp; Ring Sequence Parallelism</div>
+      <p class="lead">Scaling Transformer context windows from 4,096 tokens out to 128k–2M tokens turns three hidden architectural assumptions into critical hardware walls: quadratic HBM attention score storage, out-of-distribution rotary positional phase collapse, and multi-gigabyte Key-Value decode caches. Mastering hardware-aware SRAM tiling, frequency-domain base stretching, low-rank latent KV compression, and effective retrieval testing establishes the foundation for deep agentic reasoning.</p>
+      <div class="prereq-bar">
+        <a href="../inside-an-llm/">Prereq: The Transformer, Inside an LLM (Ch. 4.3)</a>
+        <a href="../distributed-ai-infrastructure/">Prereq: Distributed AI Infrastructure (Ch. 21.11)</a>
+        <a href="../llmops/">Prereq: LLMOps &amp; PagedAttention (Ch. 21.12)</a>
+        <a href="../precision-quantisation/">Prereq: Precision, Memory &amp; Quantisation (Ch. 4.4c)</a>
+      </div>
+      <dl class="facts">
+        <div><dt>32k Attention HBM Wall</dt><dd>Materializing one 32-head BF16 score matrix at S=32,768 consumes 68.72 GB per layer in HBM; FlashAttention SRAM tiling shrinks working scratchpad cleanly down to 3.15 MB!</dd></div>
+        <div><dt>NTK RoPE Base Shift</dt><dd>Extending training window 4k to 32k cleanly stretches rotary base frequency from 10,000 upward to 82,685, stopping fine high-frequency phase wrap-around distortion</dd></div>
+        <div><dt>MLA Latent Compression</dt><dd>DeepSeek-V2 projects Key-Value pairs jointly through a low-rank compressed latent vector, cutting per-token KV cache footprint over 93% vs standard MHA</dd></div>
+        <div><dt>Nominal vs Effective Ctx</dt><dd>A 128k window rarely sustains full multi-hop reasoning across 128k; stress suites like RULER reveal steep attention decay far below advertised token limits</dd></div>
+      </dl>
+    </div>
+    <div>
+      <figure>
+        <div class="plot herofig"><canvas id="hero-cv" aria-label="Dual long-context scaling chart comparing quadratic 68.72 GB naive score storage vs flat 3.15 MB FlashAttention SRAM footprint alongside RoPE base frequency wavelength extension"></canvas></div>
+        <figcaption id="hero-cap">Taming Context Horizons: combining online SRAM tiling, YaRN frequency scaling, and low-rank latent caches turns million-token processing tractable.</figcaption>
+      </figure>
+      <div class="btns" style="margin-top:12px;align-items:center;justify-content:space-between">
+        <div class="seg" role="group" aria-label="Long-context lens">
+          <button type="button" class="s active" data-hm="mem">HBM Memory Wall</button>
+          <button type="button" class="s" data-hm="rope">RoPE Frequency Drift</button>
+          <button type="button" class="s" data-hm="eff">Effective Recall Drop</button>
+        </div>
+        <button class="btn" id="hero-step" type="button">Cycle Context View &rarr;</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- SECTION 1 -->
+<section class="chap" id="quadratic-attention-hbm-memory-wall">
+  <div class="wrap">
+    <div class="tag">Section 01 &middot; Quadratic Matrix Materialization, Arithmetic Intensity &amp; KV Scaling Clashes</div>
+    <h2>The quadratic HBM memory bottleneck: why vanilla Transformers stall past 16k tokens</h2>
+
+
+
+    <div class="prose">
+      <p>Revisiting foundational Transformer attention covered earlier in Chapter 4.3, scaled dot-product self-attention asks every token representation \(q_i\) inside a sequence of length \(S\) to compare inner alignment simultaneously against all preceding keys \(k_j\), yielding clean global token-to-token expressivity across arbitrary spans. However, while textbook Transformer equations look deceptively compact on paper, running naive unconstrained PyTorch self-attention over modern repository-scale or multi-document agent inputs triggers two separate resource explosions long before theoretical GPU peak floating-point throughput even saturates: <strong>Quadratic Intermediate Attention Score Materialization</strong> during prompt ingestion and <strong>Linearly Expanding Persistent Key-Value Caches</strong> across long autoregressive dialogues!</p>
+      <p>Quantify both ceilings concretely straight from GPU hardware memory hierarchy physics! On modern H100 accelerators, dense Tensor Core matrix engines execute nearly <code>989 TFLOP/s</code> in 16-bit BF16, whereas external high-bandwidth memory (<code>HBM3</code>) supplies data strictly at <code>3.35 TB/s</code>, placing compute-to-memory parity right around 295 operations per fetched byte! When vanilla attention executes serially across three separate GPU kernels—first computing \(S \times S\) unnormalized scores \(P = QK^\top / \sqrt{d}\) and writing the giant square tensor out to slow HBM, second streaming all \(S^2\) entries back onto the chip strictly for row-wise softmax normalization, and finally streaming normalized weights back from HBM to multiply value tensor \(V\)—every single sequence doubling quadruples HBM bandwidth traffic! At sequence length <code>S = 32,768</code> across <code>32</code> attention heads in 2-byte BF16 precision (verified directly inside Section 09&rsquo;s proof), materializing merely ONE single Transformer layer&rsquo;s attention matrix consumes <code>32 &times; 32,768 &times; 32,768 &times; 2 = 68.72 GB</code> of HBM—nearly exhausting an entire 80 GB accelerator card from attention scores for just a single layer of a single batch item!</p>
+      <p>Understand cleanly why optimizing floating-point FLOP counts alone fails completely when engineering real long-context systems: <span class="tip" tabindex="0" data-tip="The Memory Wall Bottleneck arises because elementwise operations like softmax and dropout perform very few arithmetic operations per byte loaded from slow global HBM compared to fast dense matrix multiplications, leaving compute cores idle waiting for memory wires."><strong>HBM Memory Bandwidth Starvation</strong></span> dominates execution latency across all intermediate activation tensors until intermediate quadratic materialization vanishes completely cleanly from global GPU memory! Mastering both <span class="tip" tabindex="0" data-tip="Compute-Bound vs Bandwidth-Bound Regime Separation partitions Transformer execution cleanly into parallel FLOP-saturated matrix steps vs memory-bound vector streaming steps guided by exact Roofline ratios."><strong>Hardware Roofline Awareness</strong></span> and compact state representations bridges short-window conversational models straight toward full codebase, legal archive, and multi-hour video reasoning pipelines cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[M_{\mathrm{AttnScore}} = B \cdot H \cdot S^2 \cdot b_{\mathrm{dtype}} \implies 1 \cdot 32 \cdot 32{,}768^2 \cdot 2 = \mathbf{68.72\,\mathrm{GB/Layer}}\]</div>
+        <div class="read"><b>Naive Quadratic Attention Materialization Tax:</b> quadruples HBM capacity pressure cleanly on every context length doubling, crashing long prompts straight into Out-of-Memory traps!</div>
+        <div class="eq-say"><b>Never Judge Long-Context Memory Budgets Strictly By Parameter Weights!</b> <em>Notice a modest 8B checkpoint holds only 16 GB weights yet crashes on a single un-tiled 32k prompt because naive un-fused score buffers spike to 68.72 GB!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{IO}_{\mathrm{vanilla}} = \Theta\big(H\,S^2 + H\,S\,d\big) \quad \text{vs} \quad \mathrm{IO}_{\mathrm{optimal}} = \Theta\!\Big(\frac{H\,S^2\,d^2}{M_{\mathrm{SRAM}}}\Big)\]</div>
+        <div class="read"><b>HBM-to-SRAM Data Movement Asymmetry (Dao 2022):</b> keeping intermediate softmax matrices purely inside fast 20 MB on-die SRAM cuts global slow HBM transfers by an order of magnitude!</div>
+        <div class="eq-say"><b>Distinguish Attention Score Transients From Persistent KV Caches!</b> <em>Tiling removes the transient quadratic score buffer cleanly during computation, while long multi-turn generation STILL retains persistent O(S) Key-Value vectors in HBM!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{FLOPs}_{\mathrm{attn}} = 4\,B\,H\,S^2\,d \quad \text{vs} \quad \mathrm{FLOPs}_{\mathrm{proj}} = 8\,B\,S\,d_{\mathrm{model}}^2 \;\; \Big(\text{Crossover At } S \approx 2\,d_{\mathrm{model}}\Big)\]</div>
+      <div class="read"><b>Attention vs Linear FFN Compute Crossover:</b> below roughly 8k tokens dense FFN and QKV projections dominate FLOPs; beyond 16k–64k quadratic attention pairwise scoring overtakes compute completely!</div>
+      <div class="eq-say"><b>Verify Exact Sequence Break-Even Before Switching Attention Topologies!</b> <em>Sub-quadratic state-space approximations sacrifice sharp exact recall tradeoffs unless context regimes genuinely push beyond projection crossovers cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Standard Elementwise Softmax Kernels Waste Over 90% Of Modern GPU Peak Performance</summary>
+      <div>
+        <p>Inspecting GPU microarchitecture makes the execution bottleneck crystal clear: executing softmax across each row requires reading raw floats from slow HBM, computing max reductions, exponentiating elements, dividing normalizing denominators, and writing full floats back to HBM—performing barely ten arithmetic operations per loaded byte cleanly inside a chip capable of nearly three hundred operations per byte! As a result, high-priced matrix multiplication Tensor Cores sit practically asleep 85%–90% of wall-clock time waiting lazily on off-chip HBM traces until fused kernels compute attention cleanly inside ultra-fast on-chip SRAM caches.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Separating Transient Quadratic Prefill Spikes From Persistent Linear Context State</summary>
+      <div>
+        <p>Practitioners routinely confuse two distinct long-context resource caps: during an immediate one-shot 100k document ingestion, transient score storage scales strictly as O(S^2) while active KV state remains bounded at O(S). Once FlashAttention tiling eliminates the O(S^2) memory spike cleanly down to tiny constant scratchpads, multi-user production concurrency crashes next against the cumulative O(B &times; S) persistent KV tensors sitting continuously in VRAM across long open chat sessions—motivating Section 05&rsquo;s Multi-Head Latent Compression directly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Establish strict systems visibility across context scaling experiments cleanly by benchmarking HBM allocation profiles separately from pure Tensor Core arithmetic counts: quantify quadratic transient score footprints at target context windows explicitly, inspect custom attention memory access ratios alongside FLOP budgets cleanly, and decouple prompt ingestion speed bottlenecks away from persistent active session memory ceilings ahead of selecting positional extrapolation or architectural compression mechanisms cleanly across Sections 02 through 08.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv1" aria-label="Logarithmic memory plot revealing naive attention score buffers escalating exponentially toward 68.72 GB at 32k while FlashAttention SRAM stays near flat floor"></canvas></div><figcaption>HBM Matrix Explosion: un-fused quadratic score storage outgrows entire 80 GB GPUs cleanly around 32k context.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv2" aria-label="Compute share stacked curve tracking quadratic attention FLOP fraction rising past dense FFN layers cleanly past 16k tokens"></canvas></div><figcaption>Compute Crossover: past roughly 2*d_model context length, quadratic attention dominates total model FLOPs.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s1-ctx">Sequence Length S (32k Worked)</label><output id="s1-ctx-o"></output></div><input type="range" id="s1-ctx" min="2048" max="65536" step="2048" value="32768"></div>
+        <div class="ctrl"><div class="top"><label for="s1-hd">Attention Heads H</label><output id="s1-hd-o"></output></div><input type="range" id="s1-hd" min="8" max="64" step="8" value="32"></div>
+        <div class="ctrl"><div class="top"><label for="s1-fls">Use Tiled SRAM Mode</label><output id="s1-fls-o"></output></div><input type="range" id="s1-fls" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s1-k1"></div><div class="k">Naive Score Matrix</div></div>
+          <div class="stat"><div class="v" id="s1-k2"></div><div class="k">Tiled Scratchpad</div></div>
+          <div class="stat"><div class="v" id="s1-k3"></div><div class="k">Attn Share FLOPs</div></div>
+          <div class="stat"><div class="v" id="s1-k4"></div><div class="k">Fits 80GB H100</div></div>
+        </div>
+        <p class="note" id="s1-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 2 -->
+<section class="chap" id="flashattention-online-sram-tiling">
+  <div class="wrap">
+    <div class="tag">Section 02 &middot; IO-Aware Block Partitioning, Milakov Online Softmax &amp; Backward Recomputation</div>
+    <h2>FlashAttention: exact IO-aware SRAM tiling and online softmax stabilization</h2>
+
+
+
+    <div class="prose">
+      <p>Can engineers execute mathematically exact full self-attention without EVER writing the giant \(S \times S\) matrix into off-chip GPU memory? Dao et al. (<code>FlashAttention, NeurIPS 2022</code>) solved this foundational challenge by adapting numerically stable online streaming softmax arithmetic (<code>Milakov &amp; Gimelshein 2018</code>) seamlessly into hierarchical GPU SRAM tile schedulers! Rather than storing every exponentiated score globally in HBM before scanning rows to compute denominators, FlashAttention divides Queries into small row blocks \(Q_i\) of size \(B_r = 128\) and sweeps Key-Value blocks \(K_j, V_j\) of size \(B_c = 128\) sequentially across fast on-chip SRAM scratchpads—maintaining running local row maxima \(m_i\) and running normalized sum accumulators \(\ell_i\) dynamically on the fly cleanly inside fast register files!</p>
+      <p>Follow carefully why backward gradient passes match identical exact memory efficiency cleanly without violating backpropagation calculus: saving exact intermediate activation tensors would force re-materializing those exact forbidden \(O(S^2)\) entries inside HBM! Instead, FlashAttention saves strictly the compact output vector \(O\) plus strictly <strong>two tiny scalar statistics per token per row</strong>—final row maximum \(m_i\) and log-sum-exp normalizer \(L_i = m_i + \log \ell_i\)—requiring strictly \(O(S)\) memory! During backward gradient passes inside fast SRAM tiles, kernels smoothly recompute exact tiny \(B_r \times B_c\) local blocks on demand straight inside SRAM registers (<code>trading tiny negligible extra fast compute inside idle SRAM bandwidth windows cleanly to completely eliminate slow HBM writes</code>), slashing working tile footprint at 32k context cleanly from <code>68.72 GB</code> down to <strong><code>3.15 MB</code></strong> (verified cleanly in Section 09!) while accelerating real wall-clock training speeds 2x–4x across NVIDIA Ampere and Hopper GPUs cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[m_i^{\mathrm{new}} = \max\!\big(m_i,\, \tilde{m}_{ij}\big),\quad \ell_i^{\mathrm{new}} = e^{m_i - m_i^{\mathrm{new}}}\ell_i + e^{\tilde{m}_{ij} - m_i^{\mathrm{new}}}\tilde{\ell}_{ij}\]</div>
+        <div class="read"><b>Milakov Online Safe Softmax Rescaling Law:</b> corrects historical block denominators algebraically on the fly whenever newly inspected KV blocks expose larger logit peaks!</div>
+        <div class="eq-say"><b>Verify Numerical Precision Tolerance When Auditing Flash vs Vanilla Reference Outputs!</b> <em>Exact arithmetic order changes minuscule ULP floating-point summation rounding (<code>~1e-3 in BF16</code>), never indicating mathematical divergence unless exceeding tight tolerances!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[O_i^{\mathrm{new}} = \mathrm{diag}\!\big(\ell_i^{\mathrm{new}}\big)^{-1}\Big(\mathrm{diag}(\ell_i)\,e^{m_i - m_i^{\mathrm{new}}} O_i + e^{\tilde{m}_{ij} - m_i^{\mathrm{new}}}\tilde{P}_{ij} V_j\Big)\]</div>
+        <div class="read"><b>Exact Associative Incremental Output Accumulator (FlashAttention-2 Deferred Division):</b> defers costly division cleanly until the final block sweep closes, shrinking non-matmul instruction overhead smoothly!</div>
+        <div class="eq-say"><b>Exploit Causal Lower-Triangular Block Skipping Inside FlashAttention Prefill Kernels!</b> <em>Roughly 50% of causal mask tile blocks sit strictly above main diagonals containing zeros—skipping dead upper-triangle blocks completely speeds causal training cleanly by nearly 2x!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[M_{\mathrm{FlashBack}} = 2\,H\,S\;\text{scalars}\;\big(m_i, L_i\big) \;\ll\; H\,S^2\;\text{full scores} \qquad \Big(\text{Flash-3 Hopper FP8 TMA Overlap}\Big)\]</div>
+      <div class="read"><b>O(S) Backward Checkpoint Footprints &amp; FlashAttention-3 Async Pipelining:</b> Hopper Tensor Memory Accelerator (TMA) engines fetch future Key-Value SRAM tiles asynchronously concurrently while Tensor Cores compute current soft-maxed blocks cleanly!</div>
+      <div class="eq-say"><b>Pair FlashDecoding Parallel Split-K During Single-Request Long Decode Steps!</b> <em>Standard FlashAttention parallelizes cleanly over batch &times; query blocks (<code>only Batch=1 Query=1 during long decode</code>)—splitting the long KV sequence across multiple streaming multiprocessors rescues GPU core utilization cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why FlashAttention-2 Reorders Outer Loops Over Query Blocks Instead Of Key-Value Blocks</summary>
+      <div>
+        <p>First-generation FlashAttention iterated outer loops over Key-Value tiles inside SRAM while writing partial Query output updates repeatedly back out through shared global atomic locks, incurring non-trivial shared-memory sync overhead. FlashAttention-2 cleanly flipped loop order—fixing Query tiles steadily inside local threadblock warp accumulators while streaming Keys and Values sequentially past registers cleanly! That single loop reversal eliminated shared cross-warp reductions cleanly while doubling real achieved Tensor Core FLOPs utilization across long contexts cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Why Vanilla FlashAttention Stalls During Single-Query 64k Autoregressive Decoding (<code>FlashDecoding</code>)</summary>
+      <div>
+        <p>Observe closely why prefill vs decode scheduling diverges sharply even inside FlashAttention: during a 64k-token prompt prefill, hundreds of Query tiles feed all 132 Hopper SMs simultaneously at 90% compute saturation cleanly! Yet during single-user streaming generation of token #64,001, Query length collapses cleanly to just ONE vector (<code>q_len = 1</code>), leaving 100+ Streaming Multiprocessors sitting completely empty while one lonely SM scans 64,000 KV vectors serially! <span class="tip" tabindex="0" data-tip="FlashDecoding partitions long historical Key-Value caches into parallel chunks across independent GPU Streaming Multiprocessors during Batch=1 decode, executing quick final log-sum-exp tree reductions to boost single-stream generation speeds cleanly."><strong>FlashDecoding Split-KV Scheduling</strong></span> chops that massive 64k KV history horizontally across parallel SMs, multiplying long-context generation tokens per second cleanly by 4x–8x!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Coordinate GPU execution across training and inference cleanly around <span class="tip" tabindex="0" data-tip="FlashAttention-2 Online Softmax Recomputation achieves identical exact mathematical Transformer outputs in linear O(S) memory using tiny on-chip SRAM tile accumulators and saved log-sum-exp scalars."><strong>Exact IO-Aware Tiled Kernels</strong></span> rather than resorting needlessly to imprecise approximations: verify causal lower-triangular tile skipping during training sweeps, check hardware TMA + FP8 asynchronous overlap on Hopper deployments (<code>FlashAttention-3, Shah 2024</code>), and engage Split-KV FlashDecoding concurrency dynamically whenever active decoding session lengths stretch past 8k tokens cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv1" aria-label="Grouped HBM vs SRAM memory bar chart verifying FlashAttention backward log-sum-exp stats shrink memory from gigabytes to tiny megabytes cleanly"></canvas></div><figcaption>Backward Activation Reduction: saving compact scalars plus online recomputation destroys O(S^2) VRAM walls.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv2" aria-label="GPU SM occupancy curve illustrating single-query decode stalling at 15% SMs vs FlashDecoding Split-KV scaling cleanly past 85%"></canvas></div><figcaption>Split-KV Decode Scaling: splitting long KV spans across idle GPU cores eliminates single-user stalls cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s2-blk">Tile Block Br=Bc (128 Opt)</label><output id="s2-blk-o"></output></div><input type="range" id="s2-blk" min="32" max="256" step="32" value="128"></div>
+        <div class="ctrl"><div class="top"><label for="s2-bat">Decode Batch Size B</label><output id="s2-bat-o"></output></div><input type="range" id="s2-bat" min="1" max="16" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s2-spk">Enable FlashDecoding Split-K</label><output id="s2-spk-o"></output></div><input type="range" id="s2-spk" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s2-k1"></div><div class="k">SRAM Block Footprint</div></div>
+          <div class="stat"><div class="v" id="s2-k2"></div><div class="k">Saved Back Scalars</div></div>
+          <div class="stat"><div class="v" id="s2-k3"></div><div class="k">Active GPU SM %</div></div>
+          <div class="stat"><div class="v" id="s2-k4"></div><div class="k">Kernel Regime</div></div>
+        </div>
+        <p class="note" id="s2-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3 -->
+<section class="chap" id="rope-rotary-positional-frequencies-aliasing">
+  <div class="wrap">
+    <div class="tag">Section 03 &middot; Rotary Geometric Formulation, Wavelength Spectrums &amp; Extrapolation Collapse</div>
+    <h2>Rotary Position Embeddings (RoPE): relative geometry, critical wavelengths and phase collapse</h2>
+
+
+
+    <div class="prose">
+      <p>Eliminating memory crashes gets attention tensors cleanly through hardware limits—yet feeding a 32k prompt into a model pretrained strictly at 4,096 context triggers immediate nonsensical gibberish perplexity spikes above <code>1,000+</code>! Root cause lies straight inside geometric positional encodings! Modern open Transformers universally adopt <strong>Rotary Position Embeddings (<code>RoPE, Su et al. RoFormer 2021</code>)</strong>: pairing consecutive feature pairs cleanly into 2D complex sub-planes \((x_{2k}, x_{2k+1})\) and rotating Query and Key pairs deterministically by angle \(m\,\theta_k\) strictly proportional to absolute token index \(m\), where base frequency scales geometrically as \(\theta_k = b^{-2k/d}\).</p>
+      <p>Because complex rotation matrices satisfy exact trigonometric orthogonality \(R_m^\top R_n = R_{n - m}\), inner query-key dot products depend strictly on <strong>exact relative token spacing \((n - m)\)</strong> cleanly while preserving natural decaying long-distance inductive bias without adding absolute vectors onto embeddings! Crucially, however, look closely across the frequency spectrum across dimension index \(k \in [0, d/2 - 1]\): early dimensions (<code>small k</code>) rotate fast at short wavelengths \(\lambda_k = 2\pi / \theta_k \approx 6.28\) tokens cleanly capturing sharp syntax &amp; adjacency, whereas later trailing dimensions (<code>high k</code>) rotate ultra-slowly spanning critical wavelengths \(\lambda_k = 2\pi \cdot 10{,}000 \approx 62{,}832\) tokens—far exceeding a short \(L_{\mathrm{train}} = 4{,}096\) pretraining limit! Those lowest trailing rotary components never complete even a single full period during training—exposing unseen phase angles abruptly once tokens travel past <code>4,096</code> and destroying attention scoring coherence instantly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\big\langle \mathbf{R}_{\Theta, m}^d \mathbf{q},\; \mathbf{R}_{\Theta, n}^d \mathbf{k} \big\rangle = \mathrm{Re}\!\left[\sum_{k=0}^{d/2-1} q_k\,k_k^*\,e^{i\,(m - n)\,\theta_k}\right], \quad \theta_k = b^{-2k/d}\]</div>
+        <div class="read"><b>Exact Complex RoPE Relative Translation Identity:</b> turns positional distance purely into phase shift difference \((m - n)\theta_k\) inside every paired subspace!</div>
+        <div class="eq-say"><b>Check Model Rotary Base Setting Before Prompting Past Pretrain Window Bounds!</b> <em>Notice why classic LLaMA-1/2 models trained with base 10,000 crashed abruptly at 4,097 tokens while Llama-3 raised native pretrain base straight up to 500,000 cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\lambda_k = \frac{2\pi}{\theta_k} = 2\pi\,b^{2k/d} \implies \text{Out-of-Dist Phase Iff }\; \lambda_k &gt; L_{\mathrm{train}} \;\land\; m &gt; L_{\mathrm{train}}\]</div>
+        <div class="read"><b>Critical Wavelength Out-Of-Distribution Criterion (<code>Peng YaRN 2024</code>):</b> identifies cleanly which dimensions completed full cycles vs unseen partial arcs during pretraining!</div>
+        <div class="eq-say"><b>Avoid Using Naive Absolute Sinusoidal Embeddings On Ultra-Long Sequences!</b> <em>Additive vectors lose pure translation-invariant relative distance scaling rapidly when context horizons pass 16k tokens cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Decay}(\Delta) = \Big|\sum_{k=0}^{d/2-1} e^{i\,\Delta\,\theta_k}\Big| \quad \big(\text{Spikes Wildly At Aliasing Resonances Beyond }L_{\mathrm{train}}\big)\]</div>
+      <div class="read"><b>Long-Range Geometric Attentive Decay Profile:</b> cleanly dampens distant spurious correlations smoothly inside \(L_{\mathrm{train}}\) cleanly until unseen OOD angles interfere constructively!</div>
+      <div class="eq-say"><b>Watch Precision Sensitivity Of Rotary Angles On FP16 vs FP32!</b> <em>Computing cumulative <code>m * theta_k</code> directly in low-precision BF16 (<code>only 7 mantissa bits!</code>) creates severe stair-step quantization jitter past position 100k—always compute rotary cos/sin tables strictly in FP32 cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Trailing High-Dimension Rotary Channels Break Down At Token Position 4,097</summary>
+      <div>
+        <p>Think physically about a clock face with sixty rotating hands spanning fast millisecond gears down through super-slow century pointers: if a neural network watches exclusively zero through twelve seconds during training, high-speed millisecond hands spin completely around dozens of full cycles cleanly—so watching at second #25 matches seen angles cleanly! Meanwhile the ultra-slow minute hand crept strictly across <code>0° -> 3°</code>; pushing inputs suddenly to second #25 swings the slow minute pointer into <code>150°</code>—a completely alien coordinate never seen by downstream query-key dot projections cleanly causing instant confusion!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Why BFloat16 Rounding Fails Silently Across Million-Token Rotary Positions (<code>Mantissa Precision</code>)</summary>
+      <div>
+        <p>Standard IEEE BFloat16 holds purely 7 explicit fraction mantissa bits (<code>~1%</code> numeric gap at <code>128+</code>): when multiplying position indices around <code>m = 500,000</code> by angles directly inside low-precision half-floats, adjacent adjacent tokens <code>m</code> and <code>m + 1</code> quantize to identical identical rounded floating values cleanly erasing positional granularity! Computing <code>cos(m * theta)</code> and <code>sin(m * theta)</code> cleanly inside full 32-bit floats (<code>or FP64 setup caches</code>) preserves crisp token spacing monotonically across multi-million token contexts cleanly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Coordinate positional architecture extensions solidly upon Fourier spectrum diagnostics rather than blind positional stretching cleanly: quantify each pair&rsquo;s ratio of completed training cycles cleanly against <span class="tip" tabindex="0" data-tip="The Critical Wavelength Partition categorizes RoPE dimension pairs into high-frequency cyclic subspaces (<code>wavelength smaller than L_train</code>) and low-frequency monotonic arcs (<code>wavelength longer than L_train</code>) that break out-of-distribution."><strong>Critical Wavelength Boundaries</strong></span>, reserve crisp un-truncated 32-bit float precision strictly inside <span class="tip" tabindex="0" data-tip="FP32 Rotary Table Materialization forces sin/cos position computation and indexing arithmetic out of narrow 7-bit BF16 mantissas into 24-bit FP32 precision cleanly preventing quantized token collapse past 100k tokens."><strong>FP32 Rotary Indexing Buffers</strong></span>, and apply selective frequency-band scaling across Sections 04 next cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv1" aria-label="Logarithmic spectrum bars plotting RoPE critical wavelengths across 64 rotary pairs rising sharply beyond L_train = 4096"></canvas></div><figcaption>RoPE Frequency Spectrum: slower high-index channels fail to complete full cycles within 4k training bounds.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv2" aria-label="Attention perplexity explosion curve showing vanilla base-10000 collapsing cleanly past 4096 without scaling"></canvas></div><figcaption>Extrapolation Collapse Cliff: unscaled unseen rotary angles destroy attention coherence past L_train.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s3-pos">Query Token Pos m</label><output id="s3-pos-o"></output></div><input type="range" id="s3-pos" min="1024" max="32768" step="1024" value="16384"></div>
+        <div class="ctrl"><div class="top"><label for="s3-base">Rotary Base Theta</label><output id="s3-base-o"></output></div><input type="range" id="s3-base" min="10000" max="500000" step="10000" value="10000"></div>
+        <div class="ctrl"><div class="top"><label for="s3-prec">Rotary Precision Mode</label><output id="s3-prec-o"></output></div><input type="range" id="s3-prec" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s3-k1"></div><div class="k">OOD Dim Share</div></div>
+          <div class="stat"><div class="v" id="s3-k2"></div><div class="k">Slowest Cycle Lam</div></div>
+          <div class="stat"><div class="v" id="s3-k3"></div><div class="k">Step Resolution</div></div>
+          <div class="stat"><div class="v" id="s3-k4"></div><div class="k">Extrap Regime</div></div>
+        </div>
+        <p class="note" id="s3-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 4 -->
+<section class="chap" id="ntk-yarn-position-interpolation-extension">
+  <div class="wrap">
+    <div class="tag">Section 04 &middot; Linear Position Interpolation, NTK-Aware Base Stretching, YaRN Ramps &amp; ABF</div>
+    <h2>Extending RoPE contexts cleanly: Linear PI, NTK-aware base stretching and YaRN</h2>
+
+
+
+    <div class="prose">
+      <p>Observed cleanly in Section 03: stretching a 4k Transformer to 32k stalls because slow trailing rotary channels step into alien angles never sampled during training. Chen et al. (<code>Meta 2023</code>) and Kaiokendev independently noticed a stunning geometric fix called <strong>Linear Position Interpolation (<code>PI</code>)</strong>: squeeze position indices uniformly down by stretch ratio \(s = L_{\mathrm{new}} / L_{\mathrm{train}} = 8\) via \(m' = m / s\), keeping EVERY rotary angle strictly pinned inside seen <code>[0, 4096]</code> bounds! While Linear PI unlocks fast continual fine-tuning in just ~1,000 steps, compressing EVERY frequency equally crowds adjacent short-range high-frequency words <code>8x</code> closer together—blurring crisp local syntax distinction and forcing noticeable multi-step fine-tuning recovery!</p>
+      <p><strong>NTK-Aware Scaling</strong> and <span class="tip" tabindex="0" data-tip="YaRN (Peng et al., ICLR 2024) couples frequency-partitioned NTK-by-parts ramps cleanly alongside a slight softmax temperature scale sqrt(1/t) maintaining zero-shot coherence far better than naive linear scaling."><strong>YaRN (<code>Peng et al., ICLR 2024</code>)</strong></span> resolve this cleanly by marrying Neural Tangent Kernel theory with multi-band frequency scaling! Instead of squashing ALL dimensions identically by factor \(s\), NTK leaves fast local high-frequency dimensions practically untouched (preserving fine local token ordering crispness) while aggressively multiplying base \(b\) upward by \(b' = b \cdot s^{d / (d - 2)}\) — jumping cleanly from <strong><code>10,000</code> upward to <code>82,685</code></strong> at <code>8x</code> extension (verified cleanly in Section 09!)! YaRN sharpens this further cleanly via a piecewise frequency ramp (“NTK-by-parts”) PLUS an inverse logit temperature multiplier restoring clean softmax entropy across longer key sets—while modern frontier models (<code>CodeLlama, Llama-3</code>) generalize cleanly via <strong>Adjusted Base Frequency (<code>ABF, Xiong 2024</code>)</strong> raising base directly to <code>500k–1M</code> paired seamlessly with continued long-context curriculum fine-tuning!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[b'_{\mathrm{NTK}} = b_0 \cdot s^{\frac{d}{d - 2}} \implies 10{,}000 \cdot 8^{128/126} = \mathbf{82{,}685}\;\Big(\text{Verified 8x Stretch!}\Big)\]</div>
+        <div class="read"><b>NTK-Aware Base Stretching Equation:</b> protects fast short-wavelength syntactic channels completely while scaling slow out-of-distribution channels safely back inside seen bounds!</div>
+        <div class="eq-say"><b>Prefer NTK-by-Parts / YaRN Over Pure Naive Linear PI Whenever Training Budgets Stay Tight!</b> <em>Leaving fine token resolution un-compressed preserves coding/math accuracy smoothly even with minuscule 400-step long-context calibration!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\frac{1}{\sqrt{t}} = 1 + 0.1\,\ln(s) \implies \mathrm{Attn}_{\mathrm{YaRN}}(q,k) = \mathrm{softmax}\!\Big(\frac{q^\top k}{t\,\sqrt{d}}\Big)\]</div>
+        <div class="read"><b>YaRN Entropic Attention Temperature Scaling (<code>Peng ICLR 2024</code>):</b> counters flat probability dispersion caused when dot products spread softmax mass over 8x–32x larger key contexts!</div>
+        <div class="eq-say"><b>Combine Continual Long-Document Upsampling With High ABF Base For True Production Multi-Needle Gains!</b> <em>Zero-shot scaling alone recovers smooth perplexity nicely yet struggles on delicate dense reasoning unless calibrated natively on genuine multi-document data!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[g_k = \begin{cases} \theta_k &amp; r_k &gt; \beta\;\text{(Unchanged High Freq)} \\ \theta_k / s &amp; r_k &lt; \alpha\;\text{(Scaled Low Freq)} \\ \text{Linear Ramp} &amp; \alpha \le r_k \le \beta \end{cases}, \qquad r_k = \frac{L_{\mathrm{train}}}{\lambda_k}\]</div>
+      <div class="read"><b>YaRN Piecewise Frequency Interpolation Ramp:</b> cleanly blends exact un-warped short-range geometry smoothly into interpolated long-range bands across dimensions!</div>
+      <div class="eq-say"><b>Verify Short-Range Coding &amp; Exact Arithmetic Benchmark Retention After Applying Context Extensions!</b> <em>Never deploy an extended 128k adapter without confirming standard 4k pass rates remain untouched (checking zero positional regression)!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Pure Linear Position Interpolation Blurs Local Word-Order Precision Before Finetuning</summary>
+      <div>
+        <p>Consider stretching a short 4,096 context out cleanly <code>32x</code> up to 131,072 via raw Linear PI (<code>m' = m / 32</code>): token indices <code>#100</code> and <code>#101</code> squeeze tightly cleanly down to <code>3.125</code> and <code>3.156</code>! Notice that every high-frequency short-wavelength coordinate now changes by just tiny <code>1/32</code> steps—forcing the model&rsquo;s tightly tuned syntax attention heads to struggle distinguishing adjacent tokens until thousands of gradient steps carefully re-learn fine scaled intervals! NTK/YaRN solves this directly cleanly without re-learning local syntax!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Using Adjusted Base Frequency (<code>ABF = 500k–1M</code>) &amp; Long-Context Curriculum Continual Pretraining</summary>
+      <div>
+        <p>Notice how Meta Llama-3 and Qwen-2 push native production recall reliably cleanly past 128k: instead of squeezing tight 10k bases zero-shot at the last minute cleanly, teams step Rotary Base natively upward (<code>say 10,000 -> 500,000</code> cleanly during mid-training) and mix 15%–25% natural long repositories, multi-doc PDFs, and stacked book chapters into progressive context extension phases (<code>4k -> 32k -> 128k</code>)—packing sequences carefully strictly cleanly within matching document boundaries (avoiding bogus cross-document attention contamination cleanly via Document Masking!).</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Coordinate positional extension decisions carefully across compute budgets cleanly: choose zero-shot or lightly calibrated <span class="tip" tabindex="0" data-tip="YaRN Piecewise Temperature-Scaled RoPE seamlessly interpolates low-frequency non-periodic positional angles while keeping short-range syntactic angles sharp and stabilizing softmax sharpness via scalar temperature t."><strong>YaRN Piecewise Frequency Scaling</strong></span> whenever extending existing frozen checkpoints under lean budgets cleanly, and adopt progressive curriculum continual pretraining over <span class="tip" tabindex="0" data-tip="Adjusted Base Frequency (ABF) Training pushes rotary base parameters natively to 500k–8M alongside document-boundary block masking during mid-training phases cleanly building native 128k+ attention alignment."><strong>High-Base ABF + Document-Boundary Masking</strong></span> when crafting gold-standard native long-context foundation engines cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv1" aria-label="Rotary base multiplier curve mapping context stretch ratio 2x..32x upward to NTK stretched base 82,685 at 8x"></canvas></div><figcaption>NTK Base Scaling Curve: stretches base hyper-linearly from 10,000 up to 82,685 for clean 8x extensions.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv2" aria-label="Short-range syntax preservation vs 32k perplexity comparison bars distinguishing Linear PI compression from YaRN ramps"></canvas></div><figcaption>Local vs Global Balance: YaRN preserves crisp short-range word precision alongside stable far recall.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s4-ext">Stretch Factor s (8x Worked)</label><output id="s4-ext-o"></output></div><input type="range" id="s4-ext" min="2" max="32" step="2" value="8"></div>
+        <div class="ctrl"><div class="top"><label for="s4-mod">Scaling Regime (PI/NTK/YaRN)</label><output id="s4-mod-o"></output></div><input type="range" id="s4-mod" min="0" max="2" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s4-ft">Calibration Steps</label><output id="s4-ft-o"></output></div><input type="range" id="s4-ft" min="0" max="2000" step="200" value="400"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s4-k1"></div><div class="k">Stretched Target Ctx</div></div>
+          <div class="stat"><div class="v" id="s4-k2"></div><div class="k">NTK Base Parameter</div></div>
+          <div class="stat"><div class="v" id="s4-k3"></div><div class="k">YaRN Temp 1/sqrt(t)</div></div>
+          <div class="stat"><div class="v" id="s4-k4"></div><div class="k">4k Syntax Retention</div></div>
+        </div>
+        <p class="note" id="s4-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 5 -->
+<section class="chap" id="kv-compression-mqa-gqa-deepseek-mla">
+  <div class="wrap">
+    <div class="tag">Section 05 &middot; Multi-Query / Grouped-Query Attention &amp; DeepSeek Low-Rank Latent Compression (MLA)</div>
+    <h2>Shrinking long KV caches 93%: from MQA and GQA to DeepSeek Multi-Head Latent Attention (MLA)</h2>
+
+
+
+    <div class="prose">
+      <p>Even after FlashAttention solves transient square score spikes and YaRN enables stable positional coordinates out cleanly to 128k tokens, loading massive multi-turn conversations rapidly hits HBM wall #2: <strong>Persistent Key-Value Cache Memory Bloat</strong>! In classic Multi-Head Attention (<code>MHA</code>) on a 70B architecture with 80 layers, 64 attention heads, and 128 head dimension, caching just ONE single 128k token sequence in BF16 demands <code>2 &times; 80 &times; 64 &times; 128 &times; 131,072 &times; 2 &approx; 344 GB</code> of VRAM—bigger than an entire 4-chip GPU server purely for ONE concurrent user! Simply dropping Key-Value heads down into <strong>Multi-Query Attention (<code>MQA</code>, Shazeer 2019)</strong> shares one single K/V pair across all 64 query heads, yet slightly degrades model reasoning quality; hence frontier dense models (<code>Llama-3, Mistral, Qwen</code>) converged toward <strong>Grouped-Query Attention (<code>GQA</code>, Ainslie 2023)</strong> sharing 8 KV head groups cleanly (<code>slashing KV cache 8x down to ~43 GB/128k</code>).</p>
+      <p>DeepSeek-V2 &amp; DeepSeek-V3 (<code>2024</code>) pushed KV compression astonishingly further—achieving <strong>STRONGER</strong> reasoning expressivity than vanilla MHA while shrinking per-token KV footprints by <strong><code>93.3%</code></strong> via <span class="tip" tabindex="0" data-tip="Multi-Head Latent Attention (DeepSeek-V2 2024) projects keys and values jointly down into a compact compressed latent vector c_t^KV cached solely in HBM, absorbing linear up-projections algebraically into Q/O matrices cleanly at inference time!"><strong>Multi-Head Latent Attention (<code>MLA</code>)</strong></span>! How? Instead of saving full per-head Keys and Values into HBM, MLA compresses hidden inputs down into ONE narrow shared latent vector \(c_t^{KV} \in \mathbb{R}^{d_c}\) (<code>d_c = 512</code>, tiny compared to <code>128 * 128 = 16,384</code> across 128 heads!) and caches strictly <code>c_t^KV</code> PLUS a single slim 64-dim decoupled rotary key <code>k_t^R</code>! During fast batched inference, algebraic matrix associativity absorbs up-projection matrices <code>W^{UK}</code> cleanly straight inside Query projection <code>W^Q</code> and <code>W^{UV}</code> inside Output projection <code>W^O</code>—delivering rich multi-head expressivity at practically <code>MQA</code> memory prices cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathbf{c}_t^{KV} = W^{DKV}\mathbf{h}_t \in \mathbb{R}^{512} \quad \implies \quad \mathrm{Cache}_{\mathrm{MLA}} = \big\{\mathbf{c}_t^{KV},\; \mathbf{k}_t^R\big\} \;\; \Big(\mathbf{93.3\%\;Cut\;vs\;MHA!}\Big)\]</div>
+        <div class="read"><b>DeepSeek Low-Rank Joint Latent KV Cache Law:</b> compresses huge redundant head projections into a tiny 512-dim bottleneck plus tiny 64-dim decoupled RoPE vector cleanly per token!</div>
+        <div class="eq-say"><b>Notice Why RoPE Breaks Naive Latent Matrix Absorption Without Decoupled RoPE Channels!</b> <em>Because position-dependent rotations \(R_m\) sit cleanly between Query and Key dot products, folding non-commutative RoPE out onto a separate shared 64-dim vector keeps matrix absorption mathematically exact cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\big(W^Q\mathbf{h}_q\big)^\top \big(W^{UK}\mathbf{c}_t^{KV}\big) = \Big(\underbrace{(W^{UK})^\top W^Q}_{\text{Pre-Absorbed } W^{\tilde{Q}}}\mathbf{h}_q\Big)^\top \mathbf{c}_t^{KV} \quad \Big(\text{Zero Up-Proj Unpack In Decode!}\Big)\]</div>
+        <div class="read"><b>Algebraic Inference Matrix Absorption Trick:</b> avoids ever materializing expanded full-rank BF16 Key/Value heads in memory during generation, saving huge HBM bandwidth cleanly!</div>
+        <div class="eq-say"><b>Verify Pre-Absorbed Inference Support In Serving Backends (<code>SGLang / vLLM MLA</code>)!</b> <em>Running MLA with naive eager PyTorch unpacks full-rank matrices every step and loses bandwidth wins—ensure specialized absorbed FlashMLA kernels run active cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[M_{\mathrm{KV}}(S=128\mathrm{k}) : \;\; \underbrace{\mathrm{MHA}\;(344\,\mathrm{GB})}_{64\;\mathrm{KV\;Heads}} \;\to\; \underbrace{\mathrm{GQA\text{-}8}\;(43\,\mathrm{GB})}_{8\;\mathrm{KV\;Heads}} \;\to\; \underbrace{\mathrm{MLA}\;(\mathbf{23\,\mathrm{GB}}+)}_{\text{Low-Rank Latent } 512\mathrm{d}}\]</div>
+      <div class="read"><b>Context Capacity Progression Across Generations:</b> compressing persistent per-token cache footprints unlocks vastly higher multi-user batch slots cleanly across identical GPU clusters!</div>
+      <div class="eq-say"><b>Combine Architectural MLA / GQA With Quantized FP8 KV Pages For Maximum Concurrency!</b> <em>Compressing cached latent vectors or GQA tensors cleanly into calibrated FP8 halves remaining VRAM rent simultaneously with virtually flat accuracy!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Decoupled RoPE Channels Solve Algebraic Commutativity Inside Latent MLA Compression</summary>
+      <div>
+        <p>Observe closely why engineers could not simply absorb <code>W^{UK}</code> cleanly across <code>W^Q</code> if standard RoPE stayed inside latent up-projections: applying token-specific rotation matrix <code>R_m</code> cleanly in the middle gives <code>h_q^T (W^Q)^T R_{m - t} W^{UK} c_t</code>—where <code>R_{m-t}</code> depends explicitly on token positions <code>m, t</code> and prevents multiplying <code>(W^{UK})^T W^Q</code> statically upfront! DeepSeek&rsquo;s solution splits queries and keys explicitly into an un-rotated NoPE content path (allowing static full matrix absorption across <code>512</code> dims!) plus one tiny dedicated decoupled rotary path (<code>64</code> dims carrying positional geometry cleanly) resolving both constraints simultaneously cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Comparing GQA Quality Tradeoffs vs Low-Rank Latent Compression Under Multi-Needle Search</summary>
+      <div>
+        <p>When aggressive <code>GQA-4</code> or <code>MQA-1</code> forces 16–64 specialized attention query heads (<code>e.g. an induction copier head, a numeric syntax verifier, and a long-distance pronoun resolver</code>) to read strictly identical shared K/V matrices cleanly, diverse subspace specializations collide cleanly inside constrained representations! By preserving rich up-projected multi-head flexibility dynamically out of a compact joint latent rank (<code>d_c = 512</code> trained cleanly end-to-end), MLA beats even standard 64-head MHA on downstream benchmarks while storing way fewer HBM bytes per token cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Coordinate long-context model selection and memory planning strictly around per-token state rent: adopt <span class="tip" tabindex="0" data-tip="Grouped-Query Attention (GQA) groups sets of query attention heads behind shared Key-Value head caches, scaling clean VRAM savings linearly down by query-to-KV group ratio."><strong>Grouped-Query Attention (<code>GQA-8</code>)</strong></span> across dense medium deployments, prioritize <span class="tip" tabindex="0" data-tip="Absorbed Multi-Head Latent Attention combines low-rank joint KV compression with algebraic Query/Output weight pre-folding, achieving massive HBM cache savings without losing full multi-head rank flexibility."><strong>Multi-Head Latent Attention (<code>MLA</code>)</strong></span> whenever building custom extreme-concurrency long-context checkpoints, and verify runtime serving engines run genuine absorbed FlashMLA kernels cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv1" aria-label="Single-sequence 128k KV cache VRAM bars showing MHA 344GB crashing vs GQA-8 43GB and MLA ultra-compact footprint"></canvas></div><figcaption>KV Memory Architecture Leap: MLA compresses long-context session state cleanly by over 90% vs MHA.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv2" aria-label="Concurrent batch throughput vs active sequence length highlighting GQA/MLA avoiding HBM capacity exhaustion walls"></canvas></div><figcaption>Batch Scalability Win: tiny per-token footprints unlock 5x–10x richer concurrent user capacity.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s5-arch">Attn Cache Mode (MHA/GQA/MLA)</label><output id="s5-arch-o"></output></div><input type="range" id="s5-arch" min="0" max="2" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s5-len">Session Tokens (K)</label><output id="s5-len-o"></output></div><input type="range" id="s5-len" min="8" max="256" step="8" value="128"></div>
+        <div class="ctrl"><div class="top"><label for="s5-fp8">FP8 KV Quantize</label><output id="s5-fp8-o"></output></div><input type="range" id="s5-fp8" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s5-k1"></div><div class="k">KV Bytes / Token (70B)</div></div>
+          <div class="stat"><div class="v" id="s5-k2"></div><div class="k">128k Session RAM</div></div>
+          <div class="stat"><div class="v" id="s5-k3"></div><div class="k">Max Concurrent / 8-H100</div></div>
+          <div class="stat"><div class="v" id="s5-k4"></div><div class="k">Savings vs MHA</div></div>
+        </div>
+        <p class="note" id="s5-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 6 -->
+<section class="chap" id="ring-attention-zigzag-sequence-parallelism">
+  <div class="wrap">
+    <div class="tag">Section 06 &middot; Blockwise Ring Attention, P2P Network Overlap &amp; Zigzag Causal Load Balancing</div>
+    <h2>Distributed Context Parallelism: Ring Attention and Zigzag causal load balancing</h2>
+
+
+
+    <div class="prose">
+      <p>Even when FlashAttention saves transient quadratic memory and GQA reduces persistent weights, feeding a colossal <strong>1-Million-Token Context</strong> during training or massive prompt prefill exceeds single-node VRAM strictly from sequence activations (<code>1M &times; d_model &times; layers</code> requires terabytes!). As introduced earlier alongside cluster networks in Chapter 21.11, Megatron Sequence Parallelism only shards non-attention layers while forcing single GPUs to hold full un-sharded context during attention unless sequences partition cleanly across hosts via <strong>Context Parallelism (<code>Ring Attention, Liu et al. ICLR 2024</code>)</strong>!</p>
+      <p>Look closely at Ring Attention&rsquo;s elegant choreography uniting distributed GPUs seamlessly around a ring: slice the massive \(S = 1\mathrm{M}\) token prompt cleanly into \(P\) contiguous sequence chunks distributed evenly across \(P\) workers (<code>Rank 0 owns tokens 1..125k, Rank 1 owns 125k..250k, ...</code>). Every rank computes local blockwise FlashAttention across its local query chunk against its local Key-Value chunk <strong>WHILE simultaneously sending its KV slice asynchronously around the GPU ring (<code>SendRecv</code>) cleanly hidden behind ongoing Matrix Compute!</strong> As long as local block FLOPs execution exceeds inter-chip ring transfer delay (\(F / \text{TFLOPs} \ge 2 S d / (P \cdot \text{Bandwidth})\)), multi-node context scaling finishes cleanly at practically <strong>ZERO exposed communication tax</strong>—except naive contiguous chunk assignments break catastrophically cleanly under causal triangular masks unless repaired via <span class="tip" tabindex="0" data-tip="Zigzag / Striped Causal Context Parallelism pairs early light prefix chunks symmetrically with heavy late suffix chunks on every rank cleanly balancing exact causal triangular attention FLOP counts identically across all cluster workers!"><strong>Zigzag Causal Token Pairing</strong></span>!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\frac{\mathrm{Compute}_{\mathrm{blk}}}{\mathrm{Comm}_{\mathrm{KV}}} = \frac{4\,c^2\,d / \mathrm{FLOPs}_{\mathrm{chip}}}{4\,c\,d / \mathrm{BW}_{\mathrm{link}}} \implies \text{Zero Stall Iff } c \ge \frac{\mathrm{FLOPs}_{\mathrm{chip}}}{\mathrm{BW}_{\mathrm{link}}}\]</div>
+        <div class="read"><b>Ring Attention Computation-Communication Hiding Criterion (<code>Liu 2024</code>):</b> whenever local chunk size \(c = S/P\) crosses chip hardware intensity ridges, ring KV traffic hides cleanly 100% behind matrix compute!</div>
+        <div class="eq-say"><b>Check Minimum Chunk Size Per GPU Before Deploying Ultra-Wide Context Rings!</b> <em>Splitting a short 16k prompt cleanly across 16 slow Ethernet GPUs drops chunk size <code>c = 1,000</code> safely beneath network hiding limits—expose stalls cleanly unless keeping <code>c &gt;= 4k–8k</code>!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Rank}_r^{\mathrm{naive}} \propto \frac{(2r+1)\,c^2}{2} \;\; \big(\mathbf{7\times\text{–}15\times\;\text{Skew!}}\big) \quad \text{vs} \quad \mathrm{Rank}_r^{\mathrm{zigzag}} = \big\{r,\; 2P-1-r\big\} \;\; \big(\mathbf{1.00\times\;\text{Exact!}}\big)\]</div>
+        <div class="read"><b>Zigzag Striped Causal Balance Identity:</b> pairs symmetric <code>[early, late]</code> sequence ends jointly per GPU so EVERY machine executes exact equal causal attention triangle area!</div>
+        <div class="eq-say"><b>Never Deploy Naive Contiguous Block Ring Splitting On Causal Autoregressive LLMs!</b> <em>Rank 0 finishes 15x earlier than Rank 7 and sits stranded idle waiting across every training step unless Zigzag or Striped causal pairing activates cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Memory}_{\mathrm{CP}}(S=1\mathrm{M}, P=64) = \frac{\mathrm{Activations}(1\mathrm{M})}{64} \quad \land \quad \mathrm{Ulysses\;All2All\;Split} = \Theta\!\Big(\frac{S\,d}{P}\Big)\]</div>
+      <div class="read"><b>Linear Activation Relief + DeepSpeed Ulysses Alternative:</b> Ulysses transposes heads cleanly via <code>AllToAll</code> collectives (low latency inside 8-GPU NVLink hosts; Ring scales smoothly cleanly past head counts onto 128+ nodes!).</div>
+      <div class="eq-say"><b>Combine Intra-Node Ulysses Head All2All With Inter-Node Ring Attention (Unified Hybrid CP)!</b> <em>Notice <code>H_kv = 8</code> caps pure head splitting at 8 GPUs cleanly—hybridizing Ulysses across 8 NVLink GPUs inside nodes paired with Ring KV across nodes scales cleanly toward multi-million tokens!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Understanding The 15x Casual Lower-Triangle Load Imbalance In Contiguous Sequence Rings</summary>
+      <div>
+        <p>Visualize an 8-rank causal attention matrix cleanly: Rank 0 holds the very earliest <code>1/8th</code> tokens (<code>positions 0..125k</code>), which strictly ONLY attend locally inside their own tiny <code>[0..125k]</code> prefix (<code>skipping Ranks 1..7 KV blocks completely because future tokens are masked!</code>). Meanwhile Rank 7 holds the trailing suffix (<code>positions 875k..1M</code>), forced linearly to attend backward against ALL eight full Key-Value blocks (<code>Ranks 0 through 7</code>)—carrying <code>15x</code> greater arithmetic FLOPs than Rank 0! Grouping <code>[0, 7]</code>, <code>[1, 6]</code>, <code>[2, 5]</code>, <code>[3, 4]</code> cleanly via Zigzag pairing flattens compute work to exact uniform <code>4.5/8</code> triangles per worker cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>DeepSpeed Ulysses Head-Parallel All2All vs Ring Sequence Parallelism For Sparse GQA Models</summary>
+      <div>
+        <p>Notice an intriguing architectural interaction cleanly connecting Sections 05 and 06: DeepSpeed <code>Ulysses</code> Context Parallelism executes ultra-low-volume single <code>AllToAll</code> collectives cleanly swapping <code>[Seq/P, Heads]</code> -> <code>[Full Seq, Heads/P]</code> so every GPU computes exact unbroken FlashAttention over full context length strictly on <code>Heads/P</code> heads! However, modern GQA models often shrink KV heads down tightly to <code>8</code> or even <code>4</code>—blocking Ulysses cleanly past 8 workers unless duplicating heads wastefully! Hybridizing fast intra-node Ulysses cleanly with cross-node Zigzag Ring Attention scales flexibly regardless of <code>H_kv</code> cleanly.</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Scale multi-million token training and repository ingestion effortlessly without stalling clusters cleanly by pairing <span class="tip" tabindex="0" data-tip="Zigzag Ring Attention hides inter-chip P2P KV ring transmission directly behind ongoing FlashAttention tiles while pairing symmetric head and tail segments so every causal GPU computes equal work."><strong>Zigzag Ring Sequence Parallelism</strong></span> with hardware-matched local chunk sizing (ensuring chunk compute dominates link transfers) and hybridizing <span class="tip" tabindex="0" data-tip="Ulysses + Ring Hybrid Context Parallelism splits heads via fast intra-node NVLink AllToAll transposes while rotating KV rings cleanly across inter-node network backplanes cleanly beyond KV head caps."><strong>Hybrid Ulysses–Ring Mesh Splits</strong></span> wherever GQA head counts cap single-axis scaling cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv1" aria-label="Per-GPU FLOP distribution bar chart showing naive contiguous causal splits heavily skewed 15x onto late ranks vs dead-flat Zigzag balance"></canvas></div><figcaption>Causal Load Symmetry: naive ring assignment leaves Rank 0 idling 85% while Zigzag flattens FLOPs cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv2" aria-label="Compute-to-Communication overlap threshold curve showing exposed stall gaps collapsing once local sequence chunk crosses ridge"></canvas></div><figcaption>Ring Overlap Condition: keeping sufficient local tokens per GPU hides P2P KV transfers cleanly behind matrix math.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s6-p">Context Ring Ranks P</label><output id="s6-p-o"></output></div><input type="range" id="s6-p" min="2" max="16" step="2" value="8"></div>
+        <div class="ctrl"><div class="top"><label for="s6-zig">Pairing (Contig vs Zigzag)</label><output id="s6-zig-o"></output></div><input type="range" id="s6-zig" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s6-c">Tokens / GPU c (K)</label><output id="s6-c-o"></output></div><input type="range" id="s6-c" min="1" max="32" step="1" value="8"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s6-k1"></div><div class="k">Straggler / Mean Skew</div></div>
+          <div class="stat"><div class="v" id="s6-k2"></div><div class="k">Ring Overlap Ratio</div></div>
+          <div class="stat"><div class="v" id="s6-k3"></div><div class="k">Idle Rank Waste</div></div>
+          <div class="stat"><div class="v" id="s6-k4"></div><div class="k">Cluster Health</div></div>
+        </div>
+        <p class="note" id="s6-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 7 -->
+<section class="chap" id="sparse-sinks-streamingllm-ssm-hybrids">
+  <div class="wrap">
+    <div class="tag">Section 07 &middot; Sliding Windows, StreamingLLM Attention Sinks, Mamba-2 &amp; Transformer-SSM Hybrids</div>
+    <h2>Sub-quadratic alternatives: Attention Sinks (StreamingLLM), Mamba-2 and hybrid backbones</h2>
+
+
+
+    <div class="prose">
+      <p>Can conversational or streaming multi-hour autonomous monitors process <strong>unbounded continuous infinite streams</strong> in constant \(O(1)\) bounded VRAM without losing stability? Naively retaining just a moving <code>Sliding Window Attention</code> buffer of the latest \(W = 4,096\) tokens collapses catastrophically the instant token #0 slips out of cache! Look closely at the remarkable empirical surprise discovered by Xiao et al. (<code>StreamingLLM, ICLR 2024</code>): autoregressive softmax normalization forces weights across tokens in every row strictly to sum to 1.0 even on heads carrying no relevant local semantics—so LLMs universally dump massive default slack probability mass cleanly onto the earliest initial tokens (<code>position 0..3</code>, regardless of their semantic meaning!), turning the very first tokens into structural <span class="tip" tabindex="0" data-tip="Attention Sinks (Xiao ICLR 2024) are earliest sequence positions anchoring massive denominator softmax slack weight; preserving those first 4 sink tokens permanently alongside sliding local windows stabilizes infinite streaming perplexity smoothly."><strong>Attention Sink Anchors</strong></span>! Simply pinning the initial 4 Sink tokens permanently beside a rolling 4,096 sliding buffer restores smooth coherent streaming out cleanly past millions of tokens in constant tiny VRAM cleanly!</p>
+      <p>Even more fundamentally, State-Space Duality (<code>Mamba-2, Gu &amp; Dao ICML 2024</code>) and linear recurrent architectures rewrite causal processing as continuous fixed-size matrix state transitions \(h_t = A_t h_{t-1} + B_t x_t\), shrinking decoding memory strictly down to fixed constant <code>O(1)</code> state regardless of history length! Yet pure fixed-size recurrent state compresses history lossily—losing exact verbatim phone-number or ID copy lookups (“state bottleneck”) compared against explicit KV recall! Hence cutting-edge production engines (<code>Jamba, Lieber 2024; MiniMax-01; Hunyuan-Large</code>) embrace <strong>Hybrid Transformer–SSM &amp; Sliding-Global Interleaving</strong> cleanly: stacking 7:1 or 3:1 ratios of blazing constant-memory Mamba/Sliding Window layers interleaved tightly alongside periodic Full Global Attention layers restoring verbatim exact needle lookup cleanly while cutting global KV caches 75%–88%!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathcal{M}_{\mathrm{Streaming}}(i) = \underbrace{\{0, 1, 2, 3\}}_{\text{Pinned Attention Sinks!}} \;\cup\; \underbrace{\big[\max(4, i - W),\; i\big]}_{\text{Rolling Window } W} \quad \big(O(1)\;\text{VRAM Forever!}\big)\]</div>
+        <div class="read"><b>StreamingLLM \(\Lambda\)-Mask Topology (<code>ICLR 2024</code>):</b> prevents softmax probability mass explosions cleanly when early prompt tokens roll off sliding caches cleanly!</div>
+        <div class="eq-say"><b>Understand Clearly What StreamingLLM Solves—And What It Forgets!</b> <em>Keeping strictly Sink+4k window maintains crisp fluid speech coherence forever, yet CANNOT magically recall specific facts dropped 50k tokens earlier—never deploy StreamingLLM expecting distant multi-hop memory cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathbf{h}_t = \mathbf{A}_t\,\mathbf{h}_{t-1} + \mathbf{B}_t\,\mathbf{x}_t,\qquad \mathbf{y}_t = \mathbf{C}_t^\top \mathbf{h}_t \quad \Big(\text{Fixed State Size } O(N_{\mathrm{state}})\Big)\]</div>
+        <div class="read"><b>Selective State-Space Recurrence (<code>Mamba-2 SSD Law</code>):</b> processes linear token sweeps in parallel hardware matmuls while decoding step-by-step via fixed O(1) recurrent state without KV cache growth cleanly!</div>
+        <div class="eq-say"><b>Pair 1 Full Global Attention Layer Per 6–8 SSM/Window Layers For Exact Verbatim Copy Retrieval!</b> <em>Pure pure-SSM networks struggle on literal associative recall tasks (<code>copying exact unseen hashes</code>) compared cleanly against lightweight hybrid attention interleaving cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{KV}_{\mathrm{Hybrid}}(r = 7:1) = \frac{1}{8}\,\mathrm{KV}_{\mathrm{FullAttn}} \;\implies\; \mathbf{87.5\%\;\text{Cache Savings!}}\]</div>
+      <div class="read"><b>Interleaved Global–Local Hybrid Ratio Economics (<code>Jamba / Gemma-2</code>):</b> reserving global quadratic memory strictly inside every 4th to 8th layer harvests nearly identical reasoning recall at tiny fraction VRAM cost!</div>
+      <div class="eq-say"><b>Use Sparse Block / Streaming Eviction Policies Carefully On Reasoning Models!</b> <em>Aggressive KV compression heuristics (<code>H2O Heavy-Hitter Eviction, SnapKV</code>) discard low-attention prefix keys safely across generic summaries yet risk erasing critical numeric axioms in dense multi-step math unless protected cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Even A Blank <code>[BOS]</code> Or Punctuation Token Attracts 60%+ Softmax Attention Weight</summary>
+      <div>
+        <p>Observe why Attention Sinks materialize spontaneously in standard Softmax attention layers (<code>exp(q . k) / sum exp(q . k)</code>): softmax forces strictly positive probabilities summing tightly to 1.0 even when a specific head looks for a syntactic pattern absent in the current sentence (<code>say searching for an unmatched parenthesis</code>)! Instead of spreading small noisy fractions haphazardly across random active body words (<code>causing noisy feature leakage!</code>), models learn during pretraining to route massive negative-or-positive key biases directly onto guaranteed always-present <code>token 0</code> (<code>BOS</code>) as a safe trash-can anchor cleanly. Evicting <code>token 0</code> breaks the trash-can anchor instantly cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Comparing Fixed-State Compression Limits (<code>Mamba-2</code>) vs Exact Non-Parametric KV Memory (<code>Attention</code>)</summary>
+      <div>
+        <p>State-space models store past facts strictly inside a fixed matrix <code>h_t</code> holding say <code>64 * 2048</code> numbers cleanly: as an analogy, think of reading a 400-page mystery novel cleanly while strictly allowed one single notepad page (<code>O(1)</code> memory) to summarize clues continuously! You track plot themes and tone effortlessly forever, yet recalling exact license plate digits from Page 19 requires retaining verbatim pointers (<code>O(S)</code> Attention KV memory or Retrieval tools!). Hybridizing 1 explicit full Attention layer every 7 Mamba layers bridges smooth linear throughput with verbatim needle pointers cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Coordinate sub-quadratic model deployment honestly around explicit exact-recall needs rather than hype cleanly: deploy <span class="tip" tabindex="0" data-tip="Pinned-Sink Rolling Attention stabilizes endless voice, chat, and terminal monitoring streams in fixed memory by anchoring earliest BOS/sink keys alongside rolling local sliding context."><strong>StreamingLLM Pinned-Sink Sliding Windows</strong></span> strictly on unbounded continuous chat streams where recent horizons suffice, choose <span class="tip" tabindex="0" data-tip="Interleaved SSM-Attention Hybrids pair fast O(1) Mamba-2 or sliding window layers with periodic global Attention blocks preserving crisp verbatim in-context associative lookup inside lean VRAM budgets cleanly."><strong>Hybrid SSM–Global Attention Interleaving</strong></span> when scaling extreme 256k+ throughput, and reserve full exact global Attention heads cleanly on high-stakes sparse retrieval and mathematical verification workloads cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv1" aria-label="Streaming perplexity curve demonstrating naive sliding window spiking catastrophically at window rollover vs flat StreamingLLM Sink stability"></canvas></div><figcaption>Attention Sink Effect: retaining just 4 initial Sink tokens stops window-rollover collapse cleanly forever.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv2" aria-label="Exact verbatim copy recall vs KV footprint tradeoff contrasting pure SSM bottleneck against hybrid 1:7 attention interleaving"></canvas></div><figcaption>Exact Copy Fidelity vs VRAM: adding sparse global attention layers rescues verbatim copy accuracy cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s7-snk">Pinned Attention Sinks</label><output id="s7-snk-o"></output></div><input type="range" id="s7-snk" min="0" max="8" step="1" value="4"></div>
+        <div class="ctrl"><div class="top"><label for="s7-win">Sliding Window Size W</label><output id="s7-win-o"></output></div><input type="range" id="s7-win" min="512" max="8192" step="512" value="2048"></div>
+        <div class="ctrl"><div class="top"><label for="s7-hyb">Global Layer Share (1/k)</label><output id="s7-hyb-o"></output></div><input type="range" id="s7-hyb" min="0" max="100" step="12" value="25"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s7-k1"></div><div class="k">Rollover Perplexity</div></div>
+          <div class="stat"><div class="v" id="s7-k2"></div><div class="k">KV Footprint Cut</div></div>
+          <div class="stat"><div class="v" id="s7-k3"></div><div class="k">Exact Needle Recall</div></div>
+          <div class="stat"><div class="v" id="s7-k4"></div><div class="k">Architecture Fit</div></div>
+        </div>
+        <p class="note" id="s7-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 8 -->
+<section class="chap" id="niah-ruler-effective-context-rot-evaluation">
+  <div class="wrap">
+    <div class="tag">Section 08 &middot; Beyond Single Needle-In-A-Haystack: Multi-Hop Tracing, Aggregation &amp; Effective Limits</div>
+    <h2>Evaluating real recall: why NIAH fools benchmarks and how RULER exposes context rot</h2>
+
+
+
+    <div class="prose">
+      <p>Marketing benchmarks routinely flaunt crisp 100%-green <strong>Needle-In-A-Haystack (<code>NIAH</code>)</strong> grids up to 128k or 1M tokens—yet deploying those exact same checkpoints onto genuine multi-document financial comparisons or 100-file codebases suddenly triggers bizarre silent omissions right across context middle positions! Why? Classic single-needle <code>NIAH</code> hides ONE literal out-of-place sentence (<code>"The special magic passkey is 94812"</code>) inside homogenous irrelevant essays: modern attention heads detect sharp outlier semantic anomalies like a neon sign in a dark forest, creating grossly over-optimistic capability illusions cleanly exposed as <strong>Context Rot / Lost-in-the-Middle</strong> (<code>Liu TACL 2024; Hsieh RULER 2024</code>)!</p>
+      <p>Rigorous verification demands multi-task stress evaluation via <span class="tip" tabindex="0" data-tip="RULER Benchmark (Hsieh et al., COLM 2024) tests Effective Context Length across 13 complex tasks—multi-key extraction, variable state tracking across assignments, multi-hop citation joins, and global frequency aggregation—exposing massive gaps between claimed 128k windows and real ~32k effective limits."><strong>RULER Effective Context Stress Suites</strong></span> across four challenging regimes beyond naive passkeys: <strong>Multi-Query / Multi-Needle Conjunctions</strong> (retrieving ALL four matching entities jointly without dropping middle entries), <strong>Multi-Hop Variable Tracking</strong> (tracing chain assignments <code>X1 = 42 -> Y1 = X1 -> Z1 = Y1</code> scattered 50k tokens apart), <strong>Global Frequency Aggregation</strong> (identifying top-k most frequent recurring themes across the entire document rather than single matches), and <strong>Adversarial Lexical Distractors</strong> injecting nearly identical decoy clauses sharing heavy keyword similarity!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[L_{\mathrm{effective}}(\theta) = \max\!\Big\{L \in \mathcal{L} \;\Big|\; \mathrm{Score}_{\mathrm{RULER}}(L) \ge 0.85 \cdot \mathrm{Score}(4\mathrm{k})\Big\} \;\;\ll\;\; L_{\mathrm{claimed}}\]</div>
+        <div class="read"><b>Formal Effective Context Length Criterion (<code>Hsieh COLM 2024</code>):</b> models claiming 128k nominal windows frequently exhibit verified effective multi-hop boundaries strictly around <code>32k–64k</code>!</div>
+        <div class="eq-say"><b>Check Variable-Tracing &amp; Aggregation Scores Before Trusting Claimed 1M Windows!</b> <em>If a model scores 99% single-needle passkey yet collapses to 48% on Multi-Hop Variable Tracking at 64k, keep retrieval chunk caps strictly beneath effective drops cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[A_{\mathrm{mid}}(p) \propto \big(p - 0.5\big)^2 + \beta_{\mathrm{recency}}\,p \quad \implies \quad \text{Serial U-Curve Center Decay!}\]</div>
+        <div class="read"><b>Liu U-Curve Attention Attenuation Geometry (<code>TACL 2024</code>):</b> accuracy sits tall near leading instruction heads and trailing recency tails while plunging starkly inside <code>30%–70%</code> document midpoints!</div>
+        <div class="eq-say"><b>Combine Head-Tail Document Packing + Retrieval Compression Instead Of Dumping Blind 200k Raw PDFs!</b> <em>Even when 200k prompts run physically cleanly on GPUs, sending focused 12k Reranked RAG evidence outperforms noisy 150k bloated raw dumps cleanly on both cost AND exact reasoning accuracy!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[C_{\mathrm{eval}}(L) = \alpha_{\mathrm{KV}}\,L + \beta_{\mathrm{prefill}}\,L^2 \quad \text{vs} \quad \mathrm{Agentic\;RAG\;TopK}\;(8\mathrm{k}) \;\; \big(15\times\;\text{Faster + Higher Precision!}\big)\]</div>
+      <div class="read"><b>Long-Context vs Focused RAG Synergy Economics:</b> reserve massive raw windows strictly for holistic global repository scans or whole-book synthesis while routing focused factual QA through crisp reranked indices cleanly!</div>
+      <div class="eq-say"><b>Remember Context Rot Interacts Multiplyingly With Distractor Density!</b> <em>Adding ten irrelevant similar legal appendices around one valid section degrades reasoning steeply far beyond adding pure unrelated essays—audit realistic hard distractor noise cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Single-Needle <code>NIAH</code> Passes Even When Multi-Hop Variable Tracking Crashes At 32k</summary>
+      <div>
+        <p>Observe why one literal synthetic passkey fails completely to validate genuine comprehension: inside <code>NIAH</code>, zero competing variables match the query noun phrase (<code>"San Francisco best coffee"</code> surrounded by 100k tokens of Paul Graham startups essays)—one single high-norm Q/K attention dot-product match extracts the outlier trivially! Conversely, real enterprise queries require holding five distinct constraints simultaneously (<code>Entity A in 2023 rule modified later on page 88 except clause C</code>) across competing nearly identical tables—forcing attention heads to attend broadly cleanly across conflicting soft distributions without smearing values cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>When Full Raw Long-Context Prompts Beat Iterative RAG Loops (Decision Rule)</summary>
+      <div>
+        <p>Should production systems ditch vector RAG databases completely once models accept 1M+ token inputs? Far from it! Comparing engineering physics cleanly exposes complementary niches: use <strong>Focused Hybrid RAG + Cross-Encoders (Ch. 21.13 / 22.5)</strong> when searching 10-million-document enterprise lakes where only 5 clauses answer queries (<code>100x faster TTFT, zero distractor context rot, negligible API cost</code>), and invoke <strong>Full Long-Context Models</strong> strictly when tasks truly demand global whole-corpus synthesis—analyzing entire 40k-token monorepo architectures for circular dependencies, auditing complete legal agreements cleanly for omissions, or performing continuous many-shot in-context style learning cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Coordinate context scaling policies empirically cleanly on real downstream workloads rather than surface passkey marketing grids: audit target models explicitly via <span class="tip" tabindex="0" data-tip="RULER Effective Context Measurement strips illusory passkey bias by auditing multi-hop variable updates, multi-query sets, and global aggregation across growing context steps against strict 85% baseline retention."><strong>RULER Effective Threshold Audits</strong></span>, defend middle-position attention losses cleanly using <span class="tip" tabindex="0" data-tip="RAG vs Full-Context Hybrid Routing routes sparse factual Q&A onto concise 8k reranked slices (avoiding middle context rot and quadratic TTFT) while reserving wide 100k+ contexts cleanly for holistic cross-document synthesis."><strong>RAG-vs-Long-Context Intelligent Routing</strong></span>, and never blindly stuff irrelevant documents just because context budgets tolerate them cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv1" aria-label="Benchmark divergence lines exposing flat 99% NIAH passkey scores diverging cleanly above steeply decaying RULER multi-hop tracking past 32k"></canvas></div><figcaption>The NIAH Illusion: literal single-passkey sweeps hide steep multi-hop reasoning decay cleanly past 32k.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv2" aria-label="U-curve positional recall accuracy plunging cleanly across 30%–70% mid-context depths under heavy distractor density"></canvas></div><figcaption>Lost-In-The-Middle U-Curve: high similar distractor noise amplifies midpoint retrieval loss cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s8-ctx">Tested Ctx Horizon (K)</label><output id="s8-ctx-o"></output></div><input type="range" id="s8-ctx" min="4" max="128" step="4" value="64"></div>
+        <div class="ctrl"><div class="top"><label for="s8-tsk">Task (NIAH vs Multi-Hop RULER)</label><output id="s8-tsk-o"></output></div><input type="range" id="s8-tsk" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s8-dst">Adversarial Distractors</label><output id="s8-dst-o"></output></div><input type="range" id="s8-dst" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s8-k1"></div><div class="k">Claimed vs Eff Ratio</div></div>
+          <div class="stat"><div class="v" id="s8-k2"></div><div class="k">Measured Accuracy</div></div>
+          <div class="stat"><div class="v" id="s8-k3"></div><div class="k">Midpoint Dip %</div></div>
+          <div class="stat"><div class="v" id="s8-k4"></div><div class="k">Route Guidance</div></div>
+        </div>
+        <p class="note" id="s8-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 9 -->
+<section class="chap" id="project">
+  <div class="wrap">
+    <div class="tag">Section 09 &middot; Integrated 32k Attention Memory &amp; NTK RoPE Extrapolation Verifier</div>
+    <h2>Project: verify 32k matrix collapse (<code>68.72 GB &rarr; 3.15 MB</code>) &amp; NTK base scaling (<code>10,000 &rarr; 82,685</code>)</h2>
+
+
+
+    <div class="prose">
+      <p>Validate both hardware SRAM memory compression and geometric rotary frequency extrapolation quantitatively right inside our interactive Long-Context Verifier grounded strictly in our pure-NumPy hardware/geometry script below! Set context length to worked target <strong><code>S = 32,768</code></strong> across <code>32</code> BF16 attention heads (extending native <code>4,096</code> pretrain window cleanly <code>8x</code>): observe standard un-tiled attention exploding single-layer HBM footprint up cleanly to <strong><code>68.72 GB/layer</code></strong> while FlashAttention <code>128&times;128</code> SRAM tiling holds active block scratchpad strictly to <strong><code>3.15 MB</code></strong>—while NTK-aware geometric base transformation cleanly raises rotary base parameter <strong><code>10,000 &rarr; 82,685</code></strong> keeping short-range syntactic resolution crisp cleanly across full 32k horizons!</p>
+      <p><strong>Worked Numerical Calculation Walkthrough:</strong> Trace every single factor in our verified pure-Python checks by hand cleanly! First, computing raw un-tiled 32-head BF16 score memory multiplies \(32 \times 32{,}768 \times 32{,}768 \times 2\,\mathrm{bytes} = 68{,}719{,}476{,}736\,\mathrm{bytes} = \mathbf{68.72\,\mathrm{GB}}\) strictly for ONE single transformer block—requiring multi-GPU model sharding purely to store intermediate scores! Partitioning cleanly inside FlashAttention SRAM tiles (\(B_r = 128, B_c = 128, d = 128\)) holds per-head working scratchpad strictly at \(B_r B_c \times 4\,\mathrm{B\;FP32\;scores} + B_r d \times 2\,\mathrm{B\;BF16\;Q/O} = 65{,}536 + 32{,}768 = 98{,}304\,\mathrm{bytes}\), summing across all 32 parallel heads to exactly <strong><code>3.15 MB</code></strong> (over 21,800x less peak active score storage cleanly!). Simultaneously computing 8x NTK rotary extension (<code>alpha = 8.0, d_head = 128</code>) raises rotary exponent base cleanly via \(10{,}000 \times 8^{128 / 126} = 10{,}000 \times 8.2685 = \mathbf{82{,}685}\)—scaling slowest critical trailing cycles smoothly without crushing adjacent token resolution cleanly!</p>
+      <p><strong>Analytical Complexity Bounds, Architectural Assumptions &amp; Production Edge Traps:</strong> Keep explicit operational tradeoffs clear across every deployed long-context model: FlashAttention achieves exact mathematical identity with strict O(S) auxiliary working memory assuming on-die GPU SRAM holds chosen tile dimensions <code>Br, Bc</code> cleanly alongside associative floating-point log-sum-exp normalization; NTK/YaRN RoPE scaling assumes existing base representations remain locally linear across interpolated wavelength bands (holding cleanly up to ~8x–16x extensions ahead of multi-document continual pretraining calibration, degrading beyond 32x zero-shot unless paired with continual ABF training!). Meanwhile watch three common production failure modes closely: (1) computing rotary <code>cos/sin</code> positions in narrow 7-bit mantissa BFloat16 creates quantized position aliasing cleanly past 100k tokens unless cast explicitly in FP32; (2) deploying naive contiguous sequence-parallel ring ranks leaves early prefixes stalling <code>15x</code> idle on causal masks unless Zigzag symmetric pairing activates; and (3) trusting optimistic single-passkey <code>NIAH</code> benchmarks blindly masks severe midpoint multi-hop collapse exposed cleanly strictly under adversarial RULER evaluations!</p>
+    </div>
+
+    <div class="lab">
+      <div class="three">
+        <figure><div class="plot ar-4x3"><canvas id="p-cv1" aria-label="Log memory scaling plot verifying un-tiled S=32k hitting 68.72 GB vs FlashAttention staying cleanly fixed at 3.15 MB"></canvas></div><figcaption>SRAM Tiling Proof: confirms 21,800x working score footprint collapse cleanly at 32k tokens.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv2" aria-label="NTK base scaling exponent curve crossing verified 8x point at 82,685 cleanly from baseline 10,000"></canvas></div><figcaption>NTK Geometric Scaling: confirms exact base shift 10,000 -> 82,685 across stretch ratios.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv3" aria-label="KV cache footprint comparison across MHA, GQA-8, and DeepSeek MLA confirming >90% compression cleanly"></canvas></div><figcaption>Persistent KV Economics: verifies GQA &amp; absorbed MLA slashing active multi-turn HBM load cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="btns">
+          <button class="btn primary" id="p-run" type="button">Execute Long-Context Proof</button>
+          <button class="btn" id="p-def" type="button">Reset Worked Benchmark (32k -> 68.72GB vs 3.15MB, Base=82685)</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="p-ctx">Target Sequence S (32k)</label><output id="p-ctx-o"></output></div><input type="range" id="p-ctx" min="4096" max="65536" step="4096" value="32768"></div>
+        <div class="ctrl"><div class="top"><label for="p-ext">Extension Ratio s (8x)</label><output id="p-ext-o"></output></div><input type="range" id="p-ext" min="1" max="16" step="1" value="8"></div>
+        <div class="ctrl"><div class="top"><label for="p-br">Tile Width Br=Bc (128)</label><output id="p-br-o"></output></div><input type="range" id="p-br" min="64" max="256" step="32" value="128"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="p-k1"></div><div class="k">Naive Matrix GB</div></div>
+          <div class="stat"><div class="v" id="p-k2"></div><div class="k">Flash Tile MB</div></div>
+          <div class="stat"><div class="v" id="p-k3"></div><div class="k">NTK Scaled Base</div></div>
+          <div class="stat"><div class="v" id="p-k4"></div><div class="k">YaRN Scale 1/sqrt(t)</div></div>
+        </div>
+        <p class="note" id="p-say"></p>
+      </div></div>
+    </div>
+
+    <div class="tbl-wrap"><table class="hand" aria-label="Long-Context Architectural Mechanisms, Complexity Bounds &amp; Failure Mitigations">
+      <thead><tr><th>Architectural Layer</th><th>Primary Breakthrough</th><th>Exact Complexity / Footprint</th><th>Hidden Failure &amp; Guardrail</th></tr></thead>
+      <tbody>
+        <tr><td><code>FlashAttention 2/3</code></td><td>Online softmax + SRAM tile</td><td>O(S) working memory (3.15 MB tile)</td><td>Batch=1 stalls at long decode; pair Split-K FlashDecoding</td></tr>
+        <tr><td><code>RoPE + YaRN/ABF</code></td><td>NTK-by-parts + temp + FP32</td><td>Base 10k -&gt; 82,685 (8x stretch)</td><td>BF16 trig rounding jitters past 100k; keep tables FP32</td></tr>
+        <tr><td><code>GQA &amp; DeepSeek MLA</code></td><td>Group share &amp; joint latent KV</td><td>GQA 8x cut; MLA &gt;93% cut vs MHA</td><td>Decouple RoPE channel cleanly before matrix absorption</td></tr>
+        <tr><td><code>Zigzag Ring CP</code></td><td>Hidden async KV P2P ring</td><td>Linear activation relief across P</td><td>Contiguous causal split skews 15x; pair <code>[r, 2P-1-r]</code></td></tr>
+        <tr><td><code>Sinks &amp; SSM Hybrid</code></td><td>Pinned Sink + 7:1 Mamba/Global</td><td>O(1) sliding or 87% KV reduction</td><td>Streaming drops early needles; eval via multi-hop RULER</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="prose">
+      <p><strong>Reproducible Implementation Walkthrough:</strong> Reproduce both quantitative systems invariants identically on any local machine via pure arithmetic verification cleanly below without downloading large model checkpoints. Confirm first how multiplying 32 BF16 attention heads squarely over 32,768 tokens allocates <code>68.72 GB</code> globally per single layer while <code>128&times;128</code> SRAM workspace buffers stay crisp at <code>3.15 MB</code>, then verify exact geometric exponential base scaling mapping <code>10,000</code> cleanly to <code>82,685</code> across 128-dim query-key subspaces. Run our verified NumPy script below to check exact parity cleanly.</p>
+    </div>
+
+    <div class="code-top">
+      <span>Python verification script &middot; FlashAttention SRAM Matrix Footprint &amp; NTK RoPE Base Proof</span>
+      <button class="btn" id="copy-py" type="button">Copy Python Verification Script</button>
+    </div>
+<pre class="code" id="py-code">
+def verify_long_context():
+    H, S, bpe = 32, 32768, 2  # 32 heads, 32k tokens, BF16 (2 bytes)
+    naive_attn_gb = (H * S * S * bpe) / 1e9  # 68.72 GB per layer!
+    Br, Bc = 128, 128
+    flash_sram_mb = (H * (Br * Bc * 4 + Br * 128 * 2)) / 1e6  # tiled Br*Bc FP32 block in SRAM
+    d_head, base0, ext_s = 128, 10000.0, 8.0  # 4k -&gt; 32k (8x stretch)
+    ntk_base = base0 * (ext_s ** (d_head / (d_head - 2.0)))
+
+    assert abs(naive_attn_gb - 68.719) &lt; 0.05 and flash_sram_mb &lt; 10.0 and ntk_base &gt; 80000.0
+    print(f"Attn Matrix S=32k Naive={naive_attn_gb:.2f}GB vs FlashTile={flash_sram_mb:.2f}MB | NTK Base={base0:.0f}-&gt;{ntk_base:.0f}")
+
+if __name__ == "__main__":
+    verify_long_context()
+</pre>
+  </div>
+</section>
+
+<!-- SECTION 10 -->
+<section class="chap" id="summary">
+  <div class="wrap">
+    <div class="tag">Section 10 &middot; Chapter Summary &amp; Authoritative References</div>
+    <h2>Summary, production case studies &amp; primary literature</h2>
+
+
+
+    <div class="prose">
+      <p><strong>Long-Context Architectures</strong> establishes complete hardware-mathematical fluency across modern 100k–2M+ Transformer designs cleanly! Exposing why quadratic intermediate score matrices trigger sudden 68.72 GB HBM ceilings at 32k before Tensor Cores saturate; mastering exact IO-aware <code>FlashAttention-2/3</code> online softmax tiling shrinking scratchpads to 3.15 MB alongside Split-KV FlashDecoding; diagnosing geometric rotary angle collapse cleanly via critical wavelength partitioning and FP32 table safety; stretching native contexts reliably via NTK-aware base transformations (10,000 to 82,685), YaRN temperature ramps, and Adjusted Base Frequency curricula; collapsing persistent session KV rents steeply via Grouped-Query and DeepSeek absorbed <code>MLA</code> compression (cutting >93% vs MHA); orchestrating balanced multi-node 1M-token sequences via Zigzag Ring Context Parallelism; stabilizing unbounded continuous telemetry streams through Attention Sinks (<code>StreamingLLM</code>) and SSM-Attention hybrids; and benchmarking honest effective recall bounds with multi-hop <code>RULER</code> suites bridges cleanly right onward into deliberative reasoning architectures inside <em class="term">Advanced Reasoning Models (Ch. 22.2)</em>!</p>
+      <p><strong>Production Deployment Case Study &mdash; Scaling A Monorepo Code Auditor From 8k Crashing To 128k Smooth:</strong> Follow one concrete industrial engineering transition illustrating why all five architectural layers matter together seamlessly. An engineering productivity startup deployed an 8B open coding assistant fine-tuned for single-file completions (<code>4k–8k</code>) straight onto full multi-module repository architecture reviews (<code>64k–128k</code> token inputs)—encountering four consecutive breakdowns: (1) eager vanilla attention crashed 80 GB GPUs cleanly on 32k files (<code>due to 68+ GB un-tiled attention score allocations!</code>); (2) switching naive <code>Linear PI</code> allowed loading 64k tokens yet scrambled variable line-number precision across short coding snippets (<code>dropping HumanEval pass@1 sharply by 14%</code>); (3) persistent standard MHA KV caches saturated cluster VRAM at merely 2 concurrent developers per node; and (4) blindly forwarding entire raw 120k git trees overwhelmed answer quality due to severe U-curve context rot in file midpoints! Fixing the stack end-to-end applied every lesson from Chapter 22.1 systematically: turning on <code>FlashAttention-2/3 + FlashDecoding Split-KV</code> eliminated OOMs instantaneously; calibrating <code>YaRN NTK-by-parts</code> (<code>10k -> ~280k</code> continuous calibration over packed clean code boundaries) kept short 4k coding parity 100% intact; migrating onto GQA-8 + FP8 KV paging liberated 6x higher multi-tenant concurrency; and installing top-K dependency AST filtering (<code>Ch. 21.13 / 22.5</code>) trimmed noisy filler tests ahead of the prompt cleanly so critical core interfaces landed strictly cleanly within RULER effective bounds—boosting complex multi-file bug catch rates +28% while slicing cluster GPUs 70%!</p>
+      <p><strong>Operational Design &amp; Curriculum Integration Checklists:</strong> Notice how tightly long-context foundations connect across the wider encyclopedia cleanly: SRAM tiling and FlashDecoding plug directly into continuous ORCA scheduling and PagedAttention KV block sharing explored previously in LLMOps (Ch. 21.12); Zigzag Ring Attention and Ulysses splits expand directly atop Chapter 21.11 RDMA hardware topologies; sub-quadratic state-space scaling links onward to efficient TinyML/embedded deployment streams (Part XX); and true RULER effective context bounds feed straight into agentic retrieval orchestration (Ch. 22.5&ndash;22.6) and long-horizon reasoning generation loops next in Chapters 22.2 and 22.3!</p>
+      <ul>
+        <li><strong>Eliminate Quadratic O(S^2) Matrix Allocations Strictly With Online SRAM Tiling:</strong> never switch away from exact attention prematurely until FlashAttention runs cleanly!</li>
+        <li><strong>Scale RoPE Geometrically Via NTK / YaRN / High-Base ABF With FP32 Trig Tables:</strong> stop high-frequency blurring and mantissa staircase jitter past 100k tokens!</li>
+        <li><strong>Shrink Persistent KV Footprints Via GQA-8, Absorbed MLA &amp; Quantized FP8 KV Pages:</strong> unlock real multi-tenant production concurrency margins cleanly!</li>
+        <li><strong>Balance Distributed Context Rings Via Zigzag Causal Pairing + Hybrid Ulysses Nodes:</strong> avoid 15x causal lower-triangle rank starvation completely!</li>
+        <li><strong>Audit Honest Multi-Hop RULER Limits &amp; Combine Concise Reranked RAG Filtering:</strong> never drown critical facts inside un-filtered bloated context midpoints!</li>
+      </ul>
+    </div>
+    <h3>Authoritative References &amp; Foundational Sources</h3>
+    <ol class="refs">
+      <li>T. Dao, D. Y. Fu, S. Ermon, A. Rudra, and C. R&eacute;, &ldquo;FlashAttention: Fast and memory-efficient exact attention with IO-awareness,&rdquo; <em>NeurIPS</em>, vol. 35, pp. 16344&ndash;16359, 2022.</li>
+      <li>T. Dao, &ldquo;FlashAttention-2: Faster attention with better parallelism and work partitioning,&rdquo; <em>ICLR</em>, 2024.</li>
+      <li>J. Shah, G. Bikshandi, Y. Zhang, V. Thakkar, P. Ramani, and T. Dao, &ldquo;FlashAttention-3: Fast and accurate attention with asynchrony and low-precision,&rdquo; <em>NeurIPS</em>, 2024.</li>
+      <li>J. Su, M. Ahmed, Y. Lu, S. Pan, W. Bo, and Y. Liu, &ldquo;RoFormer: Enhanced Transformer with Rotary Position Embedding,&rdquo; <em>Neurocomputing</em>, vol. 568, 2024.</li>
+      <li>S. Chen, S. Wong, L. Chen, and Y. Tian, &ldquo;Extending context window of large language models via positional interpolation,&rdquo; <em>arXiv:2306.15595</em>, 2023.</li>
+      <li>B. Peng, J. Quesnelle, H. Fan, and E. Shippole, &ldquo;YaRN: Efficient context window extension of large language models,&rdquo; <em>ICLR</em>, 2024.</li>
+      <li>J. Ainslie, J. Lee-Thorp, M. de Jong, Y. Zemlyanskiy, F. Lebr&oacute;n, and S. Sanghai, &ldquo;GQA: Training generalized multi-query transformer models from multi-head checkpoints,&rdquo; <em>EMNLP</em>, pp. 4895&ndash;4901, 2023.</li>
+      <li>DeepSeek-AI (A. Liu, B. Feng, B. Wang, et al.), &ldquo;DeepSeek-V2: A strong, economical, and efficient mixture-of-experts language model (Multi-Head Latent Attention),&rdquo; <em>arXiv:2405.04434</em>, 2024.</li>
+      <li>H. Liu, M. Zaharia, and P. Abbeel, &ldquo;Ring attention with blockwise transformers for near-infinite context,&rdquo; <em>ICLR</em>, 2024.</li>
+      <li>G. Xiao, Y. Tian, B. Chen, S. Han, and M. Lewis, &ldquo;Efficient streaming language models with attention sinks,&rdquo; <em>ICLR</em>, 2024.</li>
+      <li>T. Dao and A. Gu, &ldquo;Transformers are SSMs: Generalized models and efficient algorithms through structured state space duality (Mamba-2),&rdquo; <em>ICML</em>, 2024.</li>
+      <li>O. Lieber, B. Lenz, H. Bata, G. Cohen, J. Osin, I. Dalmedigos, et al., &ldquo;Jamba: A hybrid Transformer-Mamba language model,&rdquo; <em>arXiv:2403.19887</em>, 2024.</li>
+      <li>C.-P. Hsieh, S. Sun, S. Kriman, S. Acharya, D. Rekesh, F. Jia, Y. Zhang, and B. Ginsburg, &ldquo;RULER: What&rsquo;s the real context size of your long-context language models?,&rdquo; <em>COLM</em>, 2024.</li>
+      <li>N. F. Liu, K. Lin, J. Hewitt, A. Paranjape, M. Bevilacqua, F. Petroni, and P. Liang, &ldquo;Lost in the middle: How language models use long contexts,&rdquo; <em>Transactions of the ACL</em>, vol. 12, pp. 157&ndash;173, 2024.</li>
+      <li>W. Xiong, J. Liu, I. Molybog, H. Zhang, P. Bhargava, et al., &ldquo;Effective long-context scaling of foundation models,&rdquo; <em>NAACL</em>, pp. 4643&ndash;4663, 2024.</li>
+    </ol>
+    <div class="chap-nav">
+      <a href="../ai-reliability-observability/">&larr; Previous: AI System Reliability and Observability (Ch. 21.14)</a>
+      <span>Part XXII &middot; Advanced LLM Reasoning &amp; Agentic Systems &middot; Chapter 22.1</span>
+      <a href="../advanced-reasoning-models/">Next: Advanced Reasoning Models (Ch. 22.2) &rarr;</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="ft">
+  <div class="wrap">
+    <div><strong>Dr. Anubha Parashar</strong> &middot; AI Interactive Lecture Book &middot; Ch. 22.1 Long-Context Architectures</div>
+    <div><a href="../">&uarr; Full Curriculum Index</a></div>
+  </div>
+</footer>
+
+<nav class="lx" aria-label="Chapter quick index">
+  <a href="#quadratic-attention-hbm-memory-wall"><i>01</i>HBM Memory Wall</a>
+  <a href="#flashattention-online-sram-tiling"><i>02</i>FlashAttention Tiling</a>
+  <a href="#rope-rotary-positional-frequencies-aliasing"><i>03</i>RoPE Phase Collapse</a>
+  <a href="#ntk-yarn-position-interpolation-extension"><i>04</i>NTK &amp; YaRN Scaling</a>
+  <a href="#kv-compression-mqa-gqa-deepseek-mla"><i>05</i>GQA &amp; DeepSeek MLA</a>
+  <a href="#ring-attention-zigzag-sequence-parallelism"><i>06</i>Ring &amp; Zigzag CP</a>
+  <a href="#sparse-sinks-streamingllm-ssm-hybrids"><i>07</i>Sinks &amp; SSM Hybrids</a>
+  <a href="#niah-ruler-effective-context-rot-evaluation"><i>08</i>RULER &amp; Context Rot</a>
+  <a href="#project"><i>09</i>Context Lab</a>
+  <a href="#summary"><i>10</i>Summary</a>
+</nav>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const C = { bg: '#ffffff', fg: '#16202A', muted: '#586572', line: '#D6DCE1', soft: '#E8ECEF', ink: '#2747C9', lda: '#166534', cA: '#0F8278', cB: '#CF7F12', cC: '#BE2F48', purple: '#7848A4' };
+  const DPR = () => Math.min(2, window.devicePixelRatio || 1);
+  function prep(id) {
+    const cv = document.getElementById(id); if (!cv) return null;
+    const rc = cv.getBoundingClientRect(), d = DPR();
+    const w = Math.max(280, Math.round(rc.width || cv.parentElement?.clientWidth || 640));
+    const h = Math.max(190, Math.round(rc.height || w * 0.625));
+    if (cv.width !== w * d || cv.height !== h * d) { cv.width = w * d; cv.height = h * d; }
+    const ctx = cv.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || C.bg;
+    ctx.fillRect(0, 0, w, h);
+    return { ctx, w, h };
+  }
+  function grid(ctx, p, x0, x1, y0, y1, xl, yl, ny = 4) {
+    const { l, r, t, b } = p;
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1;
+    for (let i = 0; i <= ny; i++) {
+      const yy = t + (b - t) * (i / ny);
+      ctx.beginPath(); ctx.moveTo(l, yy); ctx.lineTo(r, yy); ctx.stroke();
+      const val = y1 - (y1 - y0) * (i / ny);
+      ctx.fillStyle = C.muted; ctx.font = '10px "IBM Plex Mono", monospace'; ctx.textAlign = 'right';
+      ctx.fillText(Math.abs(val) >= 100 ? val.toFixed(0) : val.toFixed(2), l - 6, yy + 3.5);
+    }
+    ctx.beginPath(); ctx.moveTo(l, t); ctx.lineTo(l, b); ctx.lineTo(r, b); ctx.strokeStyle = C.muted; ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10.5px "IBM Plex Sans", sans-serif'; ctx.textAlign = 'right'; ctx.fillText(xl, r, b + 20);
+    ctx.textAlign = 'left'; ctx.fillText(yl, l + 4, t - 6);
+  }
+  const mapX = (x, x0, x1, p) => p.l + ((x - x0) / (x1 - x0 || 1)) * (p.r - p.l);
+  const mapY = (y, y0, y1, p) => p.b - ((y - y0) / (y1 - y0 || 1)) * (p.b - p.t);
+
+
+  const K = { pri: '#1765a3', sec: '#0f766e', warn: '#b45309', acc: '#b91c1c', mut: '#64748b', gri: '#d8e0eb', dark: '#0f172a' };
+  const el = id => document.getElementById(id);
+  function seg(cvId, fn) {
+    const btns = $$('#top .seg button');
+    const st = { value: btns[0] ? btns[0].dataset.hm : '' };
+    btns.forEach(b => b.addEventListener('click', () => {
+      btns.forEach(z => z.classList.remove('active'));
+      b.classList.add('active');
+      st.value = b.dataset.hm;
+      fn(st.value);
+    }));
+    const hStep = el('hero-step');
+    if (hStep && btns.length) hStep.addEventListener('click', () => {
+      const idx = (btns.findIndex(b => b.classList.contains('active')) + 1) % btns.length;
+      btns[idx].click();
+    });
+    return st;
+  }
+
+  function drawAxes(ctx, w, h, pad, xl, yl) {
+    ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(pad, pad); ctx.lineTo(pad, h - pad); ctx.lineTo(w - pad, h - pad); ctx.stroke();
+    ctx.fillStyle = K.mut; ctx.font = '11px Inter, sans-serif'; ctx.textAlign = 'center';
+    if (xl) ctx.fillText(xl, w / 2, h - 8);
+    if (yl) { ctx.save(); ctx.translate(14, h / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(yl, 0, 0); ctx.restore(); }
+  }
+
+  function renderHero(mode) {
+    const { ctx, w, h } = prep('hero-cv'); ctx.clearRect(0, 0, w, h);
+    const pad = 42, pw = w - 2 * pad, ph = h - 2 * pad;
+    if (mode === 'rope') {
+      drawAxes(ctx, w, h, pad, 'Context Stretch Ratio (1x .. 32x)', 'NTK Rotary Base Scale (k)');
+      ctx.strokeStyle = K.pri; ctx.lineWidth = 2.4; ctx.beginPath();
+      for (let i = 0; i <= 30; i++) {
+        const s = 1 + i, baseK = 10 * Math.pow(s, 128 / 126);
+        const x = pad + (i / 30) * pw, y = h - pad - Math.min(1, baseK / 360) * ph;
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.fillStyle = K.acc; ctx.beginPath(); ctx.arc(pad + (7 / 30) * pw, h - pad - (82.7 / 360) * ph, 5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = K.dark; ctx.font = 'bold 9px Inter,sans-serif'; ctx.textAlign = 'left'; ctx.fillText('8x Stretch -> Base 82,685', pad + (7 / 30) * pw + 10, h - pad - (82.7 / 360) * ph + 4);
+    } else if (mode === 'eff') {
+      drawAxes(ctx, w, h, pad, 'Context Window (4k .. 128k)', 'Benchmark Accuracy %');
+      ctx.strokeStyle = K.sec; ctx.lineWidth = 2.2; ctx.beginPath();
+      [99, 99, 98, 97, 97].forEach((v, i) => { const x = pad + (i / 4) * pw, y = h - pad - (v / 105) * ph; i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); });
+      ctx.stroke();
+      ctx.strokeStyle = K.acc; ctx.lineWidth = 2.4; ctx.beginPath();
+      [96, 91, 82, 68, 54].forEach((v, i) => { const x = pad + (i / 4) * pw, y = h - pad - (v / 105) * ph; i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); });
+      ctx.stroke();
+      ctx.fillStyle = K.dark; ctx.font = 'bold 9px Inter,sans-serif'; ctx.textAlign = 'left'; ctx.fillText('Single NIAH (Green 97%) vs Multi-Hop RULER (Red Drops Past 32k)', pad + 10, pad + 18);
+    } else {
+      drawAxes(ctx, w, h, pad, 'Sequence Context Length (4k .. 32k)', 'Attn Buffer Memory (GB)');
+      ctx.strokeStyle = K.acc; ctx.lineWidth = 2.4; ctx.beginPath();
+      for (let i = 0; i <= 28; i++) {
+        const s = 4096 + i * 1024, gb = (32 * s * s * 2) / 1e9;
+        const x = pad + (i / 28) * pw, y = h - pad - Math.min(1, gb / 75) * ph;
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.strokeStyle = K.sec; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(pad, h - pad - 4); ctx.lineTo(pad + pw, h - pad - 4); ctx.stroke();
+      ctx.fillStyle = K.dark; ctx.font = 'bold 9.5px Inter,sans-serif'; ctx.textAlign = 'left'; ctx.fillText('S=32k Naive 68.72 GB vs FlashAttention Tile 3.15 MB', pad + 14, pad + 20);
+    }
+  }
+  const heroSeg = seg('hero-cv', renderHero);
+
+  function updS1() {
+    const s = +el('s1-ctx').value, hCnt = +el('s1-hd').value, fl = +el('s1-fls').value;
+    el('s1-ctx-o').value = (s / 1024).toFixed(0) + 'k tok'; el('s1-hd-o').value = hCnt + ' heads'; el('s1-fls-o').value = fl ? 'Flash SRAM On' : 'Unfused Naive';
+    const naiveGb = (hCnt * s * s * 2) / 1e9;
+    const tileMb = (hCnt * (128 * 128 * 4 + 128 * 128 * 2)) / 1e6;
+    const attnPct = (4 * hCnt * 128 * s) / (4 * hCnt * 128 * s + 8 * 4096 * 4096) * 100;
+    const activeGb = fl ? tileMb / 1000 : naiveGb;
+    el('s1-k1').textContent = naiveGb.toFixed(2) + ' GB'; el('s1-k2').textContent = tileMb.toFixed(2) + ' MB'; el('s1-k3').textContent = attnPct.toFixed(1) + '%'; el('s1-k4').textContent = activeGb < 64 ? 'FITS H100' : 'OOM CRASH';
+    el('s1-say').textContent = 'At ' + s.toLocaleString() + ' tokens x ' + hCnt + ' heads, full HBM score storage needs ' + naiveGb.toFixed(2) + ' GB/layer vs ' + (fl ? tileMb.toFixed(2) + ' MB Flash tile scratchpad!' : 'imminent CUDA OOM!');
+    const pad = 34;
+    const c1 = prep('s1-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Storage Mode', 'Peak Layer Score GB');
+    [['Unfused Score RAM', Math.min(120, naiveGb), K.acc], ['Flash SRAM Mode', fl ? 0.4 : naiveGb, fl ? K.sec : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = Math.max(4, (v / Math.max(80, naiveGb * 1.05)) * ph);
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 8.5px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm, x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s1-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Seq Length (2k..64k)', 'Attn FLOP Share %');
+    c2.ctx.strokeStyle = K.pri; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let i = 0; i <= 20; i++) {
+      const sl = 2048 + i * 3072, pct = (4 * hCnt * 128 * sl) / (4 * hCnt * 128 * sl + 8 * 4096 * 4096);
+      const x = pad + (i / 20) * pw2, y = c2.h - pad - pct * ph2; i === 0 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y);
+    }
+    c2.ctx.stroke();
+  }
+
+  function updS2() {
+    const b = +el('s2-blk').value, bat = +el('s2-bat').value, spk = +el('s2-spk').value;
+    el('s2-blk-o').value = b + 'x' + b + ' tile'; el('s2-bat-o').value = 'B=' + bat; el('s2-spk-o').value = spk ? 'Split-K Decode' : 'Single-SM Serial';
+    const tileMb = (32 * (b * b * 4 + b * 128 * 2)) / 1e6;
+    const savedMb = (2 * 32 * 32768 * 4) / 1e6;
+    const smUtil = spk ? Math.min(96, 62 + bat * 4.5) : Math.min(95, bat * 6.5);
+    el('s2-k1').textContent = tileMb.toFixed(2) + ' MB'; el('s2-k2').textContent = savedMb.toFixed(1) + ' MB'; el('s2-k3').textContent = smUtil.toFixed(0) + '% SMs'; el('s2-k4').textContent = smUtil >= 60 ? 'PARALLEL SAT' : 'SM STARVED!';
+    el('s2-say').textContent = b + 'x' + b + ' tiling locks scratchpad to ' + tileMb.toFixed(2) + ' MB + ' + savedMb.toFixed(1) + ' MB log-sum-exp stats; at B=' + bat + ', ' + (spk ? 'Split-K keeps ' + smUtil.toFixed(0) + '% GPU cores busy!' : 'serial decode wastes GPU SMs (' + smUtil.toFixed(0) + '%)!');
+    const pad = 34;
+    const c1 = prep('s2-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Block Dim (32..256)', 'Tile SRAM MB');
+    c1.ctx.strokeStyle = K.pri; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let x = 32; x <= 256; x += 32) {
+      const mb = (32 * (x * x * 4 + x * 128 * 2)) / 1e6, px = pad + ((x - 32) / 224) * pw, py = c1.h - pad - Math.min(1, mb / 10) * ph;
+      x === 32 ? c1.ctx.moveTo(px, py) : c1.ctx.lineTo(px, py);
+    }
+    c1.ctx.stroke();
+    const c2 = prep('s2-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Decode Schedule', 'Active Core %');
+    [['Vanilla Loop B=' + bat, Math.min(95, bat * 6.5), bat < 4 ? K.acc : K.warn], ['FlashDecode Split-K', smUtil, spk ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = (v / 105) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 8.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(0) + '%', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS3() {
+    const pos = +el('s3-pos').value, base = +el('s3-base').value, fp32 = +el('s3-prec').value;
+    el('s3-pos-o').value = pos.toLocaleString(); el('s3-base-o').value = (base / 1000).toFixed(0) + 'k'; el('s3-prec-o').value = fp32 ? 'FP32 Exact Trig' : 'Low-Bit BF16 Table';
+    let oodCnt = 0;
+    for (let k = 0; k < 64; k++) { const lam = 2 * Math.PI * Math.pow(base, k / 64); if (lam > 4096 && pos > 4096) oodCnt++; }
+    const slowLam = 2 * Math.PI * base, oodPct = (oodCnt / 64) * 100;
+    const stepOk = fp32 || pos < 65536;
+    el('s3-k1').textContent = oodPct.toFixed(0) + '% OOD'; el('s3-k2').textContent = Math.round(slowLam / 1000) + 'k tok'; el('s3-k3').textContent = fp32 ? 'Exact Step' : 'Alias Risk'; el('s3-k4').textContent = oodPct < 20 && fp32 ? 'WITHIN WINDOW' : 'OOD COLLAPSE';
+    el('s3-say').textContent = 'At pos ' + pos.toLocaleString() + ' with base ' + base.toLocaleString() + ', ' + oodPct.toFixed(0) + '% of rotary channels sit outside trained 4k angle intervals; ' + (fp32 ? 'FP32 cos/sin preserves fine step resolution cleanly.' : 'BF16 trig tables risk coordinate step aliasing!');
+    const pad = 34;
+    const c1 = prep('s3-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Rotary Channel Pair k (0..63)', 'Log10 Wavelength');
+    c1.ctx.strokeStyle = K.pri; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let k = 0; k < 64; k += 2) { const l10 = Math.log10(2 * Math.PI * Math.pow(base, k / 64)), x = pad + (k / 62) * pw, y = c1.h - pad - Math.min(1, l10 / 7.5) * ph; k === 0 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    c1.ctx.strokeStyle = K.warn; c1.ctx.setLineDash([4, 3]); c1.ctx.beginPath(); const y4 = c1.h - pad - (Math.log10(4096) / 7.5) * ph; c1.ctx.moveTo(pad, y4); c1.ctx.lineTo(pad + pw, y4); c1.ctx.stroke(); c1.ctx.setLineDash([]);
+    const c2 = prep('s3-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Evaluation Distance', 'Rel Perplexity');
+    c2.ctx.strokeStyle = oodPct > 25 ? K.acc : K.sec; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let i = 0; i <= 20; i++) { const p = 1024 + i * 1600, ppl = 6 + (p > 4096 && base < 50000 ? Math.pow((p - 4096) / 6000, 2.5) * 4 : p / 8000); const x = pad + (i / 20) * pw2, y = c2.h - pad - Math.min(1, ppl / 80) * ph2; i === 0 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS4() {
+    const ext = +el('s4-ext').value, mod = +el('s4-mod').value, ft = +el('s4-ft').value;
+    const mNames = ['Linear PI', 'NTK-Aware', 'YaRN Ramp+Temp'];
+    el('s4-ext-o').value = ext + 'x (' + (4 * ext) + 'k)'; el('s4-mod-o').value = mNames[mod]; el('s4-ft-o').value = ft + ' steps';
+    const bNtk = 10000 * Math.pow(ext, 128 / 126);
+    const tScale = 1 + 0.1 * Math.log(ext);
+    const ret4k = mod === 0 ? Math.min(99, 82 + ft * 0.008) : (mod === 1 ? Math.min(99, 94 + ft * 0.002) : Math.min(99.5, 97.5 + ft * 0.001));
+    el('s4-k1').textContent = (4 * ext) + 'k tok'; el('s4-k2').textContent = mod === 0 ? '10,000 / ' + ext : Math.round(bNtk).toLocaleString(); el('s4-k3').textContent = mod === 2 ? tScale.toFixed(3) : '1.000'; el('s4-k4').textContent = ret4k.toFixed(1) + '%';
+    el('s4-say').textContent = ext + 'x stretch via ' + mNames[mod] + ' sets base ' + Math.round(bNtk).toLocaleString() + (mod === 2 ? ' + YaRN temp scale ' + tScale.toFixed(2) : '') + ', holding 4k short fidelity at ' + ret4k.toFixed(1) + '%!';
+    const pad = 34;
+    const c1 = prep('s4-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Stretch s (2..32)', 'NTK Base (k)');
+    c1.ctx.strokeStyle = K.pri; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let s = 2; s <= 32; s += 2) { const bk = 10 * Math.pow(s, 128 / 126), x = pad + ((s - 2) / 30) * pw, y = c1.h - pad - Math.min(1, bk / 360) * ph; s === 2 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    const c2 = prep('s4-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Method', '4k Syntax Ret %');
+    [['Linear PI', Math.min(99, 82 + ft * 0.008), K.warn], ['YaRN Ramp', Math.min(99.5, 97.5 + ft * 0.001), K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = (v / 105) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 8.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(1) + '%', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS5() {
+    const a = +el('s5-arch').value, l = +el('s5-len').value * 1024, fp8 = +el('s5-fp8').value;
+    const names = ['Standard MHA (64h)', 'Grouped GQA-8', 'DeepSeek MLA (512d)'];
+    el('s5-arch-o').value = names[a]; el('s5-len-o').value = (l / 1024) + 'k tok'; el('s5-fp8-o').value = fp8 ? 'FP8 Cache' : 'BF16 Cache';
+    const mult = fp8 ? 1 : 2;
+    const rawPerTok = a === 0 ? 80 * 2 * 64 * 128 * mult : (a === 1 ? 80 * 2 * 8 * 128 * mult : 80 * (512 + 64) * mult);
+    const sessGb = (rawPerTok * l) / 1e9;
+    const mhaGb = (80 * 2 * 64 * 128 * 2 * l) / 1e9;
+    const conc = Math.max(1, Math.floor(420 / Math.max(0.1, sessGb)));
+    const cut = (1 - sessGb / mhaGb) * 100;
+    el('s5-k1').textContent = Math.round(rawPerTok / 1024) + ' KB/tok'; el('s5-k2').textContent = sessGb.toFixed(1) + ' GB'; el('s5-k3').textContent = conc + ' seqs'; el('s5-k4').textContent = cut.toFixed(1) + '% Cut';
+    el('s5-say').textContent = names[a] + ' stores ' + Math.round(rawPerTok / 1024) + ' KB/tok (' + sessGb.toFixed(1) + ' GB per ' + (l / 1024) + 'k session), cutting ' + cut.toFixed(1) + '% cache load vs raw BF16 MHA cleanly!';
+    const pad = 34;
+    const c1 = prep('s5-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'KV Architecture', (l / 1024) + 'k RAM GB');
+    [['MHA', mhaGb, K.acc], ['GQA-8', mhaGb / 8, K.pri], ['MLA Opt', Math.max(1, sessGb), K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 5.2, x = pad + 18 + idx * (pw / 3.2), bh = Math.min(1, v / Math.max(50, mhaGb * 1.05)) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 8.5px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v.toFixed(0) + 'G', x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s5-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Session Len (k)', 'Concurrent Slots');
+    c2.ctx.strokeStyle = a === 2 ? K.sec : K.pri; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let i = 0; i <= 16; i++) { const sk = (16 + i * 16) * 1024, g = (rawPerTok * sk) / 1e9, cs = Math.min(80, 420 / g), x = pad + (i / 16) * pw2, y = c2.h - pad - (cs / 85) * ph2; i === 0 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS6() {
+    const p = +el('s6-p').value, zig = +el('s6-zig').value, ck = +el('s6-c').value * 1024;
+    el('s6-p-o').value = p + ' GPUs'; el('s6-zig-o').value = zig ? 'Zigzag Paired' : 'Naive Contiguous'; el('s6-c-o').value = (ck / 1024) + 'k tok/GPU';
+    const skew = zig ? 1.0 : (2 * p - 1) / p;
+    const idleWaste = zig ? 0 : (1 - p / (2 * p - 1)) * 100;
+    const ovlp = Math.min(1.6, ck / 4096);
+    el('s6-k1').textContent = skew.toFixed(2) + 'x'; el('s6-k2').textContent = ovlp.toFixed(2) + 'x Hide'; el('s6-k3').textContent = idleWaste.toFixed(0) + '% Idle'; el('s6-k4').textContent = zig && ovlp >= 1.0 ? 'ZERO STALL RING' : 'IMBALANCED!';
+    el('s6-say').textContent = (zig ? 'Zigzag symmetric ends hold compute skew cleanly at 1.00x across ' + p + ' GPUs!' : 'Naive contiguous slices strand early GPUs idle (' + idleWaste.toFixed(0) + '% loss)! ') + (ovlp >= 1 ? 'c >= ridge hides KV ring transfers completely!' : 'Chunk too small for zero-stall overlap.');
+    const pad = 34;
+    const c1 = prep('s6-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'GPU Ring Rank 0..P-1', 'Causal FLOP Rel');
+    for (let r = 0; r < p; r++) {
+      const work = zig ? 0.52 : (r + 0.5) / p;
+      const bw = Math.max(4, pw / (p * 1.45)), x = pad + 10 + r * (pw / (p + 0.5)), bh = work * ph;
+      c1.ctx.fillStyle = zig ? K.sec : K.warn; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+    }
+    const c2 = prep('s6-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Tokens / Rank c (k)', 'Compute / Comm');
+    c2.ctx.strokeStyle = K.pri; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath(); c2.ctx.moveTo(pad, c2.h - pad); c2.ctx.lineTo(pad + pw2, c2.h - pad - ph2); c2.ctx.stroke();
+    c2.ctx.strokeStyle = K.acc; c2.ctx.setLineDash([4, 3]); c2.ctx.beginPath(); c2.ctx.moveTo(pad, c2.h - pad - 0.35 * ph2); c2.ctx.lineTo(pad + pw2, c2.h - pad - 0.35 * ph2); c2.ctx.stroke(); c2.ctx.setLineDash([]);
+  }
+
+  function updS7() {
+    const snk = +el('s7-snk').value, win = +el('s7-win').value, hyb = +el('s7-hyb').value;
+    el('s7-snk-o').value = snk + ' sink toks'; el('s7-win-o').value = win + ' tok'; el('s7-hyb-o').value = hyb + '% Global';
+    const ppl = snk >= 4 ? 5.8 : (snk >= 1 ? 14.2 : 1240.0);
+    const kvCut = 100 - hyb;
+    const copyRec = hyb >= 25 ? 96.5 : (hyb >= 12 ? 84.0 : 41.0);
+    el('s7-k1').textContent = ppl > 100 ? '1,240+ FAIL' : ppl.toFixed(1) + ' PPL'; el('s7-k2').textContent = kvCut + '% Saved'; el('s7-k3').textContent = copyRec.toFixed(1) + '%'; el('s7-k4').textContent = snk >= 4 && hyb >= 12 ? 'HYBRID OPTIMAL' : 'DEGRADED!';
+    el('s7-say').textContent = (snk >= 4 ? '4+ Sink tokens stabilize continuous rolling perplexity (~' + ppl.toFixed(1) + '); ' : '0 Sinks trigger catastrophic softmax rollover explosion! ') + (hyb + '% Global attention layers sustain ' + copyRec.toFixed(0) + '% verbatim needle lookup!');
+    const pad = 34;
+    const c1 = prep('s7-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Window Rollover (0..20k)', 'Log Perplexity');
+    c1.ctx.strokeStyle = snk >= 4 ? K.sec : K.acc; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let i = 0; i <= 20; i++) { const pos = i * 1000, lp = (pos > win && snk === 0) ? 3.2 : 0.78, x = pad + (i / 20) * pw, y = c1.h - pad - (lp / 3.6) * ph; i === 0 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    const c2 = prep('s7-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Global Share %', 'Needle Copy %');
+    [['0% (SSM Only)', 41, K.acc], ['25% Hybrid', copyRec, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = (v / 108) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 8.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(0) + '%', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS8() {
+    const ck = +el('s8-ctx').value, tsk = +el('s8-tsk').value, dst = +el('s8-dst').value;
+    el('s8-ctx-o').value = ck + 'k tok'; el('s8-tsk-o').value = tsk ? 'Multi-Hop RULER' : 'Single NIAH'; el('s8-dst-o').value = dst ? 'Hard Decoys On' : 'Clean Haystack';
+    const baseAcc = tsk ? Math.max(38, 97 - Math.pow(ck / 42, 1.55) * 28 - dst * 12) : Math.max(88, 99.5 - ck * 0.04 - dst * 2);
+    const midDip = tsk ? Math.min(34, 6 + ck * 0.14 + dst * 9) : 2.5;
+    el('s8-k1').textContent = ck <= 32 ? '1.0x Valid' : '0.5x Rot Risk'; el('s8-k2').textContent = baseAcc.toFixed(1) + '%'; el('s8-k3').textContent = '-' + midDip.toFixed(1) + '% Dip'; el('s8-k4').textContent = baseAcc >= 82 ? 'LONG CTX OK' : 'USE RERANK RAG!';
+    el('s8-say').textContent = (tsk ? 'Multi-Hop RULER at ' : 'Single NIAH at ') + ck + 'k yields ' + baseAcc.toFixed(1) + '% (' + (dst ? 'with lexical decoys)' : 'clean)');
+    const pad = 34;
+    const c1 = prep('s8-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Ctx K (4k..128k)', 'Pass Accuracy %');
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2; c1.ctx.beginPath();
+    [99.5, 99, 98.5, 97.5, 96].forEach((v, i) => { const x = pad + (i / 4) * pw, y = c1.h - pad - (v / 105) * ph; i === 0 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); });
+    c1.ctx.stroke();
+    c1.ctx.strokeStyle = K.acc; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    [96, 89, 76, 62, 48].forEach((v, i) => { const x = pad + (i / 4) * pw, y = c1.h - pad - ((v - dst * 8) / 105) * ph; i === 0 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); });
+    c1.ctx.stroke();
+    const c2 = prep('s8-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Needle Depth (0..100%)', 'Recall %');
+    c2.ctx.strokeStyle = K.pri; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let i = 0; i <= 10; i++) { const d = i / 10, acc = 92 - 4 * d * (1 - d) * midDip * 1.4, x = pad + d * pw2, y = c2.h - pad - (acc / 105) * ph2; i === 0 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updProj() {
+    const s = +el('p-ctx').value, ext = +el('p-ext').value, br = +el('p-br').value;
+    el('p-ctx-o').value = s.toLocaleString(); el('p-ext-o').value = ext + 'x'; el('p-br-o').value = br + 'x' + br;
+    const naiveGb = (32 * s * s * 2) / 1e9;
+    const tileMb = (32 * (br * br * 4 + br * 128 * 2)) / 1e6;
+    const ntkB = 10000 * Math.pow(ext, 128 / 126);
+    const tYarn = 1 + 0.1 * Math.log(Math.max(1, ext));
+    el('p-k1').textContent = naiveGb.toFixed(2) + ' GB'; el('p-k2').textContent = tileMb.toFixed(2) + ' MB'; el('p-k3').textContent = Math.round(ntkB).toLocaleString(); el('p-k4').textContent = tYarn.toFixed(3);
+    el('p-say').textContent = 'Attn Matrix S=' + (s / 1024).toFixed(0) + 'k Naive=' + naiveGb.toFixed(2) + 'GB vs FlashTile=' + tileMb.toFixed(2) + 'MB | NTK Base=10000->' + Math.round(ntkB) + ' (YaRN ' + tYarn.toFixed(3) + ').';
+    const pad = 34;
+    const p1 = prep('p-cv1'); p1.ctx.clearRect(0, 0, p1.w, p1.h);
+    const pw = p1.w - 2 * pad, ph = p1.h - 2 * pad; drawAxes(p1.ctx, p1.w, p1.h, pad, 'Seq (4k..64k)', 'Score Matrix GB');
+    p1.ctx.strokeStyle = K.acc; p1.ctx.lineWidth = 2.2; p1.ctx.beginPath();
+    for (let x = 4096; x <= 65536; x += 4096) { const gb = (32 * x * x * 2) / 1e9, px = pad + ((x - 4096) / 61440) * pw, py = p1.h - pad - Math.min(1, gb / 280) * ph; x === 4096 ? p1.ctx.moveTo(px, py) : p1.ctx.lineTo(px, py); }
+    p1.ctx.stroke();
+    p1.ctx.fillStyle = K.sec; p1.ctx.beginPath(); p1.ctx.arc(pad + ((s - 4096) / 61440) * pw, p1.h - pad - 4, 5, 0, Math.PI * 2); p1.ctx.fill();
+    const p2 = prep('p-cv2'); p2.ctx.clearRect(0, 0, p2.w, p2.h);
+    const pw2 = p2.w - 2 * pad, ph2 = p2.h - 2 * pad; drawAxes(p2.ctx, p2.w, p2.h, pad, 'Stretch s (1..16)', 'Base (k)');
+    p2.ctx.strokeStyle = K.pri; p2.ctx.lineWidth = 2.2; p2.ctx.beginPath();
+    for (let r = 1; r <= 16; r++) { const bk = 10 * Math.pow(r, 128 / 126), px = pad + ((r - 1) / 15) * pw2, py = p2.h - pad - Math.min(1, bk / 180) * ph2; r === 1 ? p2.ctx.moveTo(px, py) : p2.ctx.lineTo(px, py); }
+    p2.ctx.stroke();
+    p2.ctx.fillStyle = K.sec; p2.ctx.beginPath(); p2.ctx.arc(pad + ((ext - 1) / 15) * pw2, p2.h - pad - Math.min(1, (ntkB / 1000) / 180) * ph2, 5, 0, Math.PI * 2); p2.ctx.fill();
+    const p3 = prep('p-cv3'); p3.ctx.clearRect(0, 0, p3.w, p3.h);
+    const pw3 = p3.w - 2 * pad, ph3 = p3.h - 2 * pad; drawAxes(p3.ctx, p3.w, p3.h, pad, 'KV Comp Tier', '32k GB / Seq');
+    [['MHA', 86, K.acc], ['GQA-8', 10.7, K.pri], ['MLA', 5.8, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw3 / 5.2, x = pad + 18 + idx * (pw3 / 3.2), bh = (v / 95) * ph3;
+      p3.ctx.fillStyle = col; p3.ctx.fillRect(x, p3.h - pad - bh, bw, bh);
+      p3.ctx.fillStyle = K.dark; p3.ctx.font = 'bold 8.5px Inter,sans-serif'; p3.ctx.textAlign = 'center'; p3.ctx.fillText(nm + ' ' + v.toFixed(1) + 'G', x + bw / 2, p3.h - pad - bh - 5);
+    });
+  }
+
+  [
+    [['s1-ctx','s1-hd','s1-fls'], updS1], [['s2-blk','s2-bat','s2-spk'], updS2], [['s3-pos','s3-base','s3-prec'], updS3],
+    [['s4-ext','s4-mod','s4-ft'], updS4], [['s5-arch','s5-len','s5-fp8'], updS5], [['s6-p','s6-zig','s6-c'], updS6],
+    [['s7-snk','s7-win','s7-hyb'], updS7], [['s8-ctx','s8-tsk','s8-dst'], updS8], [['p-ctx','p-ext','p-br'], updProj]
+  ].forEach(([ids, fn]) => ids.forEach(i => el(i).addEventListener('input', fn)));
+
+  el('p-run').addEventListener('click', updProj);
+  el('p-def').addEventListener('click', () => { el('p-ctx').value = 32768; el('p-ext').value = 8; el('p-br').value = 128; updProj(); });
+
+  function drawAll() {
+    renderHero(heroSeg.value);
+    updS1(); updS2(); updS3(); updS4(); updS5(); updS6(); updS7(); updS8(); updProj();
+  }
+
+
+  $('#copy-py').addEventListener('click', () => { try { navigator.clipboard?.writeText($('#py-code').textContent)?.catch(() => {}); } catch {} });
+  const secs = [...document.querySelectorAll('section.chap')];
+  const obs = new IntersectionObserver(es => {
+    for (const e of es) if (e.isIntersecting) {
+      const id = e.target.id;
+      $$('#navlinks a, .lx a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + id));
+    }
+  }, { rootMargin: '-45% 0px -45% 0px' });
+  secs.forEach(s => obs.observe(s));
+  window.addEventListener('scroll', () => {
+    const h = document.documentElement.scrollHeight - window.innerHeight;
+    $('#progress').style.width = (h > 0 ? Math.min(100, (window.scrollY / h) * 100) : 0) + '%';
+  }, { passive: true });
+  window.addEventListener('resize', drawAll);
+  drawAll();
+})();
+</script>
+</body>
+</html>

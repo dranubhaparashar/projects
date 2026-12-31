@@ -367,12 +367,12 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 
 | Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
 |---|---|---|---|---|---|---|---|
-| 22.1 | Long-Context Architectures | long-context-architectures | pending | pending | pending | pending | planned |
-| 22.2 | Advanced Reasoning Models | advanced-reasoning-models | pending | pending | pending | pending | planned |
-| 22.3 | Test-Time Computation | test-time-computation | pending | pending | pending | pending | planned |
-| 22.4 | Structured Output and Constrained Decoding | structured-output-constrained-decoding | pending | pending | pending | pending | planned |
-| 22.5 | Advanced Retrieval and Reranking | advanced-retrieval-reranking | pending | pending | pending | pending | planned |
-| 22.6 | Agentic RAG | agentic-rag | pending | pending | pending | pending | planned |
+| 22.1 | Long-Context Architectures | long-context-architectures | done | `143KB, 8670w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 22.2 | Advanced Reasoning Models | advanced-reasoning-models | done | `147KB, 8511w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 22.3 | Test-Time Computation | test-time-computation | done | `143KB, 8511w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 22.4 | Structured Output and Constrained Decoding | structured-output-constrained-decoding | done | `148KB, 8506w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 22.5 | Advanced Retrieval and Reranking | advanced-retrieval-reranking | done | `149KB, 8506w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 22.6 | Agentic RAG | agentic-rag | done | `149KB, 8505w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 22.7 | Model Context Protocol | model-context-protocol | pending | pending | pending | pending | planned |
 | 22.8 | Agent-to-Agent Communication | agent-to-agent-communication | pending | pending | pending | pending | planned |
 | 22.9 | Autonomous Workflow Orchestration | autonomous-workflow-orchestration | pending | pending | pending | pending | planned |
