@@ -407,12 +407,12 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 | 24.4 | Surrogate Modelling | surrogate-modelling | done | `145KB, 8512w, 20cv, 26eq, 17how` | OK | desktop+mobile clean | indexed (branch) |
 | 24.5 | AI for Molecular Discovery | ai-molecular-discovery | done | `145KB, 8597w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 24.6 | Protein Structure Prediction | protein-structure-prediction | done | `147KB, 8503w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
-| 24.7 | AI in Drug Discovery | ai-drug-discovery | pending | pending | pending | pending | planned |
-| 24.8 | Computational Biology | computational-biology | pending | pending | pending | pending | planned |
-| 24.9 | AI for Climate Modelling | ai-climate-modelling | pending | pending | pending | pending | planned |
-| 24.10 | AI for Digital Twins | ai-digital-twins | pending | pending | pending | pending | planned |
-| 24.11 | Scientific Inverse Problems | scientific-inverse-problems | pending | pending | pending | pending | planned |
-| 24.12 | Automated Scientific Discovery | automated-scientific-discovery | pending | pending | pending | pending | planned |
+| 24.7 | AI in Drug Discovery | ai-drug-discovery | done | `148KB, 8523w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 24.8 | Computational Biology | computational-biology | done | `151KB, 8503w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 24.9 | AI for Climate Modelling | ai-climate-modelling | done | `147KB, 8542w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 24.10 | AI for Digital Twins | ai-digital-twins | done | `147KB, 8508w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 24.11 | Scientific Inverse Problems | scientific-inverse-problems | done | `147KB, 8510w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 24.12 | Automated Scientific Discovery | automated-scientific-discovery | done | `149KB, 8510w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 
 ### Part 25: Alternative AI Paradigms & Computational Intelligence (11 chapters)
 
