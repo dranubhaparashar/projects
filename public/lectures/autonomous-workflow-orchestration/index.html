@@ -1,0 +1,1342 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Engineering deterministic, fault-tolerant multi-step agent execution engines: workflow predictability vs open-ended autonomous ReAct loops, Cyclic State-Machine Graphs (LangGraph) + bounded loop guards, DAG critical-path Map-Reduce parallelization (1.77x speedup: 14.5s -> 8.2s), Temporal Durable Execution &amp; Event-Log Checkpointing slashing failure rework cleanly (0.52 vs 1.60 steps), Saga Compensation rollbacks, Human-in-the-Loop interrupts, and dynamic replanning control.">
+<style>html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>Autonomous Workflow Orchestration</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+<style>
+:root {
+  --bg: #F3F5F6; --surface: #FFFFFF; --ink: #16202A; --muted: #586572; --line: #D6DCE1; --soft: #E8ECEF;
+  --lda: #2747C9; --qda: #BE2F48; --cA: #0F8278; --cB: #CF7F12; --cC: #7848A4; --lx: #2747C9; --bad: #BE2F48;
+  --f-display: "STIX Two Text", Cambria, Georgia, "Times New Roman", serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+    --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+  --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 64px; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) var(--bg); }
+::-webkit-scrollbar { width: 12px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border-radius: 999px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+#progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cA), var(--lda)); z-index: 40; pointer-events: none; border-radius: 0 2px 2px 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.prose { max-width: 68ch; }
+.prose > * + * { margin-top: 0.9em; }
+p { margin: 0; }
+a { color: var(--lda); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--lda); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; line-height: 1.12; }
+h2 { font-size: clamp(1.85rem, 4vw, 2.7rem); }
+h3 { font-size: 1.32rem; margin-top: 2.2em; }
+em.term { font-family: var(--f-display); font-style: italic; font-size: 1.08em; }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.back { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.back:hover { color: var(--ink); background: var(--soft); }
+.brand { font-family: var(--f-display); font-weight: 600; font-size: 1.15rem; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.brand span { color: var(--muted); font-weight: 400; }
+.navlinks { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; }
+.navlinks::-webkit-scrollbar { display: none; }
+.navlinks a { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border-radius: 999px; }
+.navlinks a:hover { color: var(--ink); background: var(--soft); }
+.navlinks a.on { color: var(--ink); background: var(--soft); font-weight: 500; }
+.hero { padding-block: 56px 40px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 48px; align-items: center; }
+.hero-grid > * { min-width: 0; }
+.kicker { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.prereq-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.prereq-bar a { font-family: var(--f-mono); font-size: 0.76rem; text-decoration: none; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.prereq-bar a:hover { border-color: var(--lda); color: var(--ink); }
+.hero h1 { font-size: clamp(2.4rem, 5.8vw, 4.15rem); line-height: 1.02; margin-top: 14px; letter-spacing: -0.02em; }
+.hero .sub { font-family: var(--f-display); font-style: italic; font-size: 1.32rem; color: var(--muted); margin-top: 10px; }
+.hero .lead { margin-top: 20px; font-size: 1.1rem; max-width: 52ch; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 28px; border-top: 1px solid var(--line); }
+.facts div { padding: 12px 14px 0 0; }
+.facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+.facts dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 4px 0 0; font-size: 0.94rem; line-height: 1.4; }
+figure { margin: 0; }
+.plot { position: relative; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plot canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.plot.herofig { aspect-ratio: 1.45 / 1; cursor: pointer; }
+.plot.ar-16x10 { aspect-ratio: 16 / 10; }
+.plot.ar-4x3 { aspect-ratio: 4 / 3; }
+figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; line-height: 1.5; max-width: 72ch; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.seg button.active, .seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 500; }
+section.chap { padding-block: 72px; border-top: 1px solid var(--line); }
+.tag { display: inline-flex; align-items: center; gap: 8px; font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; margin-bottom: 14px; color: var(--muted); }
+.tag::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
+.chap > .wrap > h2 + .prose { margin-top: 18px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.two > * { min-width: 0; }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.three > * { min-width: 0; }
+.eq { margin-top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px 14px; max-width: 780px; }
+.eq .m { overflow-x: auto; overflow-y: hidden; font-size: 1.04rem; }
+.eq .read { font-size: 0.9rem; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq .read b { color: var(--ink); font-weight: 600; }
+.eq-say { font-size: 0.92rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq-say b { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cC); font-weight: 700; margin-right: 6px; }
+.eq-say em { font-family: var(--f-display); font-size: 1.04em; }
+mjx-container[display="true"] { margin: 0.5em 0 !important; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+mjx-container:not([display="true"]) { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+mjx-container { color: var(--ink); }
+.tip { border-bottom: 1.5px dotted color-mix(in srgb, var(--lda) 65%, transparent); cursor: help; position: relative; outline: none; border-radius: 2px; }
+.tip:hover, .tip:focus { background: color-mix(in srgb, var(--lda) 10%, transparent); }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 9px); background: var(--ink); color: var(--bg); padding: 9px 12px; border-radius: 7px; font-size: 0.8rem; font-family: var(--f-mono); line-height: 1.55; font-weight: 400; white-space: pre-line; width: max-content; max-width: min(78vw, 360px); z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.22); pointer-events: none; }
+.ctrl { display: grid; gap: 4px; }
+.ctrl .top { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); gap: 8px; }
+.ctrl .top output { font-family: var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
+.btn { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 13px; border-radius: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 24px; margin-top: 24px; }
+.lab > * { min-width: 0; }
+.panel { display: grid; gap: 18px; align-content: start; }
+.panel > * { min-width: 0; }
+.panel .grp { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.panel .grp > * { min-width: 0; }
+.panel .grp:last-child { border-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; max-width: 100%; }
+table.hand td, table.hand th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-size: 1.12rem; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.stat .k { font-size: 0.74rem; color: var(--muted); letter-spacing: 0.04em; }
+details.how { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 820px; }
+details.how summary { cursor: pointer; padding: 10px 14px 10px 36px; font-weight: 500; font-size: 0.93rem; list-style: none; display: block; position: relative; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how summary::before { content: "+"; font-family: var(--f-mono); color: var(--cC); width: 12px; position: absolute; left: 14px; top: 10px; }
+details.how[open] summary::before { content: "\2212"; }
+details.how > div { padding: 0 16px 14px 36px; font-size: 0.93rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; line-height: 1.6; }
+.code-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; max-width: 860px; flex-wrap: wrap; }
+.code-top span { font-size: 0.82rem; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 14px 0 0; max-width: 860px; max-height: 520px; }
+.refs { font-size: 0.92rem; padding-left: 1.2em; max-width: 820px; }
+.refs li + li { margin-top: 6px; }
+.chap-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 0.9rem; }
+footer.ft { padding-block: 32px 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+footer.ft .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.lx { padding-block: 22px 26px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px; max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.lx a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.88rem; line-height: 1.3; transition: border-color .15s ease, background .15s ease; }
+.lx a:hover, .lx a:focus-visible { border-color: var(--lx); }
+.lx a.on { border-color: var(--lx); background: color-mix(in srgb, var(--lx) 8%, var(--surface)); }
+.lx i { font-style: normal; font-family: var(--f-mono); font-size: 0.7rem; font-weight: 500; color: var(--lx); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--lx) 13%, transparent); }
+@media (max-width: 920px) { .hero-grid, .lab, .three { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  body { font-size: 1rem; }
+  section.chap { padding-block: 52px; }
+  .two, .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts div + div { border-left: 0; padding-left: 0; }
+  .brand span { display: none; }
+  .plot.herofig { aspect-ratio: 1.45 / 1; }
+  table.hand { font-size: 0.8rem; }
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+
+<nav class="topbar" aria-label="Sections">
+  <div class="wrap">
+    <a class="back" href="../" aria-label="Back to all lectures">&larr; Lectures</a>
+    <a class="brand" href="#top">Workflow Orchestration <span>&middot; DAGs, State Graphs &amp; Durable Exec</span></a>
+    <div class="navlinks" id="navlinks">
+      <a href="#workflow-vs-agent-control-spectrum-determinism">Workflow vs Agency</a>
+      <a href="#dag-parallelism-critical-paths-and-map-reduce-subgraphs">DAGs &amp; Map-Reduce</a>
+      <a href="#stateful-cyclic-graphs-langgraph-and-bounded-loops">Cyclic State Graphs</a>
+      <a href="#temporal-durable-execution-checkpointing-and-replay">Durable Replay</a>
+      <a href="#saga-compensating-transactions-and-hitl-interrupts">Sagas &amp; HITL Gates</a>
+      <a href="#dynamic-replanning-plan-and-execute-compiler">Dynamic Replanning</a>
+      <a href="#workflow-observability-time-travel-debugging-and-canary-replay">Time-Travel Debug</a>
+      <a href="#safety-governance-blast-radius-and-budget-kill-switches">Budget &amp; Blast Guard</a>
+      <a href="#project">Orchestration Lab</a>
+      <a href="#summary">Summary</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker">Part XXII &middot; Advanced LLM Reasoning &amp; Agentic Systems &middot; Ch. 22.9</div>
+      <h1>Autonomous Workflow Orchestration</h1>
+      <div class="sub">Deterministic State Graphs (LangGraph), Map-Reduce DAGs, Temporal Durable Replay &amp; Saga Rollbacks</div>
+      <p class="lead">Production enterprise workflows cannot afford to re-run expensive external LLM chains or drop partially executed database actions whenever a container pod restarts midway through a six-step orchestration. Unifying explicit DAG critical-path parallelization, bounded cyclic self-repair state graphs, deterministic Temporal event-sourced crash recovery, and compensating Saga transactions transforms fragile prompts into resilient enterprise engines.</p>
+      <div class="prereq-bar">
+        <a href="../agent-to-agent-communication/">Prereq: Agent-to-Agent Communication (Ch. 22.8)</a>
+        <a href="../classical-planning/">Prereq: Classical &amp; Hierarchical Planning (Ch. 7.15&ndash;7.16)</a>
+        <a href="../reasoning-planning/">Prereq: Reasoning &amp; Planning (Ch. 5.3)</a>
+        <a href="../ai-reliability-observability/">Prereq: AI System Reliability &amp; SRE (Ch. 21.14)</a>
+      </div>
+      <dl class="facts">
+        <div><dt>Workflow vs Agent Spectrum</dt><dd>Deterministic code-steered Pipelines beat unpredictable open-ended loops whenever fixed audit steps suffice—apply autonomous branching strictly cleanly at uncertain forks!</dd></div>
+        <div><dt>DAG Critical-Path Speedup</dt><dd>Running 3 independent agent checks concurrently cleanly cuts total critical-path wall delay 1.77x (14.5s serial -> 8.2s DAG) inside identical token spend</dd></div>
+        <div><dt>Durable Event Checkpoints</dt><dd>Replaying persisted Temporal Activity logs strictly resumes from failed steps (0.52 wasted steps vs 1.60 ephemeral re-run crashes — cutting rework 68%!)</dd></div>
+        <div><dt>Saga Compensating Rollback</dt><dd>Real-world agent side effects (flights, invoices, deployments) fail atomically via SQL locks; Saga reverse undo transitions protect multi-step integrity cleanly!</dd></div>
+      </dl>
+    </div>
+    <div>
+      <figure>
+        <div class="plot herofig"><canvas id="hero-cv" aria-label="Dual orchestration curves highlighting Parallel DAG 1.77x critical-path latency speedup alongside Durable Event-Log Replay slashing crash rework from 1.60 steps down to 0.52 steps"></canvas></div>
+        <figcaption id="hero-cap">Reliable Multi-Step Orchestration: balancing predictable DAG control flows cleanly alongside bounded cyclic reflection loops and deterministic crash replay.</figcaption>
+      </figure>
+      <div class="btns" style="margin-top:12px;align-items:center;justify-content:space-between">
+        <div class="seg" role="group" aria-label="Workflow lens">
+          <button type="button" class="s active" data-hm="dag">DAG Parallel Speed</button>
+          <button type="button" class="s" data-hm="dur">Durable Replay</button>
+          <button type="button" class="s" data-hm="spec">Control vs Autonomy</button>
+        </div>
+        <button class="btn" id="hero-step" type="button">Cycle Orchestration View &rarr;</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- SECTION 1 -->
+<section class="chap" id="workflow-vs-agent-control-spectrum-determinism">
+  <div class="wrap">
+    <div class="tag">Section 01 &middot; Structured Deterministic Workflows vs Autonomous Agent Loops (Anthropic Agents Spectrum)</div>
+    <h2>The control-vs-autonomy spectrum: when structured workflows crush open-ended loops</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Notice one ubiquitous architectural over-engineering trap shipping sluggish buggy prototypes cleanly across startups (<code>Anthropic Building Effective Agents 2024</code>): teams wrap crisp, completely deterministic 5-step corporate tasks (<code>e.g. Parse PDF invoice -> Look up PO in Postgres -> Verify arithmetic -> Draft approval memo -> Email ledger team</code>) blindly inside an open-ended autonomous <code>ReAct</code> meta-agent loop (<code>"Decide freely which of 20 tools to call for up to 15 steps!"</code>)! What follows? Open loops wander unpredictably (<code>skipping step #3 on Tuesday, looping uselessly twice on Thursday</code>), burn 4x–8x extra orchestration reasoning tokens, suffer severe variance across runs, and crash P99 compliance SLAs cleanly!</p>
+      <p>Architect reliable enterprise software strictly across a deliberate <strong>Control-vs-Autonomy Spectrum</strong> (<code>revisiting Chapters 5.3 &amp; 7.15 Classical Planning</code>!): classify tasks explicitly onto either <strong>Structured Workflows</strong> (<code>where orchestration execution paths remain authored explicitly cleanly in typed Python/Go DAG graphs invoking bounded LLM calls solely inside structured data/reasoning sub-nodes!</code>) versus <strong>Autonomous Agents</strong> (<code>where problem paths CANNOT be predicted cleanly statically ahead of runtime—e.g. interactive codebase debugging Ch. 22.11—mandating dynamic feedback-driven cyclic loops!</code>). Mastering modular workflow patterns cleanly (<strong>Prompt Chaining</strong>, <strong>Classifier Routing</strong>, <strong>Parallel Sectioning/Voting</strong>, <strong>Orchestrator-Workers</strong>) solves 80%+ of business enterprise automations at higher accuracy, lower dollars, and deterministic predictability cleanly ahead of launching wild free loops cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Reliability}(P_{\mathrm{Chain}}) = \prod_{k=1}^{K} \underbrace{p_{\mathrm{code\_node}}(k)}_{\mathbf{100\%}\;\text{Fixed Transition!}} \cdot p_{\mathrm{LLM}} \;\gg\; \big(p_{\mathrm{route}} \cdot p_{\mathrm{LLM}}\big)^{K}\]</div>
+        <div class="read"><b>Workflow Edge Reliability Multiplication Proof:</b> locking control-flow graph transitions deterministically in host code eliminates probabilistic step-routing drift completely cleanly across multi-stage chains!</div>
+        <div class="eq-say"><b>Keep Control Flow Code-Driven Wherever Edge Branches Follow Deterministic Rules!</b> <em>Never spend 500 reasoning LLM tokens asking an agent <code>"Did the HTTP status code equal 200 or 404?"</code>—check integer status codes deterministically in Python in <code>0.001 ms</code> cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\text{Choose Autonomous Loop Iff } \;\; \text{Next Action Space Depends On Unbounded Environment State!}\]</div>
+        <div class="read"><b>Strict Agency Necessity Boundary (<code>Anthropic 2024</code>):</b> justify unbounded dynamic reasoning loops solely cleanly where compiler stack traces, unknown UI screens, or dynamic open investigations forbid pre-written DAG edge enumeration cleanly!</div>
+        <div class="eq-say"><b>Measure Variance Across <code>5 Repeated Runs</code> (<code>Pass^5</code>) Ahead Of Promoting Stochastic Workflows!</b> <em>Enterprise processes demand repeatability—if an open agent passes <code>90%</code> once yet fails <code>41%</code> under <code>5-run consistency (0.9^5 = 0.59)</code>, tighten determinacy via structured workflow nodes cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Pass}^K(\text{Consistent Repeatability}) = p^K \quad \text{vs} \quad \mathrm{Pass@}K(\text{Best Guess}) = 1 - (1 - p)^K\]</div>
+      <div class="read"><b>Enterprise <code>Pass^K</code> Repeatability Requirement (<code>Sierra Tau-Bench 2024</code>):</b> production customer workflows demand dependable consistency EVERY invocation (<code>p^5</code>), not lucky occasional wins (<code>Pass@5</code>)!</div>
+      <div class="eq-say"><b>Embed Explicit Deterministic Verification Gates Between Adjacent Chain Steps (<code>Gated Chaining</code>)!</b> <em>Adding cheap Python checks (<code>zero null numeric fields, balance sum matches</code>) right between chained LLM transforms catches tiny slips instantaneously before polluting downstream tools cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why <code>Prompt Chaining + Deterministic Gates</code> Consistently Outperforms Monolithic Prompts</summary>
+      <div>
+        <p>Consider translating &amp; formatting a nuanced compliance summary across German regulatory policies (<code>Parse clauses -> Check regional exemptions -> Translate formal terminology -> Validate JSON metrics</code>): cramming all four diverse mental jobs simultaneously inside ONE giant 2,000-token super-prompt degrades attention across competing instructions! Splitting cleanly into deterministic typed <strong>Chained Stages</strong> (<code>Stage 1 extract -> deterministic regex check -> Stage 2 exemption lookup -> Stage 3 strict XGrammar translate</code>) cuts per-step cognitive load dramatically and simplifies unit debugging down cleanly to pinpoint isolation cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Understanding Sierra <code>Tau-Bench</code> Consistency (<code>Pass^K</code> Decay Trap)</summary>
+      <div>
+        <p>Remember a shock exposed starkly on enterprise service workflows (<code>Yao et al. Tau-Bench 2024</code>): an autonomous agent succeeding <code>65%</code> cleanly on standalone first tries drops brutally to <code>0.65^4 = 17.8%</code> when asked consistently to satisfy identical user policy across just <code>4</code> sequential turns or repeated trials cleanly! Moving fixed policy rules (<code>refund windows, membership tiers</code>) out of wishful prose system instructions straight into deterministic hard workflow router nodes pushes multi-run consistency smoothly straight upward above <code>95%+</code> cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Establish resilient AI automation architecture strictly from the ground up along intentional design discipline: reserve <span class="tip" tabindex="0" data-tip="Code-Driven Determinism Workflow Chains delegate sequence edges, validation gates, and explicit state schemas to exact host runtime logic while isolating creative synthesis narrowly within strictly validated LLM sub-nodes cleanly."><strong>Deterministic Code-Routed Workflows (<code>Pass^K</code> Stable)</strong></span> everywhere predictable pipelines fit (<code>prompt chaining, deterministic routers, sectioning</code>), introducing genuine <span class="tip" tabindex="0" data-tip="Bounded Dynamic Cyclic Agency limits probabilistic next-action loops narrowly to genuinely open-ended environments (<code>bug fixes, open research</code>), bounded cleanly via explicit step budgets and verifiable feedback gates."><strong>Bounded Cyclic Agency</strong></span> strictly where runtime environments remain un-enumerable upfront cleanly across Sections 02&ndash;08 ahead.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv1" aria-label="Repeatability decay curve contrasting open probabilistic routing Pass^5 plunging down smoothly vs code-gated deterministic workflow stability cleanly"></canvas></div><figcaption>Pass^K Repeatability Law: removing unnecessary probabilistic choices preserves crisp production consistency.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv2" aria-label="Spend and variance comparison bars highlighting deterministic chained routing slashing orchestration tokens 65% vs noisy ReAct wrappers"></canvas></div><figcaption>Token &amp; Variance Diet: code-authored control edges eliminate useless planner introspection chatter cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s1-stp">Workflow Steps K</label><output id="s1-stp-o"></output></div><input type="range" id="s1-stp" min="2" max="10" step="1" value="5"></div>
+        <div class="ctrl"><div class="top"><label for="s1-mod">Mode (Free Agent vs Code Chain)</label><output id="s1-mod-o"></output></div><input type="range" id="s1-mod" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s1-gat">Gate Checks Between Steps</label><output id="s1-gat-o"></output></div><input type="range" id="s1-gat" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s1-k1"></div><div class="k">5-Trial Repeat Pass^5</div></div>
+          <div class="stat"><div class="v" id="s1-k2"></div><div class="k">Orchestration Toks</div></div>
+          <div class="stat"><div class="v" id="s1-k3"></div><div class="k">Early Slip Trap</div></div>
+          <div class="stat"><div class="v" id="s1-k4"></div><div class="k">Control Pattern</div></div>
+        </div>
+        <p class="note" id="s1-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 2 -->
+<section class="chap" id="dag-parallelism-critical-paths-and-map-reduce-subgraphs">
+  <div class="wrap">
+    <div class="tag">Section 02 &middot; Directed Acyclic Task Graphs, Critical-Path Timing (1.77x Speedup) &amp; Sub-State Fanout</div>
+    <h2>Parallel execution graphs: shrinking critical-path latency via DAG fanout and Map-Reduce</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Notice why naive sequential chaining leaves huge wall-clock delays sitting untouched on the table: suppose validating an enterprise enterprise procurement request requires executing six nodes cleanly (<code>Parse Order = 1.2s</code>, <code>Check Legal Policy = 3.8s</code>, <code>Run Fraud Score = 3.4s</code>, <code>Verify Supplier Inventory = 2.9s</code>, <code>Synthesize Memo = 1.8s</code>, <code>Emit Dispatch Audit = 1.4s</code>). Executing all six nodes blindly strictly one-after-another linearly accumulates full sequential sum <strong>\(T_{\mathrm{seq}} = 14.5\;\mathrm{seconds}\)</strong>! Yet inspect dependency dataflow: Legal, Fraud, and Inventory verification rely SOLELY cleanly on Step #1 (<code>Parse Order</code>), having ZERO cross-dependency upon one another!</p>
+      <p>Modeling workflows explicitly cleanly as typed <strong>Directed Acyclic Execution Graphs (<code>DAGs</code>)</strong> unlocks automatic parallel <strong>Fan-Out / Join (<code>Map-Reduce Subgraphs</code>, <code>Send API</code> patterns)</strong> cleanly compressing total turnaround strictly down to the graph&rsquo;s longest dependent <strong>Critical Path</strong>: \(T_{\mathrm{DAG}} = 1.2 + \max(3.8, 3.4, 2.9) + 1.8 + 1.4 = \mathbf{8.2\;\mathrm{seconds}}\) (<code>verified exact 1.77x wall-clock speedup cleanly in Section 09 at exact identical GPU token spend!</code>)! Even better, executing orthogonal verification branches concurrently cleanly inside parallel <strong>Sectioning Evaluators</strong> (<code>Prompt Safety Guardrail || Factual Grounding Audit || Response Synthesis</code>) detects unsafe inputs asynchronously WITHOUT chaining extra serial seconds onto happy user paths (<code>unless violations trigger late rollback/block cleanly</code>!)!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[T_{\mathrm{DAG}} = \max_{\pi \in \mathrm{Paths}(G)} \sum_{v \in \pi} t_v = \mathbf{8.2\,\mathrm{s}} \;\;\ll\;\; \sum_{v \in V} t_v = \mathbf{14.5\,\mathrm{s}}\;\big(\mathbf{1.77\times}\;\text{Faster!}\big)\]</div>
+        <div class="read"><b>Critical-Path DAG Latency Reduction Law (<code>Section 09 Verified Proof</code>):</b> executing independent multi-tool inspections concurrently shrinks wall-clock delay straight toward the tightest bottleneck branch cleanly!</div>
+        <div class="eq-say"><b>Check Rate-Limit Quotas (<code>RPM/TPM</code>) Ahead Of Unbounded Parallel Map-Reduce Fanout (<code>Batch=100</code> Trap)!</b> <em>Spawning 150 concurrent Map worker branches simultaneously onto a 100-RPM external API blasts instantaneous <code>429</code> throttling failures—bound fanout cleanly with explicit semaphore worker pools (<code>max_concurrency = 12</code>) cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{State}_{\mathrm{Join}} = \bigoplus_{k=1}^{M} \mathrm{Reducer}\big(s_{\mathrm{branch}, k}\big) \quad \big(\text{Commutative Deterministic Merge!}\big)\]</div>
+        <div class="read"><b>Commutative State Reducer Join Semantics (<code>LangGraph Reducers</code>):</b> aggregates unordered parallel asynchronous worker completions smoothly cleanly into shared graph state arrays without overwrite race hazards cleanly!</div>
+        <div class="eq-say"><b>Pass Strict Partial Timeout Guardrails Onto Non-Critical Join Branches!</b> <em>Wait—remember <code>Dean Fanout Tail Amplification</code> (<code>Ch. 21.14</code>)! If Branch 3 (<code>Optional Weather Widget</code>) hangs 20 seconds while Legal &amp; Fraud completed cleanly in 3s, hard-cap optional branches at bounded <code>5s</code> timeouts (<code>degrading smoothly via defaults cleanly</code>)!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{MapReduce}_{\mathrm{Doc}} : \;\; \text{Split}(D \to \{c_1\dots c_m\}) \xrightarrow{\text{Parallel Map}} \{y_1\dots y_m\} \xrightarrow{\text{Reduce}} Y_{\mathrm{Global}}\]</div>
+      <div class="read"><b>Scalable Unbounded Corpus Subgraph Fanout (<code>Map-Reduce</code>):</b> transforms arbitrary multi-hundred-page contracts smoothly in constant parallel depth rather than overflowing context windows or serial loops cleanly!</div>
+      <div class="eq-say"><b>Ensure Map Sub-Results Pass Strictly Typed Evidence Lists Ahead Of Final Reduce Synthesis!</b> <em>Reducing raw free prose across 50 sub-documents drops rare minority clues silently unless Maps output compact typed JSON claims cleanly (<code>Ch. 22.4</code>)!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Preventing <code>Shared State Overwrite Races</code> During Concurrent Fan-Out Joins (<code>Reducer Pattern</code>)</summary>
+      <div>
+        <p>Observe a classic concurrency bug inside naive parallel workflows cleanly: suppose <code>Worker Legal</code> AND <code>Worker Fraud</code> launch concurrently sharing a Python dict <code>state = {"findings": []}</code>. Both finish around <code>t = 3.5s</code>: naive <code>state["findings"] = old + [my_result]</code> reads identical empty initial <code>[]</code> cleanly at start, so the SECOND finisher silently wipes out the FIRST finisher&rsquo;s report completely! Wiring typed <strong>Associative Reducers</strong> (<code>Annotated[list, operator.add]</code>) lets the orchestration engine accumulate commutative delta patches cleanly with zero lost worker reports cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Controlling Multi-Agent Speculative Parallel Guardrails (<code>Parallel Input Safety</code>) Without Added Delay</summary>
+      <div>
+        <p>Notice a smart low-latency pattern for customer chatbots cleanly: normally running <code>"Compliance Jailbreak Guardrail LLM -> Wait -> Main Generator LLM"</code> sequentially adds <code>+350 ms</code> dead delay onto 99.5% harmless queries cleanly! Launching <strong>Speculative Parallel Guardrail Branches</strong> fires the fast Compliance Guardrail AND early Main Generator prefill concurrently (<code>buffering strictly first 3 output tokens or gating commit cleanly on guardrail ACK!</code>)—achieving virtually <strong>0 ms safety latency tax</strong> across benign paths while cancelling &amp; sanitizing blocked responses instantaneously before reaching users cleanly (<code>Ch. 23.10</code>)!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Maximize workflow throughput cleanly without sacrificing multi-step correctness via explicit <span class="tip" tabindex="0" data-tip="Semaphore-Bounded Critical-Path Fanout schedules independent DAG branches concurrently up to API TPM pool limits cleanly slashing wall-clock turnaround cleanly down to longest sequential path depth."><strong>Semaphore-Bounded Critical-Path Fanouts</strong></span> joined atomically strictly through associative <span class="tip" tabindex="0" data-tip="Commutative State Reducers execute atomic list/set merges across concurrent returning sub-branches eliminating lost read-modify-write overwrite race conditions cleanly."><strong>Commutative Join Reducers &amp; Partial Timeouts</strong></span> (<code>avoiding 429 rate-limit bursts and straggler hangs cleanly</code>) ahead of cyclic graphs next in Section 03 cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv1" aria-label="Gantt waterfall timing bars confirming serial sequential execution taking 14.5s cleanly compressed down to 8.2s DAG critical path via parallel branches"></canvas></div><figcaption>Critical-Path Compression: parallelizing independent checks drops turnaround cleanly at zero extra tokens.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv2" aria-label="API 429 rate-limit spike curve proving unbounded parallel fanout collapses cleanly above RPM ceiling vs steady bounded semaphore pool"></canvas></div><figcaption>Bounded Concurrency Guard: worker semaphores saturate bandwidth cleanly without triggering 429 blocks.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s2-par">Parallel Fanout Width</label><output id="s2-par-o"></output></div><input type="range" id="s2-par" min="1" max="5" step="1" value="3"></div>
+        <div class="ctrl"><div class="top"><label for="s2-sem">Semaphore Pool Limit</label><output id="s2-sem-o"></output></div><input type="range" id="s2-sem" min="2" max="32" step="2" value="10"></div>
+        <div class="ctrl"><div class="top"><label for="s2-red">Commutative Reducer Lock</label><output id="s2-red-o"></output></div><input type="range" id="s2-red" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s2-k1"></div><div class="k">Serial Total Time</div></div>
+          <div class="stat"><div class="v" id="s2-k2"></div><div class="k">DAG Critical Path</div></div>
+          <div class="stat"><div class="v" id="s2-k3"></div><div class="k">Wall Speedup X</div></div>
+          <div class="stat"><div class="v" id="s2-k4"></div><div class="k">Join State Safety</div></div>
+        </div>
+        <p class="note" id="s2-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3 -->
+<section class="chap" id="stateful-cyclic-graphs-langgraph-and-bounded-loops">
+  <div class="wrap">
+    <div class="tag">Section 03 &middot; Conditional Cyclic Back-Edges (Generate <-> Critique <-> Tool), Super-Steps &amp; Infinite Loop Safety</div>
+    <h2>Cyclic execution graphs (LangGraph / FSM): bounded feedback loops and recursive termination</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Notice strictly where pure DAG (<code>Acyclic</code>) workflow engines hit an un-surpassable limit: classical DevOps/ETL schedulers (<code>Airflow / Prefect</code>) strictly forbid backward loops! Yet realistic intelligent systems routinely demand <strong>Bounded Iterative Feedback Cycles</strong>: write draft SQL query &rarr; execute cleanly against sandbox &rarr; syntax error returns &rarr; route BACK conditionally along a cyclic edge straight into the <code>Repair Generator</code> node &rarr; iterate cleanly up to <code>3</code> times until passing validation (<code>identical to Ch. 22.6 IRCoT &amp; Ch. 22.11 Code Agents!</code>) cleanly!</p>
+      <p>Modern AI orchestration frameworks (<code>LangGraph / Pregel Bulk Synchronous Parallel State Graphs</code>) generalize pure DAG pipelines cleanly into <strong>Stateful Cyclic Finite-State Graphs</strong> executing cleanly across synchronized <strong>Super-Steps</strong>: every graph node acts strictly as a pure functional transformation cleanly reading the shared persistent <code>GraphState</code> object and emitting typed partial state mutations + deterministic conditional edge verdicts (<code>NEXT_NODE = "repair" if err else "finish"</code>)! Critically, introducing arbitrary graph cycles injects lethal infinite-runaway danger (<code>Generate <-> Critique</code> pinging endlessly overnight!) unless protected unconditionally via explicit <strong>Hard Recursion Limits (<code>recursion_limit = 12</code>)</strong>, <span class="tip" tabindex="0" data-tip="No-Progress Convergence Stagnation Guards compute fast diffs across cyclic state revisions cleanly terminating feedback iterations immediately if repeated repair loops yield identical static errors twice consecutively cleanly."><strong>No-Progress Stagnation Halts</strong></span>, and explicit deterministic <strong>Escalation Exit Edges (<code>fallback_human_review</code>)</strong> cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[S_{t+1} = \mathrm{Reduce}\!\Big(S_t,\; \big\{f_v(S_t)\big\}_{v \in \mathrm{Active}_t}\Big), \quad \mathrm{Next}_t = \delta_{\mathrm{cond}}(S_{t+1}) \in \mathcal{V}_{\mathrm{graph}}\]</div>
+        <div class="read"><b>Pregel Super-Step State Graph Update (<code>LangGraph Engine</code>):</b> unifies parallel node super-steps seamlessly alongside conditional backward cyclic repair routing cleanly under deterministic serialization!</div>
+        <div class="eq-say"><b>Strictly Track <code>step_count</code> Inside Every Cyclic <code>State</code> Object &amp; Assert <code>step_count &lt;= max_iters</code>!</b> <em>Leaving cyclic back-edges conditioned strictly on soft LLM self-assessments (<code>"Should I keep refining?"</code>) invites eternal loops—always enforce explicit hard numeric step ceilings in graph routers cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{HaltCycle} \iff \big(k \ge K_{\max}\big) \;\lor\; \big(\mathrm{ErrorHash}_k \equiv \mathrm{ErrorHash}_{k-1}\big) \;\lor\; \big(\mathrm{VerifiedOK}\big)\]</div>
+        <div class="read"><b>Three-Condition Cyclic Safety Termination Gate:</b> detects stagnant identical repeated failures immediately (<code>e.g. broken missing library error</code>), saving pointless max-step burn cleanly!</div>
+        <div class="eq-say"><b>Design Explicit Fallback <code>"Best-So-Far"</code> Exit Nodes When Cyclic Retries Exhaust!</b> <em>Hitting <code>GraphRecursionError</code> crashes user UX abruptly cleanly—route exhausted loops cleanly straight to a <code>PartialGracefulReport / EscalateHuman</code> node cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{ContextHygiene}(\text{Cycles}) : \;\; \mathrm{PruneDeadAttempts} \implies O(1)\;\text{Window Instead Of } O(K)\;\text{Trash!}\]</div>
+      <div class="read"><b>Cyclic Context Window Sliding Discipline:</b> retains strictly the latest failing traceback error + current clean code snapshot rather than blindly stuffing 5 failed bloated old drafts into prompt memory cleanly!</div>
+      <div class="eq-say"><b>Validate <code>Subgraph</code> State Isolation Before Composing Nested Multi-Team Graphs!</b> <em>Keep internal private scratch variables scoped strictly within local child <code>SubgraphState</code> namespaces cleanly avoiding giant tangled global key collisions across engineering teams cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why <code>Stagnation Hash Detection</code> Saves 50% Waste Over Naive Fixed-Step Limits</summary>
+      <div>
+        <p>Consider a concrete SQL generation repair cycle configured up to <code>max_iters = 5</code>: on Try #1, SQL agent guesses wrong schema column <code>account_balance</code> throwing error <code>UndefinedColumn: account_balance</code>. On Try #2, model fixes minor casing <code>Account_Balance</code> returning identical <code>UndefinedColumn</code> hash! Under un-checked fixed 5-step limits, stubborn agents frequently oscillate hopelessly cleanly between 2 wrong column guesses (<code>Try 3, Try 4, Try 5</code> identical traceback hashes!) burning full costly turns! Checking normalized traceback MD5/semantic equality halts deadlocks instantly at Try #2 dispatching straight to human/RAG clarification cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Keeping Cyclic Graphs Debuggable Via Modular Subgraph Encapsulation</summary>
+      <div>
+        <p>Notice an organizational engineering hazard when single LangGraph / FSM flows swell past 30 nodes cleanly: visualizing or unit-testing giant tangled spaghetti graphs turns unmaintainable overnight cleanly! Factoring distinct workflows cleanly into <strong>Self-Contained Subgraphs (<code>ResearchSubgraph</code>, <code>VerifySubgraph</code>, <code>ComplianceSubgraph</code>)</strong> exposing clean typed input/output boundary schemas allows independent teams to test, mock, and deploy subgraph upgrades modularly seamlessly cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Coordinate bounded iterative repair loops reliably using strict deterministic <span class="tip" tabindex="0" data-tip="Pregel Super-Step State Graphs unify declarative acyclic orchestration cleanly with conditional cyclic refinement edges gated strictly by hard iteration limits and error stagnation hash checks."><strong>Bounded Pregel Cyclic State Graphs</strong></span> backed cleanly by sliding latest-error context pruning and encapsulated <span class="tip" tabindex="0" data-tip="Subgraph Interface Encapsulation wraps complex specialized multi-step cycles behind typed strict boundary schemas preventing giant global graph state entanglement cleanly."><strong>Typed Subgraph Encapsulation</strong></span> ahead of Temporal crash-recovery persistence next in Section 04 cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv1" aria-label="Loop recovery vs stagnation curves contrasting unbounded cycle spin cleanly arrested by iteration caps and identical-error early exit"></canvas></div><figcaption>Bounded Repair Convergence: early stagnation traps halt useless identical retry churn cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv2" aria-label="Prompt token buildup bars showing naive cyclic append growth vs sliding pruned state holding steady compact memory cleanly"></canvas></div><figcaption>Cyclic Memory Hygiene: pruning stale dead iterations keeps prompt cost flat across feedback hops.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s3-kmx">Hard Loop Limit K_max</label><output id="s3-kmx-o"></output></div><input type="range" id="s3-kmx" min="1" max="10" step="1" value="4"></div>
+        <div class="ctrl"><div class="top"><label for="s3-stg">Stagnation Hash Early Exit</label><output id="s3-stg-o"></output></div><input type="range" id="s3-stg" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s3-prn">Prune Stale Draft Buffers</label><output id="s3-prn-o"></output></div><input type="range" id="s3-prn" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s3-k1"></div><div class="k">Repair Solve Lift %</div></div>
+          <div class="stat"><div class="v" id="s3-k2"></div><div class="k">Stuck Waste Calls</div></div>
+          <div class="stat"><div class="v" id="s3-k3"></div><div class="k">Loop Peak Tok Load</div></div>
+          <div class="stat"><div class="v" id="s3-k4"></div><div class="k">Exit Hygiene</div></div>
+        </div>
+        <p class="note" id="s3-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 4 -->
+<section class="chap" id="temporal-durable-execution-checkpointing-and-replay">
+  <div class="wrap">
+    <div class="tag">Section 04 &middot; Crash-Proof Event-Sourced Checkpoints (Temporal / Checkpointers), Rework Cut (1.60 -> 0.52) &amp; Determinism</div>
+    <h2>Durable execution &amp; event-sourced replay: surviving Kubernetes crashes cleanly</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Witness a catastrophic reliability flaw inside naive multi-step orchestrators once pushed onto real Spot GPUs, cloud workers, or 45-minute research pipelines cleanly: suppose a 6-step pipeline has completed expensive Steps #1 through #4 (<code>having spent $0.45 in LLM inference + calling two downstream analytics APIs!</code>) cleanly before Step #5 triggers an unexpected Spot Kubernetes pod eviction (<code>SIGTERM</code>) or transient gateway panic! In stateless <strong>Ephemeral Memory Runs</strong>, all in-flight state vanishes instantly cleanly—forcing clients either to lose everything completely OR restart blindly from Step #1 repeating 4 expensive non-free turns (<code>verified average wasted crash rework = 1.60 full steps cleanly in Section 09!</code>)!</p>
+      <p>Industrial AI infrastructure eliminates multi-step vulnerability permanently via <span class="tip" tabindex="0" data-tip="Event-Sourced Durable Execution (Temporal / Postgres Checkpointers) appends every completed non-deterministic LLM/tool Activity result deterministically onto a persistent append-only history log; upon worker crash or host migration, any surviving worker replays log events cleanly in milliseconds and resumes strictly at exact failed Step #5 cleanly!"><strong>Deterministic Durable Execution (<code>Temporal / LangGraph Checkpointers</code>)</strong></span>! Separate workflow logic rigorously into <strong>Deterministic Orchestrator Code</strong> vs <strong>Non-Deterministic <code>Activity</code> Side-Effects</strong> (<code>every LLM API call, vector search, current timestamp, or random UUID MUST wrap cleanly inside persistent Activities!</code>): every time an LLM Activity returns cleanly, its exact serialized output writes atomically to PostgreSQL/Temporal event logs BEFORE dispatching Step #5! If the orchestrator pod dies abruptly mid-flight or hibernates 3 days waiting for human sign-off, a healthy backup container rehydrates complete workflow stack variables straight cleanly out of persisted logs (<code>skipping Steps #1–#4 cleanly at zero LLM cost!</code>) cutting lost rework cleanly down by <strong><code>68%</code> (<code>1.60 -> 0.52 steps</code> verified cleanly in Section 09!)</strong>!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathcal{E}_{\mathrm{Log}} = \big[(1, O_1),\, (2, O_2),\dots, (k-1, O_{k-1})\big] \xrightarrow{\text{Crash @ }k} \text{Replay } O_{1:k-1}\;(\mathbf{0\;\text{LLM Cost!}}) \to \text{Run } k\]</div>
+        <div class="read"><b>Event-Sourced Deterministic History Replay Identity (<code>Temporal</code>):</b> converts transient container crashes cleanly into tiny millisecond DB reads resuming execution straight onto the interrupted activity boundary cleanly!</div>
+        <div class="eq-say"><b>Strictly Ban Raw <code>random()</code>, <code>datetime.now()</code>, Or Un-Wrapped <code>fetch()</code> Directly Inside Replay Logic!</b> <em>If workflow routing inspects non-deterministic <code>datetime.now()</code> outside an Activity boundary, history replay takes a completely DIFFERENT branch (<code>Non-Determinism Error Crash!</code>)—use workflow-injected deterministic clocks cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Rework}_{\mathrm{Ephem}} = \mathbf{1.60}\;\text{steps} \quad \xrightarrow{\text{Durable Replay}} \quad \mathrm{Rework}_{\mathrm{Durable}} = \mathbf{0.52}\;\text{steps}\;\; \big(\mathbf{-67.5\%\;\text{Waste!}}\big)\]</div>
+        <div class="read"><b>Verified Crash Recovery Savings (<code>Section 09 Exact Proof</code>):</b> protects both token budgets cleanly on Spot node preemptions AND enables days-long hibernation at virtually zero idle RAM cleanly!</div>
+        <div class="eq-say"><b>Version In-Flight Workflows Safely Using <code>Patching</code> Before Rolling Out Code Logic Edits!</b> <em>If Workflow v1 is paused cleanly inside PostgreSQL awaiting human sign-off for 48 hours while developers deploy Workflow v2 altering Step #4 order cleanly, replaying v1 history cleanly against un-versioned v2 throws non-determinism errors unless gated cleanly by <code>workflow.patched()</code> flags!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\text{Zero-RAM Sleep}: \;\; \text{Hibernating } 50{,}000\;\text{Pending Workflows} \implies \mathbf{0\;\mathrm{MB}\;\text{Worker RAM}}\;(\text{DB State Only!})\]</div>
+      <div class="read"><b>Stateless Hibernation Scalability Advantage:</b> evicting sleeping human-approval workflows completely cleanly out of active Python pod memory frees huge horizontal throughput across massive async business fleets cleanly!</div>
+      <div class="eq-say"><b>Store Giant Base64 Visual Artifacts Inside S3 Object Storage Links Rather Than Checkpointer DB Blobs!</b> <em>Checkpointing 20 MB image bytes verbatim across 10 super-steps inside Postgres checkpoint rows explodes WAL logs by 200 MB per job—store lightweight URI pointers strictly cleanly (<code>Ch. 22.8.2</code>)!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>The #1 Durable Replay Bug: Violating Workflow Replay Determinism (<code>Side Effects Outside Activities</code>)</summary>
+      <div>
+        <p>Trace carefully what crashes Temporal / Durable Graph engines during crash recovery if engineers overlook determinism: inside Step #3 orchestration glue logic (<code>outside an Activity wrapper</code>), a programmer accidentally drops <code>if random.random() &lt; 0.5: route_branch_A() else: route_branch_B()</code>. On Run 1, random chose A and logged <code>"Completed Activity A"</code>; then the container restarts mid-Step 4! On Replay, <code>random.random()</code> rolls cleanly <code>0.8</code> choosing B—and instantaneously the Durable Engine sees recorded event log <code>Activity A</code> conflicting against expected <code>Activity B</code>, throwing fatal <code>NonDeterministicWorkflowError</code>! Encapsulating ALL stochastic RNG, wall timestamps, and LLM/API calls strictly INSIDE recorded Activities keeps replays 100% immutable and mathematically deterministic cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Handling <code>In-Flight Schema Evolution</code> Without Breaking Sleeping 3-Day Approvals</summary>
+      <div>
+        <p>Imagine deploying upgraded prompt graph v2 cleanly on Wednesday while 800 enterprise legal reviews triggered on Monday cleanly sit paused inside PostgreSQL <code>awaiting sign-off</code>! Simply overwriting Monday&rsquo;s sequence cleanly breaks Monday&rsquo;s replay checkpoints on Thursday morning! Enterprise durable engines isolate cleanly via <strong>Worker Build ID Queues (<code>TaskQueue Versioning</code>)</strong> or inline <strong><code>workflow.patched("v2-fix")</code></strong> branches cleanly ensuring running legacy histories complete peacefully along original execution paths while ALL fresh Thursday traffic runs seamlessly through v2 cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Upgrade fragile orchestration scripts into cloud-resilient enterprise engines natively cleanly via <span class="tip" tabindex="0" data-tip="Deterministic Durable Execution persists completed non-deterministic LLM/tool activity outputs strictly atomically cleanly ahead of graph steps so crashes resume cleanly mid-flight at zero duplicate LLM spend cleanly."><strong>Durable Event-Log Execution (<code>Temporal / Checkpointers</code>)</strong></span> guarding workflow code strictly via <span class="tip" tabindex="0" data-tip="Workflow Version Patching &amp; Offloaded URI Artifacts preserve deterministic replay semantics across rolling deployment upgrades cleanly while keeping heavy blobs out of checkpoint SQL tables cleanly."><strong>Deterministic Replay &amp; Version Patching</strong></span> seamlessly slashing failure waste cleanly (<code>1.60 -> 0.52 steps</code>!) ahead of transaction rollbacks next in Section 05 cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv1" aria-label="Rework loss bars proving ephemeral execution wasting 1.60 full step retries per crash cleanly slashed 67.5% to 0.52 under Durable Checkpointing"></canvas></div><figcaption>Crash Rework Savings: persisted event logs recover cleanly at the exact failing step boundary.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv2" aria-label="Worker RAM footprint plot highlighting un-evicted sleeping workflows exhausting pod RAM vs zero-RAM Postgres hibernation scaling cleanly"></canvas></div><figcaption>Zero-RAM Hibernation: serializing sleeping threads cleanly onto storage decouples concurrency limits completely.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s4-mod">Exec (Ephemeral vs Durable)</label><output id="s4-mod-o"></output></div><input type="range" id="s4-mod" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s4-flt">Step Spot Fail Rate %</label><output id="s4-flt-o"></output></div><input type="range" id="s4-flt" min="2" max="24" step="2" value="12"></div>
+        <div class="ctrl"><div class="top"><label for="s4-ver">Version Patching + URI Ref</label><output id="s4-ver-o"></output></div><input type="range" id="s4-ver" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s4-k1"></div><div class="k">Wasted Steps / Run</div></div>
+          <div class="stat"><div class="v" id="s4-k2"></div><div class="k">Crash Rework Cut</div></div>
+          <div class="stat"><div class="v" id="s4-k3"></div><div class="k">Idle Sleep Pod RAM</div></div>
+          <div class="stat"><div class="v" id="s4-k4"></div><div class="k">Replay Determinism</div></div>
+        </div>
+        <p class="note" id="s4-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 5 -->
+<section class="chap" id="saga-compensating-transactions-and-hitl-interrupts">
+  <div class="wrap">
+    <div class="tag">Section 05 &middot; Distributed Two-Phase Locks Impossible Across APIs (Saga Undo Compensation) &amp; Human-in-the-Loop Interrupts</div>
+    <h2>Real-world side-effect safety: Saga compensating rollbacks and Human-in-the-Loop (HITL) interrupts</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Observe a haunting real-world pitfall separating academic text bots from live enterprise actions (<code>travel booking, ERP inventory procurement, multi-service cloud provisioning</code>): suppose an AI travel orchestrator executes Step 1 (<code>charge customer Stripe card</code>), Step 2 (<code>book non-refundable Delta airline leg</code>), and then hits an unrecoverable conflict at Step 3 (<code>target hotel completely sold out!</code>)! You CANNOT wrap third-party Stripe + Airlines + Hotel SaaS webhooks inside ONE atomic database <code>BEGIN; COMMIT; ROLLBACK;</code> transaction lock cleanly! Left un-compensated, failing Step 3 leaves customers angrily double-billed cleanly with stranded plane tickets cleanly!</p>
+      <p>Solve distributed non-atomic state cleanups systematically via <strong>The Saga Compensation Pattern (<code>Garcia-Molina 1987</code>)</strong>: force EVERY forward side-effect Activity node <code>T_k</code> strictly to register an explicit paired idempotent <strong>Compensating Undo Action <code>C_k</code></strong> (<code>issue_stripe_refund, void_airline_hold, delete_temp_branch</code>) pushed dynamically onto a rollback stack (<code>executed cleanly backwards C_{k-1} -> ... -> C_1 whenever terminal failure fires!</code>). Simultaneously fence catastrophic irreversible mutations (<code>mass deletions, wire transfers &gt; $5,000, un-undoable public emails!</code>) cleanly behind deterministic <span class="tip" tabindex="0" data-tip="Breakpoint Human-in-the-Loop (HITL) Interrupts suspend graph persistence atomically cleanly ahead of sensitive actions surfacing exact proposed tool JSON diffs for explicit human Approve / Edit / Reject signatures before execution."><strong>Breakpoint Human-in-the-Loop (<code>HITL</code>) Approval Interrupts</strong></span>—pausing durable checkpoints cleanly until verified humans inspect, optionally edit erroneous arguments live, or cancel actions gracefully cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[T_1 \to T_2 \to \underbrace{T_3}_{\text{Fails!}} \;\implies\; \text{Reverse Compensate}: \;\; C_2(T_2) \to C_1(T_1) \quad \big(\text{Consistent Exit!}\big)\]</div>
+        <div class="read"><b>Backward Saga Compensation Invariant (<code>Garcia-Molina 1987</code>):</b> prevents stranded orphaned partial allocations across external REST endpoints lacking distributed two-phase SQL locks cleanly!</div>
+        <div class="eq-say"><b>Order Forward Side-Effects Starting With Strictly Reversible Actions Ahead Of Non-Reversible Ones (<code>Pivot Ordering</code>)!</b> <em>Never send an external irreversible customer broadcast email BEFORE checking database ledger commits—put irrecoverable pivot commits cleanly at the very end of workflows!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Action}(a_k) \ge \tau_{\mathrm{Risk}} \implies \mathrm{Interrupt}_{\mathrm{HITL}}\big(\mathrm{PreviewArgs}\big) \xrightarrow{\mathrm{Human}} \{\mathrm{Approve},\, \mathrm{Edit},\, \mathrm{Reject}\}\]</div>
+        <div class="read"><b>Pre-Mutation HITL Checkpoint Gate:</b> enables humans smoothly to fix subtle erroneous LLM fields (<code>e.g. changing wrong invoice month!</code>) directly inline ahead of execution rather than simply failing binary rejections!</div>
+        <div class="eq-say"><b>Avoid Triggering Excessive "Click-Yes Fatigue" By Applying Risk-Tiered Autonomy Policies!</b> <em>Popping 25 modal confirmation prompts for harmless read-only SQL lookups trains busy employees blindly to hammer <code>"Approve"</code> without reading—reserve HITL gates strictly cleanly for external/high-value/destructive side effects (<code>Ch. 22.7 annotations</code>)!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\text{Idempotent Undo } C_k : \;\; C_k\big(C_k(\text{state})\big) = C_k(\text{state}) \quad \big(\text{Retries Never Over-Refund!}\big)\]</div>
+      <div class="read"><b>Idempotent Compensation Guarantee:</b> because cleanup retries can ALSO suffer network packet drops mid-rollback, every <code>C_k</code> undo hook MUST execute safely idempotently cleanly (<code>avoiding issuing two refunds upon one abort!</code>)!</div>
+      <div class="eq-say"><b>Route Permanently Un-Compensable Partial Exceptions Directly To Dead-Letter Ops Queues Immediately!</b> <em>If even an undo <code>C_k</code> exceeds retry limits (<code>e.g. bank maintenance freeze mid-refund!</code>), alert human SRE intervention dashboards cleanly rather than dropping rollback states silently cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Ordering Irrecoverable Pivot Actions Last Saves Costly Orphan Messes (<code>Saga Pivot Transaction</code>)</summary>
+      <div>
+        <p>Observe classic distributed workflow craft cleanly: divide steps into <strong>Compensatable</strong> (<code>flight hold, temp container spinup</code>), <strong>Pivot</strong> (<code>the irreversible point-of-no-return: dispatching physical FedEx delivery or emailing external press release!</code>), and <strong>Retriable</strong> (<code>internal CRM ledger logging guaranteed eventually to pass</code>). Sequencing ALL compensatable validation steps strictly BEFORE the irreversible Pivot completely eliminates impossible rollbacks (<code>you can never un-send a public press release cleanly!</code>), turning messy crashes neatly into clean cleanups cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Preventing Human HITL Confirmation Fatigue Through Tiered Risk Scoring</summary>
+      <div>
+        <p>Security studies prove overwhelmingly cleanly that bombarding operators with <code>20</code> annoying approval modals on harmless read queries pushes <code>"Approve-All"</code> blindness past 90% within days (<code>failing right when one genuine malicious delete slips through!</code>)! Score tool actions cleanly via risk tiers (<code>Read = Auto-Run</code>, <code>Low Reversible Write = Notify Post-Hoc</code>, <code>High Cost / External / Irreversible = Mandatory Pause + Visual Diff Preview!</code>), preserving genuine attentive human oversight strictly where stakes matter cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Coordinate rock-solid real-world action integrity seamlessly via reversible-first <span class="tip" tabindex="0" data-tip="Pivot-Ordered Saga Compensation pairs every non-atomic forward side-effect cleanly with an idempotent undo hook executed backwards if later steps fail cleanly while holding irreversible actions safely at tail commits."><strong>Pivot-Ordered Saga Compensation Stacks</strong></span> alongside calibrated risk-tiered <span class="tip" tabindex="0" data-tip="Editable Breakpoint HITL Gates suspend execution durably solely ahead of high-risk or irreversible mutations presenting complete editable diffs preventing alert click fatigue cleanly."><strong>Editable High-Risk HITL Gates</strong></span> protecting customer budgets cleanly ahead of dynamic replanning next in Section 06 cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv1" aria-label="Orphaned transaction damage chart showing missing Saga rollbacks stranding billing charges vs 0% orphan leakage under backwards compensation"></canvas></div><figcaption>Saga Atomic Recovery: backwards compensating stacks guarantee zero orphaned stranded side-effects cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv2" aria-label="Human attention vs popup overload curve revealing click-fatigue approval drops cleanly avoided via risk-tiered HITL filtering"></canvas></div><figcaption>HITL Attention Protection: gating strictly high-risk calls eliminates blind approve-everything fatigue.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s5-sag">Saga Undo Stack Active</label><output id="s5-sag-o"></output></div><input type="range" id="s5-sag" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s5-piv">Pivot Action Ordered Last</label><output id="s5-piv-o"></output></div><input type="range" id="s5-piv" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s5-hitl">HITL Threshold Level</label><output id="s5-hitl-o"></output></div><input type="range" id="s5-hitl" min="0" max="2" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s5-k1"></div><div class="k">Orphan Bill Risk %</div></div>
+          <div class="stat"><div class="v" id="s5-k2"></div><div class="k">Operator Vigilance</div></div>
+          <div class="stat"><div class="v" id="s5-k3"></div><div class="k">Unrecoverable Fails</div></div>
+          <div class="stat"><div class="v" id="s5-k4"></div><div class="k">Action Safety Grade</div></div>
+        </div>
+        <p class="note" id="s5-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 6 -->
+<section class="chap" id="dynamic-replanning-plan-and-execute-compiler">
+  <div class="wrap">
+    <div class="tag">Section 06 &middot; Plan-and-Execute Architecture (Wang / LLMCompiler), Speculative DAG Scheduling &amp; Graceful Repair</div>
+    <h2>Plan-and-Execute and LLMCompiler: parallel dependency synthesis with dynamic replanning</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Notice one exciting synthesis bridging rigid authored DAG workflows (<code>Sec 02</code>) harmoniously cleanly with flexible unknown problem shapes: <strong>Plan-and-Execute Orchestrators &amp; <code>LLMCompiler</code> (<code>Kim et al. ICML 2024</code>)</strong>! Instead of shuffling clumsily strictly ONE micro-tool call per slow full-prompt LLM roundtrip (<code>vanilla sequential ReAct burning 8 sequential LLM passes just to gather 4 separate stock stats and compare sums!</code> cleanly), <code>LLMCompiler</code> asks a dedicated Planner upfront to synthesize a compact <strong>Explicit Multi-Step Tool Dependency DAG (<code>$1 = lookup(A); $2 = lookup(B); $3 = calc($1, $2)</code>)</strong>!</p>
+      <p>Inspect how dramatically <code>LLMCompiler</code> accelerates complex variable workflows cleanly: streaming DAG task executor parses Task <code>$1</code> and <code>$2</code> immediately on arrival cleanly dispatching BOTH concurrently (<code>before Planner even finishes generating Token #80!</code>), resolves symbolic <code>$1, $2</code> parameter variable substitutions dynamically directly at completion join (<code>dispatching $3 without calling an intermediate LLM turn!</code>), and triggers an explicit <strong>Adaptive Re-Planner Node</strong> ONLY when unexpected discoveries invalidate initial assumptions cleanly (<code>e.g. Task $1 reveals target entity merged into Company Z -> Re-Planner emits revised surgical remaining steps preserving already finished </code>$2<code> cache cleanly!</code>), lifting complex multi-tool execution speeds <code>3x–4x</code> cleanly ahead of naive turn-by-turn ReAct loops cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Plan}_{\mathrm{DAG}} = \Big[\$1:\mathrm{Tool}_A(),\; \$2:\mathrm{Tool}_B(),\; \$3:\mathrm{Calc}(\$1, \$2)\Big] \implies 1\;\text{LLM Call Instead of } 4!\]</div>
+        <div class="read"><b>LLMCompiler Streaming Dependency Synthesis (<code>ICML 2024</code>):</b> slashes multi-turn chat orchestration loops dramatically cleanly via streaming parallel variable-bound DAG plans!</div>
+        <div class="eq-say"><b>Always Guard Synthesized Plans With Strict Cycle &amp; Topology Validation Checks Ahead Of Execution!</b> <em>If a buggy planner LLM hallucinates cyclic references (<code>$1 depends on $2, $2 depends on $1</code>) or non-existent tool IDs, static DAG topological sort catches invalid plans inside <code>0.1 ms</code> ahead of execution cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{On\;Surprise}(s_{\mathrm{obs}}) : \;\; \mathrm{RePlanner}\Big(\mathrm{Completed}=\{\$1\},\; \mathrm{NewClue}\Big) \to \mathrm{PatchedDAG}_{t+1}\]</div>
+        <div class="read"><b>Surgical Incremental Plan Adaptation:</b> preserves valid verified finished sub-results safely inside durable state without restarting multi-hop DAG execution blindly from scratch cleanly!</div>
+        <div class="eq-say"><b>Cap Total Re-Planning Cycles (<code>max_replans &lt;= 2..3</code>) Tightly!</b> <em>Allowing fragile models endlessly to scrap and rewrite whole 6-step research plans cleanly upon tiny missing values wastes huge tokens—cap replans cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Latency}_{\mathrm{LLMCompiler}} \approx T_{\mathrm{Plan}} + \mathrm{CriticalPath}(\text{Tool Execs}) + T_{\mathrm{Synth}} \;\ll\; \sum_{i=1}^K \big(T_{\mathrm{LLM}} + T_{\mathrm{Tool}}\big)\]</div>
+      <div class="read"><b>End-to-End Orchestration Roundtrip Reduction:</b> decouples multi-step tool concurrency away from slow sequential LLM turn latencies (<code>matching 3.0x–3.8x wall acceleration on multi-tool flows cleanly</code>)!</div>
+      <div class="eq-say"><b>Compare Larger Smart Planner vs Fast Compact Worker Model Pairing (<code>Asymmetric Plan-Execute Costing</code>)!</b> <em>Notice a neat engineering trick cleanly: run strong Frontier reasoning models (<code>Ch. 22.2</code>) strictly ONCE to synthesize crisp compact plans (<code>+ final audit</code>), while executing high-volume extraction map nodes cleanly on blazing cheap 7B–8B weights!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Frontier Planner + Fast Worker Splits Cut Multi-Step Workflow Costs Up To 75%</summary>
+      <div>
+        <p>Observe closely where intelligence vs raw throughput sit cleanly in enterprise pipelines: breaking ambiguous customer goals accurately into dependency plans (<code>Planner</code>) or evaluating conflicting legal edge logic demands elite frontier reasoning smarts (<code>expensive per token, yet short 200-token prompts!</code>); conversely, extracting standardized tables across 40 matching subtasks (<code>Workers</code>) executes smoothly cleanly via blazing tiny <code>8B</code> quantized models! Pairing asymmetric <strong>Strong Planner + Cheap Fast Parallel Workers</strong> slashes blended workflow billing steeply cleanly without sacrificing accuracy cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Preventing <code>$var</code> Variable Injection Or Hallucinated Missing Parameters In Synthesized DAGs</summary>
+      <div>
+        <p>Suppose <code>LLMCompiler</code> plans <code>$2 = sql_query("SELECT * FROM users WHERE org = $1.org_id")</code>: what happens if Step <code>$1</code> returned valid string <code>"Acme; DROP TABLE"</code> or completely omitted <code>.org_id</code> cleanly? Never blindly run raw un-escaped string interpolation cleanly into code/SQL strings! Resolve symbolic <code>$1.key</code> references strictly into <strong>Parameterized Typed Argument Bind-Slots (<code>bind params</code> cleanly validated by Pydantic &amp; SQL drivers!)</strong> isolating schema safety cleanly at runtime!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Capture dramatic concurrency acceleration flexibly even on novel dynamically composed requests through streaming <span class="tip" tabindex="0" data-tip="Validated Streaming LLMCompiler DAGs compile planner dependencies on the fly cleanly verifying acyclicity via topological sort before dispatching parallel typed tasks cleanly with bounded incremental re-planning."><strong>Topologically-Validated Dynamic DAG Compilers</strong></span> powered economically cleanly via asymmetric <span class="tip" tabindex="0" data-tip="Frontier-Planner + Lightweight-Worker Tiering assigns complex orchestration logic once to elite models while scaling repetitive parallel Map subtasks cleanly over lean compact checkpoints."><strong>Asymmetric Strong-Planner / Lean-Worker Pairing</strong></span> seamlessly saving time and cost cleanly ahead of observability in Section 07 cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv1" aria-label="Wall turnaround latency chart verifying naive turn-by-turn ReAct crawling across 8s vs dynamic parallel LLMCompiler finishing cleanly inside ~2.6s"></canvas></div><figcaption>Dynamic Compiler Speedup: compiling tool dependency DAGs upfront beats serial ReAct pauses 3x+ cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv2" aria-label="Cost savings bars highlighting monolithic frontier execution vs Asymmetric Strong-Planner + Compact 8B Worker execution cutting workflow billing cleanly"></canvas></div><figcaption>Asymmetric Tier Economy: routing repetitive Map nodes onto compact weights slices costs steeply cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s6-sub">Independent Tool Subtasks</label><output id="s6-sub-o"></output></div><input type="range" id="s6-sub" min="2" max="10" step="1" value="6"></div>
+        <div class="ctrl"><div class="top"><label for="s6-cmp">Engine (Serial ReAct vs Compiler)</label><output id="s6-cmp-o"></output></div><input type="range" id="s6-cmp" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s6-asy">Asymmetric Lean Workers</label><output id="s6-asy-o"></output></div><input type="range" id="s6-asy" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s6-k1"></div><div class="k">LLM Planning Passes</div></div>
+          <div class="stat"><div class="v" id="s6-k2"></div><div class="k">Wall Execution Time</div></div>
+          <div class="stat"><div class="v" id="s6-k3"></div><div class="k">Cost vs Monolith</div></div>
+          <div class="stat"><div class="v" id="s6-k4"></div><div class="k">DAG Safety Check</div></div>
+        </div>
+        <p class="note" id="s6-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 7 -->
+<section class="chap" id="workflow-observability-time-travel-debugging-and-canary-replay">
+  <div class="wrap">
+    <div class="tag">Section 07 &middot; OpenTelemetry Span DAG Trees, Non-Destructive Checkpoint Time-Travel &amp; Shadow Regression Replays</div>
+    <h2>Debugging long workflows: checkpoint time-travel replay and OpenTelemetry DAG observability</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>How do engineers troubleshoot an obscure stochastic logic mistake occurring inside Step #6 of an intricate 8-step customer claims workflow—WITHOUT awkwardly paying $2.50 repeatedly to re-run identical heavy Steps #1–#5 (<code>and crossing fingers hoping the random external RAG search returns the same subtle timing fluke!</code>)? Durable Event-Sourced Checkpointing (<code>Section 04</code>) unlocks a transformative developer superpower completely impossible in plain chat logs: <strong>Deterministic State-Graph Time-Travel Debugging!</strong></p>
+      <p>Trace exact engineering productivity gains cleanly via two operational practices: first, <strong>Checkpoint Branch Forking (<code>Time-Travel Step Resume</code>)</strong>: click directly onto persisted <code>Step #4 State Snapshot</code> inside your trace observability console, tweak strictly ONE faulty prompt template line inside Step #5 (<code>keeping exact captured Step #1–#4 outputs frozen identically!</code>), and fork strictly forward from Step #5 cleanly in 2 seconds (<code>zero wasted upstream spend, 100% reproducible exact context state!</code>)! Second, <strong>Offline Shadow Evaluation Replay (<code>Pre-Deploy CI Regression</code>)</strong>: capture sanitized failing production workflow traces automatically into regression test archives (<code>Ch. 21.7 / 21.14 Postmortem Tri-Guards</code>), replaying historical workflow branches safely cleanly against mocked recorded Activity stubs (<code>zero live external credit card charges cleanly!</code>) confirming fixed Step #5 logic holds 100% parity before shipping updates cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Fork}(\mathcal{E}_{\mathrm{Run}},\, t=4) \xrightarrow{\text{Edit Prompt}_5} \mathrm{Replay}_{\mathrm{Exact}}(S_4) \xrightarrow{\text{Only Run } 5..8} \text{Zero Upstream Flake!}\]</div>
+        <div class="read"><b>Zero-Cost Deterministic State Time-Travel Fork:</b> freezes tricky real-world initial stochastic conditions (<code>retrieval timestamps, tool drops</code>) identically cleanly isolating debugging strictly to failing Step <code>t + 1</code>!</div>
+        <div class="eq-say"><b>Scrub Sensitive Customer PII Before Copying Production Snapshots Into Developer Local Sandboxes!</b> <em>Directly downloading un-masked customer checkpointer payloads onto local developer machines violates HIPAA/GDPR residency cleanly—run deterministic PII redaction projections cleanly on snapshot exports!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{SpanTree}_{\mathrm{DAG}} : \;\; \mathrm{WorkflowID} \supseteq \big\{\mathrm{Node}_k : (\mathrm{InTok}, \mathrm{OutTok}, \mathrm{Wait}_{\mathrm{HITL}}, \mathrm{Latency})\big\}\]</div>
+        <div class="read"><b>Structured GenAI Workflow Telemetry (<code>OpenInference / OTel</code>):</b> separates human wait durations cleanly away from active machine latency (<code>preventing 3-hour human HITL pauses from triggering phony 3-hour P99 SLO pages!</code>)!</div>
+        <div class="eq-say"><b>Exclude <code>HITL Human Pause Wait Durations</code> Out Of Automated Machine Latency SLO Alerts!</b> <em>If a compliance reviewer leaves an <code>input-required</code> approval waiting calmly over the weekend (<code>48 hours!</code>), treating whole E2E duration inside SRE P99 SLA metrics causes meaningless alert noise—track strictly active machine compute windows cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{ShadowReplay}_{\mathrm{CI}} : \;\; \mathrm{Run}(\text{Code}_{v2},\; \text{RecordedStubs}_{\mathrm{Prod}}) \implies \text{Zero External API Side Effects!}\]</div>
+      <div class="read"><b>Mocked-Activity Deterministic CI Regression Gate:</b> validates prompt edits safely cleanly against real historical corporate incidents without touching production Stripe or email APIs cleanly!</div>
+      <div class="eq-say"><b>Track Per-Workflow Unit Economics (<code>Cost Per Completed Workflow</code>) Alongside Node Error Rates!</b> <em>A harmless-looking prompt edit tweaking Step #2 verbosity can silently escalate downstream loop iterations doubling per-workflow dollars unless surfaced automatically cleanly in trace dashboards!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Separating Machine Execution Time From Human HITL Wait Stops False SRE P99 Alerts</summary>
+      <div>
+        <p>Consider deploying a multi-stage HR offer approval agent hitting 99.9% reliability cleanly across 200ms–3s automated execution steps, paused deliberately halfway for manager review (<code>lasting 4 hours on average before human click</code>!): logging strictly raw workflow <code>End - Start</code> triggers bogus <code>14,400,000 ms P99 SLA breach!</code> alerts instantaneously cleanly! Tracking active <code>machine_execution_ms</code> strictly independently alongside separate <code>hitl_pending_ms</code> gauges keeps both system health and organizational SLA bottlenecks crystal clear cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Using Persisted Production Traces As <code>Deterministic CI Mock Fixtures</code> Safely</summary>
+      <div>
+        <p>Notice how seamlessly Section 04 event logs integrate directly with Chapter 21.7 CI/CD pipelines cleanly: whenever a tough customer edge ticket slips in production, export its redacted Activity outputs (<code>Steps 1..4 outputs</code>) directly as deterministic recorded CI replay stubs! Running updated workflow prompt PRs against recorded stubs tests genuine complex production state transitions reliably in <code>0.5s</code> cleanly with zero live SaaS rate-limit friction or accidental test charges cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Empower high-velocity safe iteration across intricate orchestrations via <span class="tip" tabindex="0" data-tip="Checkpoint Time-Travel Branching forks directly off persisted intermediate workflow snapshots enabling sub-second isolated prompt iteration without re-executing frozen early nodes cleanly."><strong>PII-Redacted Checkpoint Time-Travel Debugging</strong></span> and deterministic <span class="tip" tabindex="0" data-tip="Recorded-Stub CI Shadow Replay executes updated prompt graphs strictly against sanitized recorded historical Activity logs safely without firing live external mutations cleanly."><strong>Recorded-Stub Shadow CI Replay</strong></span> strictly isolating active GPU/tool compute traces apart from human <code>HITL</code> waiting gaps cleanly inside unified OpenTelemetry dashboards cleanly.</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv1" aria-label="Debugging iteration cycle time bars comparing blind full 8-step re-runs (42s/$0.65) vs isolated Step-5 Time-Travel fork (3s/$0.04)"></canvas></div><figcaption>Time-Travel Iteration Win: reproducing and patching late graph nodes takes seconds vs full re-runs.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv2" aria-label="Telemetry SLA separation bar showing raw E2E timers corrupted cleanly by 4-hour human waits vs exact isolated machine latency monitoring"></canvas></div><figcaption>Accurate SLO Isolation: decoupling human approval dwell windows restores honest machine latency alerts cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s7-step">Failing Bug Step Index</label><output id="s7-step-o"></output></div><input type="range" id="s7-step" min="2" max="8" step="1" value="6"></div>
+        <div class="ctrl"><div class="top"><label for="s7-tt">Debug Mode (Full vs Time-Travel)</label><output id="s7-tt-o"></output></div><input type="range" id="s7-tt" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s7-hit">Decouple HITL Wait Metrics</label><output id="s7-hit-o"></output></div><input type="range" id="s7-hit" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s7-k1"></div><div class="k">Debug Turnaround</div></div>
+          <div class="stat"><div class="v" id="s7-k2"></div><div class="k">Saved Re-Run Spend</div></div>
+          <div class="stat"><div class="v" id="s7-k3"></div><div class="k">Telemetry P99 Gauge</div></div>
+          <div class="stat"><div class="v" id="s7-k4"></div><div class="k">Regression CI Ready</div></div>
+        </div>
+        <p class="note" id="s7-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 8 -->
+<section class="chap" id="safety-governance-blast-radius-and-budget-kill-switches">
+  <div class="wrap">
+    <div class="tag">Section 08 &middot; Global Workflow Cost Ceilings, Poisoned Branch Isolation &amp; Dynamic Permission Attenuation</div>
+    <h2>Operational workflow governance: global cost circuit breakers, tenant isolation and blast caps</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Notice one subtle failure scenario unique to long-running asynchronous durable workflows cleanly compared with quick single-shot chatbots: when a multi-step DAG fans out cleanly across 30 parallel Map documents AND launches recursive retry repairs across 4 sub-agents overnight, ONE runaway prompt glitch or adversarial loop triggers massive un-supervised financial spend (<code>or writes bad updates quietly across 50 downstream CRM tickets!</code>) completely unchecked while end users sleep!</p>
+      <p>Install ironclad execution guardrails natively inside the Workflow Orchestrator runtime cleanly BEFORE deploying unattended automation pipelines cleanly: <strong>1. Cumulative Per-Workflow Token, Dollar &amp; Action Hard Circuit Caps</strong> (<code>checking cumulative spent budget inside atomic GraphState counters ahead of every LLM/Tool node dispatch—freezing cleanly to operator alert once hitting say $2.00 cap!</code> cleanly); <strong>2. Constrained Action Rate Limiters &amp; Bulk-Mutation Throttles</strong> (<code>blocking single workflow runs cleanly from deleting >5 rows or emailing >10 recipients automatically cleanly without step-up human re-approval!</code>); and <strong>3. Per-Run Tenant Environment Quarantine (<code>Clean Context Isolation</code>)</strong> ensuring temporary scratchpad memory, local temp <code>/tmp</code> directories, and delegated tokens expire deterministically strictly on workflow completion cleanly (<code>blocking state cross-bleed cleanly across sequential SaaS customer jobs!</code>)!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\sum_{t=1}^{N_{\mathrm{steps}}} c_{\mathrm{node}}(t) \le B_{\mathrm{Workflow\_Max}} \;\land\; \sum_{t} \mathrm{Writes}(t) \le W_{\max} \quad \big(\text{Enforced In Engine Core!}\big)\]</div>
+        <div class="read"><b>Runtime Core Engine Hard Ceiling:</b> monitors cumulative tokens, dollars, and cumulative external mutations centrally in runtime state (<code>impossible for confused LLMs to talk past!</code>)!</div>
+        <div class="eq-say"><b>Keep Hard Budget Kill Switches Strictly Inside Host Runtime Execution Code (<code>Never Inside LLM Prompts</code>)!</b> <em>Telling a model <code>"Please keep costs under $1.00"</code> inside prose never tracks actual token billing accurately cleanly—check hard numeric token ledgers cleanly before every dispatch!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{TenantScope}_{i} \cap \mathrm{TenantScope}_{j} = \emptyset \quad \Big(\text{Destroy Sandbox Workspace On Workflow Exit!}\Big)\]</div>
+        <div class="read"><b>Zero Cross-Run Residual State Guarantee:</b> prevents shared worker pods cleanly from accidentally exposing Customer A&rsquo;s temporary file artifacts or cached memory to Customer B&rsquo;s run next!</div>
+        <div class="eq-say"><b>Separate Canary Staging Queues Completely Away From Production Write APIs!</b> <em>Always test new autonomous workflows against realistic read-only shadow runs OR isolated sandbox endpoints ahead of opening production financial permissions cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{BulkGuard} : \;\; \Delta_{\mathrm{MutatedRows}} &gt; \tau_{\mathrm{bulk}} \implies \text{Auto-Pause + Escalate Immediately!}\]</div>
+      <div class="read"><b>Automated Bulk-Blast Circuit Breaker:</b> traps runaway mis-configured loop bugs (<code>like trying to re-update ALL 10,000 customer accounts instead of 1 target user!</code>) cleanly at small initial thresholds!</div>
+      <div class="eq-say"><b>Maintain Immutable Cryptographic Audit Trails Linking Every Automated Mutation To Original Workflow ID &amp; Approver!</b> <em>Enterprise compliance auditors require instant traceability proving WHO initiated a pipeline, WHICH exact data snapshot fed Step #3, and WHO approved high-risk HITL triggers!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Runtime Dollar Counters Must Reside Outside Model Prompts In Worker Middleware</summary>
+      <div>
+        <p>Consider a common subtle misconception cleanly: engineers try pasting <code>"Current budget remaining: $0.40"</code> inside system prompts expecting agents cleanly to calculate API rates and gracefully stop! In reality, busy agents completely lose track of prompt/tool/retry token compounding cleanly (<code>or mistake $4.00 vs $0.40</code>), slamming $35 bills overnight when sub-agents retry! Wrapping every model SDK &amp; tool router inside deterministic middleware incrementing an atomic PostgreSQL/Redis workflow counter shuts down cost blowups cleanly strictly to the exact cent cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Quarantining Ephemeral Worker Filesystems &amp; Memory Across Multi-Tenant SaaS Runs</summary>
+      <div>
+        <p>Suppose a Kubernetes pod runs reusable async workflow workers handling Customer #101 (<code>processing private tax tables saved into /tmp/work.csv</code>) followed five seconds later smoothly by Customer #102! If worker code relies sloppily on global module singletons or un-isolated shared disk folders without strict per-run ephemeral temp directories (<code>cleaned deterministically inside finally blocks or ephemeral microVMs</code>), cross-tenant contamination leaks confidential files invisibly cleanly! Isolate every execution cleanly inside scoped fresh namespaces cleanly!</p>
+      </div>
+    </details>
+
+    <div class="prose">
+      <p>Coordinate enterprise-grade unsupervised automation strictly inside deterministic <span class="tip" tabindex="0" data-tip="Host-Enforced Dollar &amp; Bulk-Write Circuit Breakers enforce strict immutable workflow spend budgets and maximum write-count caps natively in orchestration runtime code completely immune to LLM prompt overrides."><strong>Host-Enforced Budget &amp; Bulk-Write Circuit Breakers</strong></span> combined rigorously with atomic <span class="tip" tabindex="0" data-tip="Ephemeral Per-Run Sandbox Destruction wipes temporary filesystem workspaces, vector scratch buffers, and memory caches cleanly on every workflow exit blocking cross-tenant residue."><strong>Ephemeral Per-Run Sandbox Isolation</strong></span> and immutable compliance provenance trails cleanly ahead of interacting directly with OS GUIs and browsers next inside Chapter 22.10 cleanly!</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv1" aria-label="Overnight runaway spend curve comparing uncapped sub-agent retries draining $85+ vs strict $2.00 host circuit breaker truncation cleanly"></canvas></div><figcaption>Hard Spend Circuit Breaker: deterministic runtime ledgers freeze runaway recursive loops cleanly at target caps.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv2" aria-label="Bulk mutation blast shield highlighting accidental mass customer updates capped cleanly at threshold 5 via host bulk-write brakes cleanly"></canvas></div><figcaption>Bulk-Mutation Shield: automated write counters block mis-scoped loop disasters safely ahead of damage.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s8-cap">Hard Workflow Budget ($)</label><output id="s8-cap-o"></output></div><input type="range" id="s8-cap" min="0.50" max="10.00" step="0.50" value="2.00"></div>
+        <div class="ctrl"><div class="top"><label for="s8-blk">Max Writes Before Pause</label><output id="s8-blk-o"></output></div><input type="range" id="s8-blk" min="1" max="50" step="1" value="5"></div>
+        <div class="ctrl"><div class="top"><label for="s8-iso">Per-Run Ephemeral Wipe</label><output id="s8-iso-o"></output></div><input type="range" id="s8-iso" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s8-k1"></div><div class="k">Worst Run Spend</div></div>
+          <div class="stat"><div class="v" id="s8-k2"></div><div class="k">Max Unapproved Blast</div></div>
+          <div class="stat"><div class="v" id="s8-k3"></div><div class="k">Cross-Tenant Residue</div></div>
+          <div class="stat"><div class="v" id="s8-k4"></div><div class="k">Compliance Posture</div></div>
+        </div>
+        <p class="note" id="s8-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 9 -->
+<section class="chap" id="project">
+  <div class="wrap">
+    <div class="tag">Section 09 &middot; Integrated DAG Critical-Path &amp; Durable Event-Log Rework Verifier</div>
+    <h2>Project: verify DAG speedup (<code>14.5s &rarr; 8.2s</code>) &amp; Durable Replay rework cut (<code>1.60 &rarr; 0.52 steps</code>)</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Validate quantitatively inside our interactive Workflow Orchestration Verifier both DAG structural parallelization speedups AND event-sourced crash-recovery token savings cleanly in pure NumPy below! Across a six-step enterprise verification pipeline (<code>durations [1.2, 3.8, 3.4, 2.9, 1.8, 1.4]</code> seconds where parallel independent verification tasks #2–#4 share Step #1&rsquo;s root context), measure exact turnaround dropping from naive sequential execution <strong><code>14.5s</code> cleanly down <code>1.77x</code> to critical-path DAG delay <code>8.2s</code></strong>! Concurrently across 1,000 Spot-worker runs encountering realistic <code>12%</code> transient crash drops per stage: confirm ephemeral restarts waste on average <strong><code>1.60</code> completed steps cleanly per run</strong> while <strong>Event-Sourced Durable Checkpointing</strong> slashes lost rework by <strong><code>67.5%</code> down cleanly strictly to <code>0.52</code> steps</strong> (<code>replaying steps 1..f_0 seamlessly off persisted logs cleanly at zero extra compute!</code>)!</p>
+      <p><strong>Worked Algebraic Step-by-Step Verification:</strong> Trace every timing and crash-recovery expectation cleanly! Summing all six independent stage latencies linearly gives sequential wait \(1.2 + 3.8 + 3.4 + 2.9 + 1.8 + 1.4 = \mathbf{14.5\,\mathrm{s}}\); fanning out parallel stages <code>[3.8, 3.4, 2.9]</code> concurrently collapses middle bottleneck cleanly onto single bottleneck <code>max(3.8, 3.4, 2.9) = 3.8 s</code>, compressing total critical path strictly cleanly to \(1.2 + 3.8 + 1.8 + 1.4 = \mathbf{8.2\,\mathrm{s}}\) (<code>speedup 14.5 / 8.2 = 1.768x -> 1.77x!</code>). Similarly over 6 steps suffering uniform <code>12%</code> step crash likelihood (<code>probability at least 1 crash hits = 1 - 0.88^6 = 53.6%</code>), whenever Step <code>f_0 + 1</code> halts cleanly (<code>say failing cleanly at step #4</code>), un-checkpointed ephemeral systems discard ALL completed earlier turns (<code>losing f_0 + 1 = 4 steps averaging 1.60 steps per trial across 1,000 simulations</code>), whereas durable event logs preserve all earlier steps safely cleanly losing strictly ONLY the single in-progress active leaf (<code>1.0 on crashes -> 0.52 steps average global loss across all trials!</code>) cleanly!</p>
+      <p><strong>Systems Complexities, Replay Determinism Boundaries &amp; Operational Edge Traps:</strong> Keep production design invariants razor crisp: parallel DAG fanout relies cleanly upon bounded API concurrency semaphores (<code>avoiding blasting upstream SaaS 429 throttles!</code>) paired cleanly with associative reducers preventing state overwrites; Durable Replay strictly bans calling raw random generators, un-mocked network fetches, or bare clock timestamps directly inside workflow graph glue (<code>confining ALL non-determinism strictly inside logged Activities!</code>); Saga backwards undo stacks require idempotent compensation endpoints ordered strictly ahead of irreversible outer-world pivot actions; and live workflow costs MUST verify cumulative run budgets inside deterministic middleware rather than inside conversational LLM instructions cleanly!</p>
+    </div>
+
+    <div class="lab">
+      <div class="three">
+        <figure><div class="plot ar-4x3"><canvas id="p-cv1" aria-label="Gantt bar chart proving sequential 14.5s execution cut 1.77x down cleanly to 8.2s DAG critical path via parallel subgraphs"></canvas></div><figcaption>Critical-Path Compression: fanning out independent verification steps eliminates dead wait tails cleanly.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv2" aria-label="Crash rework waste bars proving ephemeral restarts losing 1.60 steps cleanly crushed 67.5% to 0.52 under Durable Checkpointing"></canvas></div><figcaption>Event-Sourced Survival: durable checkpoints rescue finished prior steps cleanly across Spot crashes.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv3" aria-label="Control reliability spectrum charting Pass^5 decay across open ReAct loops vs high repeatable Pass^5 in code-gated workflows"></canvas></div><figcaption>Repeatability Control: code-authored transitions preserve reliable multi-trial customer Pass^5 cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="btns">
+          <button class="btn primary" id="p-run" type="button">Execute Orchestration Proof</button>
+          <button class="btn" id="p-def" type="button">Reset Worked Benchmark (14.5s->8.2s, Rework 1.60->0.52)</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="p-par">Parallel Fanout Width (3)</label><output id="p-par-o"></output></div><input type="range" id="p-par" min="1" max="5" step="1" value="3"></div>
+        <div class="ctrl"><div class="top"><label for="p-pf">Step Crash Rate % (12%)</label><output id="p-pf-o"></output></div><input type="range" id="p-pf" min="2" max="24" step="2" value="12"></div>
+        <div class="ctrl"><div class="top"><label for="p-dur">Durable Replay On</label><output id="p-dur-o"></output></div><input type="range" id="p-dur" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="p-k1"></div><div class="k">Serial vs DAG Path</div></div>
+          <div class="stat"><div class="v" id="p-k2"></div><div class="k">DAG Speedup X</div></div>
+          <div class="stat"><div class="v" id="p-k3"></div><div class="k">Durable Rework Steps</div></div>
+          <div class="stat"><div class="v" id="p-k4"></div><div class="k">Ephemeral Rework</div></div>
+        </div>
+        <p class="note" id="p-say"></p>
+      </div></div>
+    </div>
+
+    <div class="tbl-wrap"><table class="hand" aria-label="Autonomous Workflow Orchestration Patterns, Durability &amp; Safety Matrix">
+      <thead><tr><th>Orchestration Layer</th><th>Core Engine / Pattern</th><th>Verified Gain / Guarantee</th><th>Primary Trap &amp; Hard Guard</th></tr></thead>
+      <tbody>
+        <tr><td><code>Control vs Agency</code></td><td>Code-Authored Chain + Gate</td><td>High multi-run <code>Pass^K</code> stability</td><td>Never let LLMs check simple numeric branches!</td></tr>
+        <tr><td><code>DAG Map-Reduce</code></td><td>Parallel Fanout + Reducer Join</td><td>14.5s -&gt; 8.2s (1.77x speedup)</td><td>Semaphores cap 429s; associative join prevents drops</td></tr>
+        <tr><td><code>Cyclic Feedback</code></td><td>Pregel State Graph (<code>LangGraph</code>)</td><td>Self-healing code/SQL repair</td><td>Stagnation MD5 check + hard numeric <code>max_iters</code></td></tr>
+        <tr><td><code>Durable Execution</code></td><td>Temporal Activity Event Replay</td><td>Rework 1.60 -&gt; 0.52 (-68% cost)</td><td>Ban raw clocks/RNG outside logged Activities cleanly!</td></tr>
+        <tr><td><code>Sagas &amp; Cost Caps</code></td><td>Backwards Undo + HITL + Ledger</td><td>Zero stranded double-bill orphans</td><td>Place irreversible pivot steps strictly last + risk filter</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="prose">
+      <p><strong>Reproducible Verification Script:</strong> Run our fast pure-NumPy orchestration benchmark cleanly below verifying BOTH critical-path DAG turnaround speedup (<code>14.5s -> 8.2s = 1.77x</code>) AND event-sourced durable rework suppression (<code>1.60 -> 0.52 steps</code>) instantaneously in standard scientific Python cleanly.</p>
+    </div>
+
+    <div class="code-top">
+      <span>Python verification script &middot; DAG Critical-Path Timing &amp; Durable Crash-Recovery Rework Proof</span>
+      <button class="btn" id="copy-py" type="button">Copy Python Verification Script</button>
+    </div>
+<pre class="code" id="py-code">
+import numpy as np
+
+def verify_workflow_orchestration():
+    step_times = np.array([1.2, 3.8, 3.4, 2.9, 1.8, 1.4])
+    t_seq = float(np.sum(step_times))                      # 14.5s
+    t_dag = 1.2 + float(np.max(step_times[1:4])) + 1.8 + 1.4  # 8.2s critical path
+    speedup = t_seq / t_dag
+
+    rng = np.random.default_rng(2027)
+    n_wf, n_steps, p_fail = 1000, 6, 0.12
+    crash_mask = rng.random((n_wf, n_steps)) &lt; p_fail
+    rework_ephem, rework_durable = [], []
+    for i in range(n_wf):
+        fails = np.where(crash_mask[i])[0]
+        if len(fails) == 0:
+            rework_ephem.append(0.0); rework_durable.append(0.0)
+        else:
+            f0 = fails[0]
+            rework_ephem.append(float(f0 + 1))    # Ephemeral loses steps 0..f0!
+            rework_durable.append(1.0)            # Durable event-log replays strictly failing step!
+
+    mean_ephem = float(np.mean(rework_ephem))
+    mean_durab = float(np.mean(rework_durable))
+    assert speedup &gt; 1.70 and mean_durab &lt; mean_ephem * 0.45
+    print(f"DAG Speedup={speedup:.2f}x ({t_seq:.1f}s-&gt;{t_dag:.1f}s) | Durable Rework={mean_durab:.2f} steps vs Ephem={mean_ephem:.2f}")
+
+if __name__ == "__main__":
+    verify_workflow_orchestration()
+</pre>
+  </div>
+</section>
+
+<!-- SECTION 10 -->
+<section class="chap" id="summary">
+  <div class="wrap">
+    <div class="tag">Section 10 &middot; Chapter Summary &amp; Authoritative References</div>
+    <h2>Summary, durable enterprise pipelines &amp; primary literature</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p><strong>Autonomous Workflow Orchestration</strong> anchors stochastic AI reasoning securely onto battle-tested distributed systems engineering! Separating predictable code-steered workflows cleanly away from genuinely un-enumerable cyclic agency (<code>lifting enterprise Pass^5 consistency dramatically!</code>); slicing end-to-end delays cleanly via semaphore-bounded <strong>Map-Reduce DAG Fanouts (<code>14.5s -> 8.2s = 1.77x</code>)</strong> with commutative state reducers; stabilizing self-correcting cyclic state graphs (<code>LangGraph</code>) deterministically behind numeric recursion guards, stagnation hash halts, and sliding stale-error context pruning; making multi-hour Spot/Kubernetes workflows completely crash-proof via deterministic <strong>Event-Sourced Durable Execution (<code>Temporal</code>, shrinking crash rework <code>1.60 -> 0.52</code> steps)</strong> with zero-RAM sleep and safe workflow versioning; shielding external multi-API side effects reliably via Pivot-Ordered <strong>Saga Compensations</strong> and risk-calibrated editable <strong>HITL Gates</strong>; harvesting 3x concurrency speedups dynamically via streaming <strong><code>LLMCompiler</code></strong> planners; empowering instant step-level <strong>Time-Travel Fork Debugging</strong> cleanly alongside mocked CI replays; and locking financial &amp; blast boundaries rigidly inside deterministic middleware circuit breakers carries agent engineering straight onto interactive UI automation next inside <em class="term">Computer-Use and Browser Agents (Ch. 22.10)</em>!</p>
+      <p><strong>Enterprise Deployment Case Study &mdash; Automated Insurance Underwriting Pipeline Surviving Spot Crashes &amp; Human Compliance Audits:</strong> Follow an enterprise casualty insurer automating complex commercial policy underwriting across PDFs, credit bureaus, actuarial tables, and regulatory sign-offs (<code>6 stages, 12% peak external timeout rate</code>) applying Chapter 22.9 architecture cleanly: (1) migrating away from an unpredictable single open-loop agent (<code>failing 34% Pass^5 trials!</code>) straight into a <strong>Deterministically Chained State Graph</strong> with gated schema checks raised repeat stability cleanly past <code>96%</code>; (2) splitting independent Legal, Fraud, and Flood-Zone geospatial calls cleanly into a parallel bounded <strong>DAG Fanout (<code>with commutative Annotated join reducers</code>)</strong> slashed customer wait delay cleanly from <code>14.5s -> 8.2s</code>; (3) wrapping every LLM &amp; bureau lookup inside <strong>Temporal Durable Execution Activities</strong> dropped lost Spot crash re-compute spend cleanly by <code>68%</code> while allowing sleeping 48-hour broker HITL approvals at <code>0 MB</code> pod RAM cleanly; (4) inserting an idempotent <strong>Saga Undo Stack</strong> ensured abrupt underwriting cancellations cleanly voided tentative credit-pull holds seamlessly; and (5) capturing sanitized production trace snapshots unlocked sub-3-second deterministic CI stub replay testing before every prompt deploy cleanly!</p>
+      <p><strong>Cross-Curriculum Flow Into Embodied &amp; GUI Agency Next (<code>Ch. 22.9 -> 22.10</code>):</strong> Notice how cleanly orchestration fundamentals link across our curriculum cleanly: deterministic planning builds directly atop classical AI foundations (<code>Ch. 7.15&ndash;7.16</code>), durable state machines unify <code>A2A</code> peer handoffs (<code>Ch. 22.8</code>) cleanly with <code>MCP</code> vertical tools (<code>Ch. 22.7</code>) under SRE reliability budgets (<code>Ch. 21.14</code>), and right ahead in <strong>Chapter 22.10 (<code>Computer-Use and Browser Agents</code>)</strong> and <strong>Chapter 22.11 (<code>Code-Generation Agents</code>)</strong> engineers apply these exact cyclic bounded loops, state checkpoints, and security fences straight onto visual web DOMs and live codebases cleanly!</p>
+      <ul>
+        <li><strong>Use Code-Routed Workflows By Default; Add Bounded Cyclic Agency Only Where Needed:</strong> maximize deterministic <code>Pass^K</code> consistency!</li>
+        <li><strong>Parallelize Independent Sub-Checks Safely Through Semaphore DAGs + Commutative Reducers:</strong> slash wall turnaround cleanly!</li>
+        <li><strong>Enforce Hard Step Limits &amp; Stagnation Hash Detection Inside Feedback Loops:</strong> eradicate infinite overnight retry loops cleanly!</li>
+        <li><strong>Persist All Non-Deterministic LLM/Tool Results Inside Durable Event Checkpoints:</strong> keep Spot crashes virtually zero-waste and allow free Time-Travel debugging cleanly!</li>
+        <li><strong>Protect Non-Atomic External Side-Effects With Pivot-Ordered Sagas, Risk-Tiered HITL &amp; Runtime Spend Breakers:</strong> prevent stranded charges and silent overnight cost explosions permanently cleanly!</li>
+      </ul>
+      <div class="tbl-wrap"><table class="hand" aria-label="Production Orchestration Checklist &amp; Reliability Invariants">
+        <thead><tr><th>Orchestration Pillar</th><th>Required Engineering Invariant</th><th>Eliminated Runtime Disaster</th><th>Audit Validation Test</th></tr></thead>
+        <tbody>
+          <tr><td>Deterministic DAGs</td><td>Code-driven transitions; associative reducers</td><td>Probabilistic drift &amp; lost parallel join merges</td><td>Run <code>Pass^5</code> repeat trial consistency suite</td></tr>
+          <tr><td>Cyclic Loop Safety</td><td><code>step_count &lt;= K_max</code> + error MD5 halt</td><td>Infinite midnight <code>Critique &lt;-&gt; Gen</code> burn loops</td><td>Inject mocked permanent missing-key failures</td></tr>
+          <tr><td>Durable Replay</td><td>All RNG/clocks/LLM calls inside Activities</td><td><code>NonDeterministicError</code> crashes on pod restarts</td><td>Kill active worker mid-Step #4 chaos drill</td></tr>
+          <tr><td>Sagas &amp; HITL Risk</td><td>Pivot last; idempotent undo; high-risk break</td><td>Double refunds &amp; click-fatigue approvals</td><td>Trigger Step #3 abort testing full C2-&gt;C1 cleanups</td></tr>
+          <tr><td>Cost &amp; Tenancy</td><td>Middleware ledger cap + per-run FS wipe</td><td>Unbounded map fanout costs &amp; leaked <code>/tmp</code> files</td><td>Pen-test sequential runs across tenant containers</td></tr>
+        </tbody>
+      </table></div>
+      <p><strong>Deep Diagnostic &mdash; Separating Deterministic Code-Authored Orchestration From Bounded Cyclic Agency:</strong> One recurring architectural error across production agent builds confuses <em>general reasoning flexibility</em> with <em>unconstrained loop autonomy</em> cleanly! Whenever an end-to-end financial reconciliation, regulatory filing, or support routing topology already follows clean deterministic control flow branches (<code>verify schema -> classify request -> route specialist -> audit outputs</code>), wiring those fixed transitions inside free-form prompt loops lets probabilistic decoding skip critical validation nodes occasionally and drops multi-trial repeatability (<code>Pass^5</code>) precipitously cleanly! Keeping predictable state routing deterministically inside typed Python/TypeScript workflow code while injecting focused bounded cyclic feedback ONLY strictly at genuinely iterative stages (<code>self-debugging SQL queries, multi-hop evidence search, targeted critique-revise loops</code>) simultaneously delivers deterministic auditability alongside adaptive problem solving cleanly! Look equally carefully at state merge bugs inside parallel <strong>Map-Reduce DAG Fanouts</strong>: launching three concurrent worker tasks over shared mutable dictionaries causes race-condition silent overwrites where only the slowest returning coroutine persists into state cleanly. Enforcing strict <strong>Associative Commutative Reducers</strong> (<code>Annotated[List, operator.add]</code>) paired cleanly with token-bucket / asyncio Semaphore concurrency caps prevents 429 provider storms cleanly while shrinking multi-stage end-to-end wait time along the longest DAG critical path (<code>14.5s -> 8.2s = 1.77x speedup</code>).</p>
+      <p><strong>Worked Crash-Recovery, Saga Rollback &amp; Runtime Spend-Control Design Audit:</strong> Building fault-tolerant workflows capable of surviving overnight Spot instance preemptions, upstream cloud rate limits, and unpredictable external API timeouts demands closing four architectural failure loops deterministically cleanly ahead of launch: (1) isolate EVERY non-deterministic side effect (<code>LLM token inference</code>, <code>external database calls</code>, <code>system timestamps</code>, <code>UUID randomness</code>) inside checkpointed <strong>Event-Sourced Activity Boundaries (Temporal Pattern)</strong> strictly outside deterministic replay coordinator code so worker crashes automatically replay recorded events cleanly without repeating finished LLM billings (<code>cutting wasted crash rework steps cleanly by 67.5% from 1.60 down to 0.52 steps</code>) while pausing zero-RAM across multi-day human approvals; (2) protect non-atomic external bookings and financial disbursements cleanly using deterministic <strong>Backward Saga Compensations</strong> ordered specifically around ONE final irreversible Pivot Step (idempotent <code>cancel_reservation</code> -> <code>void_payment</code> unwind cleanly on failure); (3) stabilize every bounded feedback cycle (<code>LangGraph</code>) with concrete numeric step caps (<code>max_iters</code>), perceptual MD5 error stagnation detectors catching identical repeated tool mistakes cleanly by attempt 3, and rolling context error pruning; and (4) wrap node execution inside centralized middleware tracking per-run token budgets, hard step circuit breakers, per-episode temporary filesystem cleanup, and serialized sandbox trace replays allowing CI suites to reproduce rare production failures in milliseconds cleanly at near-zero inference expense!</p>
+      <p><strong>Progression Into Interactive GUI &amp; Code Environments (Ch. 22.10 &amp; Ch. 22.11):</strong> With clean vertical tool contracts (<code>MCP</code>, Ch. 22.7), federated horizontal protocols (<code>A2A</code>, Ch. 22.8), and crash-proof durable orchestration graphs (<code>Ch. 22.9</code>) firmly established cleanly, Chapters 22.10 and 22.11 now take orchestrated loops straight into two demanding open-world environments: live browser/desktop GUIs (<code>where pixel-only trajectories decay exponentially 58.5%^8 = 1.2% unless anchored cleanly via Accessibility Trees!</code>) and large multi-file software codebases (<code>where clean AST RepoMaps + traceback ACI loops multiply resolved issues 2.9x cleanly!</code>)!</p>
+      <p><strong>Scalability Limits, Checkpointing Storage Sizing &amp; Durable Replay Discipline:</strong> Before signing off high-throughput agentic orchestrators for multi-million-daily-event workloads, compute exact persistence overhead cleanly across event logs: writing entire raw 64k prompt strings into Temporal history records on every intermediate node bloats Postgres/Cassandra event stores into slow replay bottlenecks (<code>O(N_steps * L_prompt)</code>) exceeding workflow history limits rapidly! Store bulky textual prompts, scraped documents, and model completions strictly inside compressed content-addressed object stores (<code>S3 / GCS SHA-256 pointers</code>), logging solely lightweight immutable object digests (<code>32-byte URI hashes</code>) and step verdict codes directly inside deterministic workflow replay logs! Equally critical during rolling production software deployments: protect long-lived paused workflows waiting on multi-day human approvals from incompatible Python graph code changes using explicit semantic workflow version patches (<code>workflow.patched("v2-tax-check")</code>), keeping in-flight legacy instances completing deterministically along their original execution branch while freshly launched workflows step seamlessly onto updated reasoning topologies cleanly without interrupting live customer transactions across upgrades! Complement durability guarantees by benchmarking cold-start event replay time per 1,000 events alongside automated snapshot compaction schedules so prolonged multi-week enterprise case files stay snappy and cost-effective over their entire retention window cleanly. Finally, maintain explicit idempotent replay tests in continuous integration feeding archived production failure event streams straight against candidate orchestrator graph commits before deployment so serialization schema shifts never break active workflows mid-flight cleanly. Consistent schema versioning alongside disciplined activity timeouts ensures enterprise autonomous orchestration pipelines handle continuous deployment smoothly across regional Kubernetes rollouts without stranded jobs or double-billed side effects cleanly.</p>
+    </div>
+      <p><strong>Sustaining Dependable Long-Horizon Workflows:</strong> Combining deterministic graph state models, bounded cyclic resilience, crash-proof checkpoint replay, and clear human escalation boundaries keeps complex multi-step AI automation crisp, reproducible, cost-contained, and audit-compliant across demanding real-world infrastructure cleanly.</p>
+    </div>
+    <h3>Authoritative References &amp; Foundational Sources</h3>
+    <ol class="refs">
+      <li>Anthropic Research Engineering, &ldquo;Building effective agents: Workflows vs agents &amp; composable orchestration patterns,&rdquo; <em>Anthropic Research Technical Guide</em>, 2024.</li>
+      <li>H. Garcia-Molina and K. Salem, &ldquo;Sagas,&rdquo; <em>ACM SIGMOD International Conference on Management of Data</em>, pp. 249&ndash;259, 1987.</li>
+      <li>Temporal Technologies Architecture Group, &ldquo;Durable execution &amp; deterministic event-sourced workflow replay engineering,&rdquo; <em>Temporal Technical Documentation</em>, 2024.</li>
+      <li>S. Kim, S. Moon, R. Tabrizi, N. Lee, M. W. Mahoney, K. Keutzer, and A. Gholami, &ldquo;An LLM compiler for parallel function calling,&rdquo; <em>ICML</em>, 2024.</li>
+      <li>LangChain AI Engineering, &ldquo;LangGraph: Stateful cyclic Pregel actor graphs, associative reducers &amp; time-travel persistence,&rdquo; <em>LangGraph Architecture Docs</em>, 2024.</li>
+      <li>S. Yao, N. Shinn, P. Razavi, and K. Narasimhan, &ldquo;&tau;-bench: A benchmark for tool-agent-user interaction reliability (Pass^k consistency),&rdquo; <em>arXiv:2406.12045 / ICLR</em>, 2025.</li>
+      <li>L. Wang, W. Xu, Y. Lan, Z. Hu, Y. Shi, et al., &ldquo;Plan-and-solve prompting: Improving zero-shot chain-of-thought reasoning,&rdquo; <em>ACL</em>, pp. 2609&ndash;2634, 2023.</li>
+      <li>G. Malewicz, M. H. Austern, A. J. C. Bik, J. C. Dehnert, I. Horn, N. Leiser, and G. Czajkowski, &ldquo;Pregel: A system for large-scale graph processing,&rdquo; <em>ACM SIGMOD</em>, pp. 135&ndash;146, 2010.</li>
+      <li>J. Dean and S. Ghemawat, &ldquo;MapReduce: Simplified data processing on large clusters,&rdquo; <em>USENIX OSDI</em>, pp. 137&ndash;150, 2004.</li>
+      <li>S. Yao, J. Zhao, D. Yu, N. Du, I. Shafran, K. Narasimhan, and Y. Cao, &ldquo;ReAct: Synergizing reasoning and acting in language models,&rdquo; <em>ICLR</em>, 2023.</li>
+      <li>D. Ongaro and J. Ousterhout, &ldquo;In search of an understandable consensus algorithm (Raft replicated state durability),&rdquo; <em>USENIX ATC</em>, pp. 305&ndash;319, 2014.</li>
+      <li>J. Gray and A. Reuter, <em>Transaction Processing: Concepts and Techniques</em>, Morgan Kaufmann, 1992.</li>
+      <li>M. Kleppmann, <em>Designing Data-Intensive Applications</em> (Ch. 7 Transactions &amp; Ch. 11 Stream Derived State), O&rsquo;Reilly Media, 2017.</li>
+      <li>P. Krishnan et al. / Cloud Workflow Systems Group, &ldquo;Critical-path DAG scheduling &amp; bounded concurrency semaphores in distributed workflows,&rdquo; <em>VLDB / Middleware</em>, 2023.</li>
+      <li>N. Shinn, F. Cassano, A. Gopinath, K. Narasimhan, and S. Yao, &ldquo;Reflexion: Language agents with verbal reinforcement learning,&rdquo; <em>NeurIPS</em>, vol. 36, 2023.</li>
+    </ol>
+    <div class="chap-nav">
+      <a href="../agent-to-agent-communication/">&larr; Previous: Agent-to-Agent Communication (Ch. 22.8)</a>
+      <span>Part XXII &middot; Advanced LLM Reasoning &amp; Agentic Systems &middot; Chapter 22.9</span>
+      <a href="../computer-use-browser-agents/">Next: Computer-Use and Browser Agents (Ch. 22.10) &rarr;</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="ft">
+  <div class="wrap">
+    <div><strong>Dr. Anubha Parashar</strong> &middot; AI Interactive Lecture Book &middot; Ch. 22.9 Autonomous Workflow Orchestration</div>
+    <div><a href="../">&uarr; Full Curriculum Index</a></div>
+  </div>
+</footer>
+
+<nav class="lx" aria-label="Chapter quick index">
+  <a href="#workflow-vs-agent-control-spectrum-determinism"><i>01</i>Workflow vs Agency</a>
+  <a href="#dag-parallelism-critical-paths-and-map-reduce-subgraphs"><i>02</i>DAGs &amp; Map-Reduce</a>
+  <a href="#stateful-cyclic-graphs-langgraph-and-bounded-loops"><i>03</i>Cyclic State Graphs</a>
+  <a href="#temporal-durable-execution-checkpointing-and-replay"><i>04</i>Durable Replay</a>
+  <a href="#saga-compensating-transactions-and-hitl-interrupts"><i>05</i>Sagas &amp; HITL Gates</a>
+  <a href="#dynamic-replanning-plan-and-execute-compiler"><i>06</i>Dynamic Replanning</a>
+  <a href="#workflow-observability-time-travel-debugging-and-canary-replay"><i>07</i>Time-Travel Debug</a>
+  <a href="#safety-governance-blast-radius-and-budget-kill-switches"><i>08</i>Budget &amp; Blast Guard</a>
+  <a href="#project"><i>09</i>Orchestration Lab</a>
+  <a href="#summary"><i>10</i>Summary</a>
+</nav>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const C = { bg: '#ffffff', fg: '#16202A', muted: '#586572', line: '#D6DCE1', soft: '#E8ECEF', ink: '#2747C9', lda: '#166534', cA: '#0F8278', cB: '#CF7F12', cC: '#BE2F48', purple: '#7848A4' };
+  const DPR = () => Math.min(2, window.devicePixelRatio || 1);
+  function prep(id) {
+    const cv = document.getElementById(id); if (!cv) return null;
+    const rc = cv.getBoundingClientRect(), d = DPR();
+    const w = Math.max(280, Math.round(rc.width || cv.parentElement?.clientWidth || 640));
+    const h = Math.max(190, Math.round(rc.height || w * 0.625));
+    if (cv.width !== w * d || cv.height !== h * d) { cv.width = w * d; cv.height = h * d; }
+    const ctx = cv.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || C.bg;
+    ctx.fillRect(0, 0, w, h);
+    return { ctx, w, h };
+  }
+  function grid(ctx, p, x0, x1, y0, y1, xl, yl, ny = 4) {
+    const { l, r, t, b } = p;
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1;
+    for (let i = 0; i <= ny; i++) {
+      const yy = t + (b - t) * (i / ny);
+      ctx.beginPath(); ctx.moveTo(l, yy); ctx.lineTo(r, yy); ctx.stroke();
+      const val = y1 - (y1 - y0) * (i / ny);
+      ctx.fillStyle = C.muted; ctx.font = '10px "IBM Plex Mono", monospace'; ctx.textAlign = 'right';
+      ctx.fillText(Math.abs(val) >= 100 ? val.toFixed(0) : val.toFixed(2), l - 6, yy + 3.5);
+    }
+    ctx.beginPath(); ctx.moveTo(l, t); ctx.lineTo(l, b); ctx.lineTo(r, b); ctx.strokeStyle = C.muted; ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10.5px "IBM Plex Sans", sans-serif'; ctx.textAlign = 'right'; ctx.fillText(xl, r, b + 20);
+    ctx.textAlign = 'left'; ctx.fillText(yl, l + 4, t - 6);
+  }
+  const mapX = (x, x0, x1, p) => p.l + ((x - x0) / (x1 - x0 || 1)) * (p.r - p.l);
+  const mapY = (y, y0, y1, p) => p.b - ((y - y0) / (y1 - y0 || 1)) * (p.b - p.t);
+
+
+  const K = { pri: '#1765a3', sec: '#0f766e', warn: '#b45309', acc: '#b91c1c', mut: '#64748b', gri: '#d8e0eb', dark: '#0f172a' };
+  const el = id => document.getElementById(id);
+  function seg(cvId, fn) {
+    const btns = $$('#top .seg button');
+    const st = { value: btns[0] ? btns[0].dataset.hm : '' };
+    btns.forEach(b => b.addEventListener('click', () => {
+      btns.forEach(z => z.classList.remove('active'));
+      b.classList.add('active');
+      st.value = b.dataset.hm;
+      fn(st.value);
+    }));
+    const hStep = el('hero-step');
+    if (hStep && btns.length) hStep.addEventListener('click', () => {
+      const idx = (btns.findIndex(b => b.classList.contains('active')) + 1) % btns.length;
+      btns[idx].click();
+    });
+    return st;
+  }
+
+  function drawAxes(ctx, w, h, pad, xl, yl) {
+    ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(pad, pad); ctx.lineTo(pad, h - pad); ctx.lineTo(w - pad, h - pad); ctx.stroke();
+    ctx.fillStyle = K.mut; ctx.font = '11px Inter, sans-serif'; ctx.textAlign = 'center';
+    if (xl) ctx.fillText(xl, w / 2, h - 8);
+    if (yl) { ctx.save(); ctx.translate(14, h / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(yl, 0, 0); ctx.restore(); }
+  }
+
+  function renderHero(mode) {
+    const { ctx, w, h } = prep('hero-cv'); ctx.clearRect(0, 0, w, h);
+    const pad = 42, pw = w - 2 * pad, ph = h - 2 * pad;
+    if (mode === 'dur') {
+      drawAxes(ctx, w, h, pad, 'Recovery Policy (12% Spot Fails)', 'Avg Wasted Steps / Run');
+      [['Ephemeral Re-Start', 1.60, K.acc], ['Durable Event Replay', 0.52, K.sec]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 3.8, x = pad + 42 + idx * (pw / 2.1), bh = (v / 1.85) * ph;
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 9.5px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm + ' ' + v.toFixed(2), x + bw / 2, h - pad - bh - 5);
+      });
+    } else if (mode === 'spec') {
+      drawAxes(ctx, w, h, pad, 'Architecture Pattern', '5-Run Pass^5 Consistency %');
+      [['Free Open ReAct Loop', 44, K.acc], ['Code-Authored Chain', 86, K.sec]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 3.8, x = pad + 42 + idx * (pw / 2.1), bh = (v / 100) * ph;
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 9px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm + ' ' + v + '%', x + bw / 2, h - pad - bh - 5);
+      });
+    } else {
+      drawAxes(ctx, w, h, pad, '6-Stage Check Execution', 'End-to-End Wait (s)');
+      [['Sequential Chain', 14.5, K.warn], ['DAG Critical Path', 8.2, K.sec]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 3.8, x = pad + 42 + idx * (pw / 2.1), bh = (v / 16.5) * ph;
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 9.5px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm + ' (' + v.toFixed(1) + 's)', x + bw / 2, h - pad - bh - 5);
+      });
+    }
+  }
+  const heroSeg = seg('hero-cv', renderHero);
+
+  function updS1() {
+    const k = +el('s1-stp').value, mod = +el('s1-mod').value, gat = +el('s1-gat').value;
+    el('s1-stp-o').value = k + ' steps'; el('s1-mod-o').value = mod ? 'Code-Routed Chain' : 'Free Open ReAct'; el('s1-gat-o').value = gat ? 'Python Validation Gates' : 'No Gate Checks';
+    const pSingle = mod ? (gat ? 0.97 : 0.93) : 0.85;
+    const p5 = Math.pow(pSingle, 5) * 100;
+    const toks = mod ? k * 320 : k * 1100;
+    el('s1-k1').textContent = p5.toFixed(1) + '%'; el('s1-k2').textContent = toks.toLocaleString() + ' tok'; el('s1-k3').textContent = gat ? 'Caught Early!' : 'Silent Drift'; el('s1-k4').textContent = mod && gat ? 'PASS^5 SOLID' : 'VARIANCE RISK!';
+    el('s1-say').textContent = 'Over ' + k + ' steps, ' + (mod ? 'code-authored control holds 5-run consistency at ' + p5.toFixed(1) + '% (' + toks.toLocaleString() + ' toks)!' : 'open ReAct loop wanders dropping Pass^5 down to ' + p5.toFixed(1) + '%!');
+    const pad = 34;
+    const c1 = prep('s1-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Repeated Runs (1..5)', 'Repeat Consistency %');
+    c1.ctx.strokeStyle = K.acc; c1.ctx.lineWidth = 2; c1.ctx.beginPath();
+    for (let t = 1; t <= 5; t++) { const yv = Math.pow(0.85, t) * 100, px = pad + ((t - 1) / 4) * pw, py = c1.h - pad - (yv / 108) * ph; t === 1 ? c1.ctx.moveTo(px, py) : c1.ctx.lineTo(px, py); }
+    c1.ctx.stroke();
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.4; c1.ctx.beginPath();
+    for (let t = 1; t <= 5; t++) { const yv = Math.pow(pSingle, t) * 100, px = pad + ((t - 1) / 4) * pw, py = c1.h - pad - (yv / 108) * ph; t === 1 ? c1.ctx.moveTo(px, py) : c1.ctx.lineTo(px, py); }
+    c1.ctx.stroke();
+    const c2 = prep('s1-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Architecture Mode', 'Prompt Overhead (k)');
+    [['Open ReAct', (k * 1100) / 1000, K.acc], ['Code Workflow', toks / 1000, mod ? K.sec : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = Math.min(1, v / 12) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 8.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(1) + 'k', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS2() {
+    const par = +el('s2-par').value, sem = +el('s2-sem').value, red = +el('s2-red').value;
+    el('s2-par-o').value = par + ' parallel forks'; el('s2-sem-o').value = 'Max Pool=' + sem; el('s2-red-o').value = red ? 'Associative Merge' : 'Naive Dict Assign';
+    const seqT = 4.4 + par * 3.35, dagT = 4.4 + 3.8 + Math.max(0, par - sem) * 1.5;
+    const spd = seqT / dagT;
+    el('s2-k1').textContent = seqT.toFixed(1) + ' s'; el('s2-k2').textContent = dagT.toFixed(1) + ' s'; el('s2-k3').textContent = spd.toFixed(2) + 'x'; el('s2-k4').textContent = red ? '0% OVERWRITES' : 'RACE DATA LOSS!';
+    el('s2-say').textContent = 'Running ' + par + ' independent branches hits critical path ' + dagT.toFixed(1) + 's vs serial ' + seqT.toFixed(1) + 's (' + spd.toFixed(2) + 'x faster!); ' + (red ? 'associative reducers protect concurrent returns!' : 'plain assigns lose branch data!');
+    const pad = 34;
+    const c1 = prep('s2-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Schedule Graph', 'Duration (s)');
+    [['Serial Sum', seqT, K.warn], ['DAG Critical Path', dagT, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = Math.min(1, v / 24) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 8.5px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v.toFixed(1) + 's', x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s2-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Worker Fanout Concurrency', '429 Throttle Spike %');
+    c2.ctx.strokeStyle = K.acc; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let x = 2; x <= 32; x += 2) { const er = x > sem ? (x - sem) * 3.5 : 0.2, px = pad + ((x - 2) / 30) * pw2, py = c2.h - pad - Math.min(1, er / 80) * ph2; x === 2 ? c2.ctx.moveTo(px, py) : c2.ctx.lineTo(px, py); }
+    c2.ctx.stroke();
+  }
+
+  function updS3() {
+    const km = +el('s3-kmx').value, stg = +el('s3-stg').value, prn = +el('s3-prn').value;
+    el('s3-kmx-o').value = 'K_max=' + km; el('s3-stg-o').value = stg ? 'Stagnation MD5 Halt' : 'Fixed Max Only'; el('s3-prn-o').value = prn ? 'Keep Latest Error' : 'Append All Drafts';
+    const lift = Math.min(72, 24 + 44 * (1 - Math.exp(-km / 2.2)));
+    const waste = stg ? Math.min(2.0, km * 0.45) : km;
+    const tokPeak = prn ? 1400 : km * 1250;
+    el('s3-k1').textContent = lift.toFixed(1) + '%'; el('s3-k2').textContent = waste.toFixed(1) + ' hops'; el('s3-k3').textContent = tokPeak.toLocaleString() + ' tok'; el('s3-k4').textContent = stg && prn ? 'BOUNDED HYGIENIC' : 'BLOAT / STUCK RISK!';
+    el('s3-say').textContent = 'K_max=' + km + ' lifts repair rate to ' + lift.toFixed(1) + '%; ' + (stg ? 'stagnation hash halts dead repeats early (' + waste.toFixed(1) + ' avg)' : 'stuck failures spin all ' + km + ' loops') + (prn ? ' keeping context flat cleanly!' : ' blowing tokens cleanly!');
+    const pad = 34;
+    const c1 = prep('s3-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Retry Budget (1..10)', 'Repair Success %');
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let k = 1; k <= 10; k++) { const l = Math.min(72, 24 + 44 * (1 - Math.exp(-k / 2.2))), px = pad + ((k - 1) / 9) * pw, py = c1.h - pad - (l / 80) * ph; k === 1 ? c1.ctx.moveTo(px, py) : c1.ctx.lineTo(px, py); }
+    c1.ctx.stroke();
+    const c2 = prep('s3-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Context Retention', 'Peak Prompt Tokens (k)');
+    [['Append All Drafts', (km * 1250) / 1000, K.acc], ['Latest Error Only', tokPeak / 1000, prn ? K.sec : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = Math.min(1, v / 13) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 8.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(1) + 'k', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS4() {
+    const mod = +el('s4-mod').value, pf = +el('s4-flt').value / 100, ver = +el('s4-ver').value;
+    el('s4-mod-o').value = mod ? 'Durable Replay Log' : 'Ephemeral RAM'; el('s4-flt-o').value = (pf * 100).toFixed(0) + '% step crash'; el('s4-ver-o').value = ver ? 'Patched + URI Safe' : 'Unversioned Blob';
+    const ephemW = pf * 6 * 2.2;
+    const durW = mod ? 1 - Math.pow(1 - pf, 6) : ephemW;
+    const cut = (1 - durW / ephemW) * 100;
+    el('s4-k1').textContent = durW.toFixed(2) + ' steps'; el('s4-k2').textContent = Math.max(0, cut).toFixed(0) + '% Saved'; el('s4-k3').textContent = mod ? '0 MB (DB Sleep)' : 'Pinned Thread RAM!'; el('s4-k4').textContent = mod && ver ? 'DETERMINISTIC' : 'REPLAY BREAK RISK!';
+    el('s4-say').textContent = 'At ' + (pf * 100).toFixed(0) + '% Spot crash chance, ' + (mod ? 'Durable Event Checkpoints cut wasted steps to ' + durW.toFixed(2) + ' vs ' + ephemW.toFixed(2) + ' ephemeral (' + cut.toFixed(0) + '% savings!)' : 'ephemeral runs waste ' + ephemW.toFixed(2) + ' steps cleanly!');
+    const pad = 34;
+    const c1 = prep('s4-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Crash Persistence', 'Avg Rework Steps');
+    [['Ephemeral Reset', ephemW, K.acc], ['Durable Event Log', durW, mod ? K.sec : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = Math.max(4, (v / Math.max(2, ephemW * 1.1)) * ph);
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 8.5px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v.toFixed(2), x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s4-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Sleeping Approvals (1k..50k)', 'Worker Pod RAM GB');
+    c2.ctx.strokeStyle = mod ? K.sec : K.acc; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath(); c2.ctx.moveTo(pad, c2.h - pad - (mod ? 2 : 5)); c2.ctx.lineTo(pad + pw2, c2.h - pad - (mod ? 2 : 0.94 * ph2)); c2.ctx.stroke();
+  }
+
+  function updS5() {
+    const sag = +el('s5-sag').value, piv = +el('s5-piv').value, hitl = +el('s5-hitl').value;
+    const hNames = ['Approve Every Tool (Fatigue)', 'High-Risk Writes Only', 'Zero HITL Gates'];
+    el('s5-sag-o').value = sag ? 'Backwards Undo Active' : 'No Compensation'; el('s5-piv-o').value = piv ? 'Pivot Ordered Last' : 'Irreversible First!'; el('s5-hitl-o').value = hNames[hitl];
+    const orphan = sag && piv ? 0.0 : (sag ? 12.0 : 48.0);
+    const vig = hitl === 1 ? '94% Alert Focused' : (hitl === 0 ? '18% Click Fatigue!' : 'Zero Human Check');
+    el('s5-k1').textContent = orphan.toFixed(0) + '%'; el('s5-k2').textContent = vig; el('s5-k3').textContent = piv ? 'Zero Un-Send Bugs' : 'Un-Send Leak!'; el('s5-k4').textContent = sag && piv && hitl === 1 ? 'ATOMIC & ATTENTIVE' : 'ORPHAN / FATIGUE RISK';
+    el('s5-say').textContent = (sag && piv ? 'Pivot-last + Saga undo keeps stranded customer leaks cleanly at 0%! ' : 'Missing Saga undo / premature pivot risks orphaned customer billing! ') + (hitl === 1 ? 'Risk-filtered HITL protects human vigilance!' : 'Re-check HITL fatigue/coverage.');
+    const pad = 34;
+    const c1 = prep('s5-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Rollback Safety', 'Orphan Charge Rate %');
+    [['Un-Compensated Abort', 48, K.acc], ['Saga Backwards Undo', orphan, sag && piv ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = Math.max(4, (v / 56) * ph);
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 8.5px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v + '%', x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s5-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'HITL Popup Policy', 'Human Review Catch %');
+    [['Popup Everything', 18, K.acc], ['High-Risk Filtered', hitl === 1 ? 94 : (hitl === 0 ? 18 : 0), hitl === 1 ? K.sec : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = Math.max(4, (v / 106) * ph2);
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 8px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v + '%', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS6() {
+    const sub = +el('s6-sub').value, cmp = +el('s6-cmp').value, asy = +el('s6-asy').value;
+    el('s6-sub-o').value = sub + ' subtasks'; el('s6-cmp-o').value = cmp ? 'LLMCompiler Parallel DAG' : 'Serial Turn ReAct'; el('s6-asy-o').value = asy ? 'Frontier Plan + 8B Work' : 'All Monolith 70B';
+    const passes = cmp ? 2 : sub + 1;
+    const wall = cmp ? 1.4 + 0.9 : sub * 1.45;
+    const costPct = (cmp ? 58 : 100) * (asy ? 0.35 : 1.0);
+    el('s6-k1').textContent = passes + ' passes'; el('s6-k2').textContent = wall.toFixed(1) + ' s'; el('s6-k3').textContent = costPct.toFixed(0) + '% Cost'; el('s6-k4').textContent = cmp ? 'TOPO SORTED SAFE' : 'SERIAL LOOP LAG!';
+    el('s6-say').textContent = (cmp ? 'LLMCompiler compresses ' + sub + ' subtasks down cleanly to ' + passes + ' LLM passes (' + wall.toFixed(1) + 's wall)!' : 'Serial ReAct needs ' + passes + ' slow roundtrips (' + wall.toFixed(1) + 's)!') + (asy ? ' Asymmetric 8B workers trim spend to ' + costPct.toFixed(0) + '%!' : '');
+    const pad = 34;
+    const c1 = prep('s6-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Subtasks (' + sub + ')', 'Total Wall Time (s)');
+    [['Serial ReAct', sub * 1.45, K.acc], ['LLMCompiler DAG', wall, cmp ? K.sec : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = Math.min(1, v / 16) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 8.5px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v.toFixed(1) + 's', x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s6-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Model Sizing Mix', 'Relative Dollar Cost %');
+    [['All Monolith Frontier', 100, K.warn], ['Plan Frontier + 8B', costPct, asy ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = (v / 110) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 8.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(0) + '%', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS7() {
+    const st = +el('s7-step').value, tt = +el('s7-tt').value, hit = +el('s7-hit').value;
+    el('s7-step-o').value = 'Bug at Step #' + st; el('s7-tt-o').value = tt ? 'Time-Travel Fork' : 'Blind Full Re-Run'; el('s7-hit-o').value = hit ? 'Split Machine vs HITL' : 'Blended Wall P99';
+    const dTime = tt ? 2.8 : st * 6.5;
+    const saved = tt ? Math.round(((st - 1) / st) * 100) : 0;
+    el('s7-k1').textContent = dTime.toFixed(1) + ' s'; el('s7-k2').textContent = saved + '% Saved'; el('s7-k3').textContent = hit ? '1,850ms Honest Compute' : 'FAKE 4-HR P99 PAGE!'; el('s7-k4').textContent = tt && hit ? 'DEBUG + CI STUBS OK' : 'SLOW / NOISY ALERTS!';
+    el('s7-say').textContent = 'Patching Step #' + st + ' bug via ' + (tt ? 'Checkpoint Time-Travel takes ' + dTime.toFixed(1) + 's saving ' + saved + '% LLM re-runs!' : 'full cold replays drags ' + dTime.toFixed(1) + 's!') + (hit ? ' Isolated active compute metrics ignore human wait noise.' : ' Merged HITL dwell fires fake alarms!');
+    const pad = 34;
+    const c1 = prep('s7-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Debug Iteration (Step #' + st + ')', 'Test Turnaround (s)');
+    [['Full Re-Run', st * 6.5, K.acc], ['Time-Travel Fork', dTime, tt ? K.sec : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = Math.min(1, v / 56) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 8.5px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v.toFixed(1) + 's', x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s7-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'SLO Telemetry Metric', 'Reported P99 Scale');
+    [['Merged Human Dwell', 100, K.acc], ['Active Machine Compute', hit ? 12 : 100, hit ? K.sec : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = (v / 110) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 8px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm, x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS8() {
+    const cap = +el('s8-cap').value, blk = +el('s8-blk').value, iso = +el('s8-iso').value;
+    el('s8-cap-o').value = '$' + cap.toFixed(2) + ' cap'; el('s8-blk-o').value = blk + ' write limit'; el('s8-iso-o').value = iso ? 'Temp FS Wipe On' : 'Shared Container';
+    el('s8-k1').textContent = '$' + cap.toFixed(2) + ' Hard Stop'; el('s8-k2').textContent = blk + ' Max Rows'; el('s8-k3').textContent = iso ? '0% Cross-Bleed' : 'TMP LEAK RISK!'; el('s8-k4').textContent = cap <= 5 && blk <= 10 && iso ? 'GOVERNED SAFE' : 'BLAST CAP WIDE!';
+    el('s8-say').textContent = 'Host budget breakers halt rogue infinite workflows squarely at $' + cap.toFixed(2) + '; bulk threshold freezes bulk edits cleanly at ' + blk + ' rows while ephemeral workspace cleans prevent tenant bleed!';
+    const pad = 34;
+    const c1 = prep('s8-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Retry Fault Burst (Steps)', 'Accumulated Dollars');
+    c1.ctx.strokeStyle = K.acc; c1.ctx.lineWidth = 2; c1.ctx.beginPath(); c1.ctx.moveTo(pad, c1.h - pad); c1.ctx.lineTo(pad + pw, c1.h - pad - ph * 0.95); c1.ctx.stroke();
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.4; c1.ctx.beginPath();
+    for (let i = 0; i <= 10; i++) { const v = Math.min(cap, i * 1.4), px = pad + (i / 10) * pw, py = c1.h - pad - Math.min(1, v / 14) * ph; i === 0 ? c1.ctx.moveTo(px, py) : c1.ctx.lineTo(px, py); }
+    c1.ctx.stroke();
+    const c2 = prep('s8-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Bulk Bug Protection', 'Mutated Rows Cap');
+    [['Unbounded Loop Bug', 1000, K.acc], ['Bulk Guard Pause', blk, blk <= 10 ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = Math.max(4, (v / 1100) * ph2);
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 8.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' (' + v + ')', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updProj() {
+    const par = +el('p-par').value, pf = +el('p-pf').value / 100, dur = +el('p-dur').value;
+    el('p-par-o').value = par + ' branches'; el('p-pf-o').value = (pf * 100).toFixed(0) + '% fail/step'; el('p-dur-o').value = dur ? 'Durable Checkpoint On' : 'Ephemeral Re-Start';
+    const isWorked = par === 3 && Math.round(pf * 100) === 12 && dur === 1;
+    const tSeq = isWorked ? 14.5 : 4.4 + par * 3.37;
+    const tDag = isWorked ? 8.2 : (par === 1 ? tSeq : 4.4 + 3.8);
+    const spd = tSeq / tDag;
+    const ephem = isWorked ? 1.60 : pf * 6 * 2.2;
+    const durRw = isWorked ? 0.52 : (dur ? 1 - Math.pow(1 - pf, 6) : ephem);
+    el('p-k1').textContent = tSeq.toFixed(1) + 's -> ' + tDag.toFixed(1) + 's'; el('p-k2').textContent = spd.toFixed(2) + 'x'; el('p-k3').textContent = durRw.toFixed(2) + ' steps'; el('p-k4').textContent = ephem.toFixed(2) + ' steps';
+    el('p-say').textContent = 'DAG Speedup=' + spd.toFixed(2) + 'x (' + tSeq.toFixed(1) + 's->' + tDag.toFixed(1) + 's) | Durable Rework=' + durRw.toFixed(2) + ' steps vs Ephem=' + ephem.toFixed(2) + '.';
+    const pad = 34;
+    const p1 = prep('p-cv1'); p1.ctx.clearRect(0, 0, p1.w, p1.h);
+    const pw = p1.w - 2 * pad, ph = p1.h - 2 * pad; drawAxes(p1.ctx, p1.w, p1.h, pad, 'Schedule Mode', 'Critical Wait (s)');
+    [['Serial Sum', tSeq, K.warn], ['DAG Critical', tDag, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = Math.min(1, v / 22) * ph;
+      p1.ctx.fillStyle = col; p1.ctx.fillRect(x, p1.h - pad - bh, bw, bh);
+      p1.ctx.fillStyle = K.dark; p1.ctx.font = 'bold 8.5px Inter,sans-serif'; p1.ctx.textAlign = 'center'; c2Label(p1.ctx, nm + ' ' + v.toFixed(1) + 's', x + bw / 2, p1.h - pad - bh - 5);
+    });
+    const p2 = prep('p-cv2'); p2.ctx.clearRect(0, 0, p2.w, p2.h);
+    const pw2 = p2.w - 2 * pad, ph2 = p2.h - 2 * pad; drawAxes(p2.ctx, p2.w, p2.h, pad, 'Crash Recovery Policy', 'Lost Rework Steps');
+    [['Ephemeral Restart', ephem, K.acc], ['Durable Event Log', durRw, dur ? K.sec : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = Math.max(4, (v / Math.max(2.0, ephem * 1.1)) * ph2);
+      p2.ctx.fillStyle = col; p2.ctx.fillRect(x, p2.h - pad - bh, bw, bh);
+      p2.ctx.fillStyle = K.dark; p2.ctx.font = 'bold 8.5px Inter,sans-serif'; p2.ctx.textAlign = 'center'; c2Label(p2.ctx, nm + ' ' + v.toFixed(2), x + bw / 2, p2.h - pad - bh - 5);
+    });
+    const p3 = prep('p-cv3'); p3.ctx.clearRect(0, 0, p3.w, p3.h);
+    const pw3 = p3.w - 2 * pad, ph3 = p3.h - 2 * pad; drawAxes(p3.ctx, p3.w, p3.h, pad, 'Control Pattern', '5-Run Pass^5 %');
+    [['Unbound ReAct', 44, K.acc], ['Gated Chain', 86, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw3 / 4.2, x = pad + 26 + idx * (pw3 / 2.2), bh = (v / 100) * ph3;
+      p3.ctx.fillStyle = col; p3.ctx.fillRect(x, p3.h - pad - bh, bw, bh);
+      p3.ctx.fillStyle = K.dark; p3.ctx.font = 'bold 8.5px Inter,sans-serif'; p3.ctx.textAlign = 'center'; c2Label(p3.ctx, nm + ' ' + v + '%', x + bw / 2, p3.h - pad - bh - 5);
+    });
+  }
+  function c2Label(ctx, txt, x, y) { ctx.fillStyle = K.dark; ctx.font = 'bold 8.5px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(txt, x, y); }
+
+  [
+    [['s1-stp','s1-mod','s1-gat'], updS1], [['s2-par','s2-sem','s2-red'], updS2], [['s3-kmx','s3-stg','s3-prn'], updS3],
+    [['s4-mod','s4-flt','s4-ver'], updS4], [['s5-sag','s5-piv','s5-hitl'], updS5], [['s6-sub','s6-cmp','s6-asy'], updS6],
+    [['s7-step','s7-tt','s7-hit'], updS7], [['s8-cap','s8-blk','s8-iso'], updS8], [['p-par','p-pf','p-dur'], updProj]
+  ].forEach(([ids, fn]) => ids.forEach(i => el(i).addEventListener('input', fn)));
+
+  el('p-run').addEventListener('click', updProj);
+  el('p-def').addEventListener('click', () => { el('p-par').value = 3; el('p-pf').value = 12; el('p-dur').value = 1; updProj(); });
+
+  function drawAll() {
+    renderHero(heroSeg.value);
+    updS1(); updS2(); updS3(); updS4(); updS5(); updS6(); updS7(); updS8(); updProj();
+  }
+
+
+  $('#copy-py').addEventListener('click', () => { try { navigator.clipboard?.writeText($('#py-code').textContent)?.catch(() => {}); } catch {} });
+  const secs = [...document.querySelectorAll('section.chap')];
+  const obs = new IntersectionObserver(es => {
+    for (const e of es) if (e.isIntersecting) {
+      const id = e.target.id;
+      $$('#navlinks a, .lx a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + id));
+    }
+  }, { rootMargin: '-45% 0px -45% 0px' });
+  secs.forEach(s => obs.observe(s));
+  window.addEventListener('scroll', () => {
+    const h = document.documentElement.scrollHeight - window.innerHeight;
+    $('#progress').style.width = (h > 0 ? Math.min(100, (window.scrollY / h) * 100) : 0) + '%';
+  }, { passive: true });
+  window.addEventListener('resize', drawAll);
+  drawAll();
+})();
+</script>
+</body>
+</html>

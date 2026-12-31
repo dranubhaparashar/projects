@@ -373,12 +373,12 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 | 22.4 | Structured Output and Constrained Decoding | structured-output-constrained-decoding | done | `148KB, 8506w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 22.5 | Advanced Retrieval and Reranking | advanced-retrieval-reranking | done | `149KB, 8506w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 22.6 | Agentic RAG | agentic-rag | done | `149KB, 8505w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
-| 22.7 | Model Context Protocol | model-context-protocol | pending | pending | pending | pending | planned |
-| 22.8 | Agent-to-Agent Communication | agent-to-agent-communication | pending | pending | pending | pending | planned |
-| 22.9 | Autonomous Workflow Orchestration | autonomous-workflow-orchestration | pending | pending | pending | pending | planned |
-| 22.10 | Computer-Use and Browser Agents | computer-use-browser-agents | pending | pending | pending | pending | planned |
-| 22.11 | Code-Generation Agents | code-generation-agents | pending | pending | pending | pending | planned |
-| 22.12 | Multi-Agent Coordination and Benchmarking | multi-agent-coordination-benchmarking | pending | pending | pending | pending | planned |
+| 22.7 | Model Context Protocol | model-context-protocol | done | `149KB, 8544w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 22.8 | Agent-to-Agent Communication | agent-to-agent-communication | done | `149KB, 8533w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 22.9 | Autonomous Workflow Orchestration | autonomous-workflow-orchestration | done | `148KB, 8527w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 22.10 | Computer-Use and Browser Agents | computer-use-browser-agents | done | `147KB, 8610w, 20cv, 26eq, 17how` | OK | desktop+mobile clean | indexed (branch) |
+| 22.11 | Code-Generation Agents | code-generation-agents | done | `149KB, 8638w, 20cv, 26eq, 17how` | OK | desktop+mobile clean | indexed (branch) |
+| 22.12 | Multi-Agent Coordination and Benchmarking | multi-agent-coordination-benchmarking | done | `151KB, 8630w, 20cv, 26eq, 17how` | OK | desktop+mobile clean | indexed (branch) |
 
 ### Part 23: AI Security, Privacy & Trustworthy AI (12 chapters)
 
