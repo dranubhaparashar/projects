@@ -384,12 +384,12 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 
 | Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
 |---|---|---|---|---|---|---|---|
-| 23.1 | Adversarial Machine Learning | adversarial-machine-learning | pending | pending | pending | pending | planned |
-| 23.2 | Data Poisoning and Defensive Strategies | data-poisoning-defences | pending | pending | pending | pending | planned |
-| 23.3 | Backdoor Detection and Mitigation | backdoor-detection-mitigation | pending | pending | pending | pending | planned |
-| 23.4 | Model Extraction Risks and Protection | model-extraction-protection | pending | pending | pending | pending | planned |
-| 23.5 | Membership Inference and Privacy Evaluation | membership-inference-privacy | pending | pending | pending | pending | planned |
-| 23.6 | Differential Privacy | differential-privacy | pending | pending | pending | pending | planned |
+| 23.1 | Adversarial Machine Learning | adversarial-machine-learning | done | `151KB, 8706w, 20cv, 26eq, 17how` | OK | desktop+mobile clean | indexed (branch) |
+| 23.2 | Data Poisoning and Defensive Strategies | data-poisoning-defences | done | `147KB, 8563w, 20cv, 26eq, 17how` | OK | desktop+mobile clean | indexed (branch) |
+| 23.3 | Backdoor Detection and Mitigation | backdoor-detection-mitigation | done | `148KB, 8577w, 20cv, 26eq, 17how` | OK | desktop+mobile clean | indexed (branch) |
+| 23.4 | Model Extraction Risks and Protection | model-extraction-protection | done | `150KB, 8585w, 20cv, 26eq, 17how` | OK | desktop+mobile clean | indexed (branch) |
+| 23.5 | Membership Inference and Privacy Evaluation | membership-inference-privacy | done | `151KB, 8631w, 20cv, 26eq, 17how` | OK | desktop+mobile clean | indexed (branch) |
+| 23.6 | Differential Privacy | differential-privacy | done | `149KB, 8758w, 20cv, 26eq, 17how` | OK | desktop+mobile clean | indexed (branch) |
 | 23.7 | Privacy-Preserving Machine Learning | privacy-preserving-ml | pending | pending | pending | pending | planned |
 | 23.8 | Secure Federated Learning | secure-federated-learning | pending | pending | pending | pending | planned |
 | 23.9 | AI Supply-Chain Security | ai-supply-chain-security | pending | pending | pending | pending | planned |

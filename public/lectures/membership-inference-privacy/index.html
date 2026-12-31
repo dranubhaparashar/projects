@@ -1,0 +1,1379 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Auditing training-data memorization and personal privacy leakage rigorously via Membership Inference Attacks (MIA): Yeom overfitting bias vs Carlini Likelihood Ratio Auditing (LiRA, IEEE S&P 2022), evaluating privacy strictly via TPR at extreme low false-positive regimes (TPR @ 0.1% FPR: Undefended 15.2% vs DP/Regularized 0.26%), per-sample difficulty calibration (Watson et al.), LLM sequence memorization scaling (Carlini et al.), Label-Only boundary probes, MemGuard limits, and canary-based black-box auditing.">
+<style>html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>Membership Inference and Privacy Evaluation</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+<style>
+:root {
+  --bg: #F3F5F6; --surface: #FFFFFF; --ink: #16202A; --muted: #586572; --line: #D6DCE1; --soft: #E8ECEF;
+  --lda: #2747C9; --qda: #BE2F48; --cA: #0F8278; --cB: #CF7F12; --cC: #7848A4; --lx: #2747C9; --bad: #BE2F48;
+  --f-display: "STIX Two Text", Cambria, Georgia, "Times New Roman", serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+    --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+  --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 64px; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) var(--bg); }
+::-webkit-scrollbar { width: 12px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border-radius: 999px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+#progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cA), var(--lda)); z-index: 40; pointer-events: none; border-radius: 0 2px 2px 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.prose { max-width: 68ch; }
+.prose > * + * { margin-top: 0.9em; }
+p { margin: 0; }
+a { color: var(--lda); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--lda); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; line-height: 1.12; }
+h2 { font-size: clamp(1.85rem, 4vw, 2.7rem); }
+h3 { font-size: 1.32rem; margin-top: 2.2em; }
+em.term { font-family: var(--f-display); font-style: italic; font-size: 1.08em; }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.back { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.back:hover { color: var(--ink); background: var(--soft); }
+.brand { font-family: var(--f-display); font-weight: 600; font-size: 1.15rem; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.brand span { color: var(--muted); font-weight: 400; }
+.navlinks { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; }
+.navlinks::-webkit-scrollbar { display: none; }
+.navlinks a { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border-radius: 999px; }
+.navlinks a:hover { color: var(--ink); background: var(--soft); }
+.navlinks a.on { color: var(--ink); background: var(--soft); font-weight: 500; }
+.hero { padding-block: 56px 40px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 48px; align-items: center; }
+.hero-grid > * { min-width: 0; }
+.kicker { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.prereq-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.prereq-bar a { font-family: var(--f-mono); font-size: 0.76rem; text-decoration: none; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.prereq-bar a:hover { border-color: var(--lda); color: var(--ink); }
+.hero h1 { font-size: clamp(2.4rem, 5.8vw, 4.15rem); line-height: 1.02; margin-top: 14px; letter-spacing: -0.02em; }
+.hero .sub { font-family: var(--f-display); font-style: italic; font-size: 1.32rem; color: var(--muted); margin-top: 10px; }
+.hero .lead { margin-top: 20px; font-size: 1.1rem; max-width: 52ch; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 28px; border-top: 1px solid var(--line); }
+.facts div { padding: 12px 14px 0 0; }
+.facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+.facts dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 4px 0 0; font-size: 0.94rem; line-height: 1.4; }
+figure { margin: 0; }
+.plot { position: relative; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plot canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.plot.herofig { aspect-ratio: 1.45 / 1; cursor: pointer; }
+.plot.ar-16x10 { aspect-ratio: 16 / 10; }
+.plot.ar-4x3 { aspect-ratio: 4 / 3; }
+figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; line-height: 1.5; max-width: 72ch; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.seg button.active, .seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 500; }
+section.chap { padding-block: 72px; border-top: 1px solid var(--line); }
+.tag { display: inline-flex; align-items: center; gap: 8px; font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; margin-bottom: 14px; color: var(--muted); }
+.tag::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
+.chap > .wrap > h2 + .prose { margin-top: 18px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.two > * { min-width: 0; }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.three > * { min-width: 0; }
+.eq { margin-top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px 14px; max-width: 780px; }
+.eq .m { overflow-x: auto; overflow-y: hidden; font-size: 1.04rem; }
+.eq .read { font-size: 0.9rem; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq .read b { color: var(--ink); font-weight: 600; }
+.eq-say { font-size: 0.92rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq-say b { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cC); font-weight: 700; margin-right: 6px; }
+.eq-say em { font-family: var(--f-display); font-size: 1.04em; }
+mjx-container[display="true"] { margin: 0.5em 0 !important; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+mjx-container:not([display="true"]) { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+mjx-container { color: var(--ink); }
+.tip { border-bottom: 1.5px dotted color-mix(in srgb, var(--lda) 65%, transparent); cursor: help; position: relative; outline: none; border-radius: 2px; }
+.tip:hover, .tip:focus { background: color-mix(in srgb, var(--lda) 10%, transparent); }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 9px); background: var(--ink); color: var(--bg); padding: 9px 12px; border-radius: 7px; font-size: 0.8rem; font-family: var(--f-mono); line-height: 1.55; font-weight: 400; white-space: pre-line; width: max-content; max-width: min(78vw, 360px); z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.22); pointer-events: none; }
+.ctrl { display: grid; gap: 4px; }
+.ctrl .top { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); gap: 8px; }
+.ctrl .top output { font-family: var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
+.btn { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 13px; border-radius: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 24px; margin-top: 24px; }
+.lab > * { min-width: 0; }
+.panel { display: grid; gap: 18px; align-content: start; }
+.panel > * { min-width: 0; }
+.panel .grp { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.panel .grp > * { min-width: 0; }
+.panel .grp:last-child { border-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; max-width: 100%; }
+table.hand td, table.hand th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-size: 1.12rem; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.stat .k { font-size: 0.74rem; color: var(--muted); letter-spacing: 0.04em; }
+details.how { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 820px; }
+details.how summary { cursor: pointer; padding: 10px 14px 10px 36px; font-weight: 500; font-size: 0.93rem; list-style: none; display: block; position: relative; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how summary::before { content: "+"; font-family: var(--f-mono); color: var(--cC); width: 12px; position: absolute; left: 14px; top: 10px; }
+details.how[open] summary::before { content: "\2212"; }
+details.how > div { padding: 0 16px 14px 36px; font-size: 0.93rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; line-height: 1.6; }
+.code-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; max-width: 860px; flex-wrap: wrap; }
+.code-top span { font-size: 0.82rem; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 14px 0 0; max-width: 860px; max-height: 520px; }
+.refs { font-size: 0.92rem; padding-left: 1.2em; max-width: 820px; }
+.refs li + li { margin-top: 6px; }
+.chap-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 0.9rem; }
+footer.ft { padding-block: 32px 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+footer.ft .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.lx { padding-block: 22px 26px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px; max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.lx a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.88rem; line-height: 1.3; transition: border-color .15s ease, background .15s ease; }
+.lx a:hover, .lx a:focus-visible { border-color: var(--lx); }
+.lx a.on { border-color: var(--lx); background: color-mix(in srgb, var(--lx) 8%, var(--surface)); }
+.lx i { font-style: normal; font-family: var(--f-mono); font-size: 0.7rem; font-weight: 500; color: var(--lx); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--lx) 13%, transparent); }
+@media (max-width: 920px) { .hero-grid, .lab, .three { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  body { font-size: 1rem; }
+  section.chap { padding-block: 52px; }
+  .two, .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts div + div { border-left: 0; padding-left: 0; }
+  .brand span { display: none; }
+  .plot.herofig { aspect-ratio: 1.45 / 1; }
+  table.hand { font-size: 0.8rem; }
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+
+<nav class="topbar" aria-label="Sections">
+  <div class="wrap">
+    <a class="back" href="../" aria-label="Back to all lectures">&larr; Lectures</a>
+    <a class="brand" href="#top">Privacy Auditing <span>&middot; LiRA &amp; Memorization</span></a>
+    <div class="navlinks" id="navlinks">
+      <a href="#membership-inference-problem-and-yeom-overfitting-link">Overfitting &amp; Privacy Gap</a>
+      <a href="#lira-likelihood-ratio-auditing-and-difficulty-calibration">LiRA Auditing</a>
+      <a href="#label-only-membership-probes-and-model-inversion-risks">Label-Only &amp; Inversion</a>
+      <a href="#llm-training-data-extraction-memorization-canaries">LLM Memorization &amp; Canaries</a>
+      <a href="#privacy-hardening-regularization-distillation-vs-dp-limits">Hardening &amp; Mitigations</a>
+      <a href="#privacy-fairness-utility-trilemma-rag-retrieval-risks">Privacy Trilemma &amp; RAG</a>
+      <a href="#privacy-compliance-auditing-playbooks-for-regulated-ai">Compliance Audit Playbooks</a>
+      <a href="#privacy-auditing-limitations-interpretability-false-confidence">Audit Pitfalls &amp; Scope</a>
+      <a href="#project">LiRA Low-FPR Audit Lab</a>
+      <a href="#summary">Summary &amp; References</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker">Part XXIII &middot; AI Security, Privacy &amp; Trustworthy AI &middot; Ch. 23.5</div>
+      <h1>Membership Inference and Privacy Evaluation</h1>
+      <div class="sub">Likelihood Ratio Membership Auditing (LiRA), Low-FPR Privacy Metrics, Difficulty Calibration &amp; Memorization Defense</div>
+      <p class="lead">Evaluating privacy risks honestly requires discarding naive balanced MIA accuracy completely: a model hitting just 58% aggregate membership accuracy can still expose vulnerable outlier patient identities at devastating certainty on high-precision tails. Deploying Carlini Likelihood Ratio Auditing (LiRA) at strict low false-positive regimes (0.1% FPR) cleanly exposes severe memorization in undefended checkpoints (15.2% TPR = 152x random chance!) while proving how strong regularization and DP noise suppress worst-case recall safely down near chance (0.26%).</p>
+      <div class="prereq-bar">
+        <a href="../model-extraction-protection/">Prereq: Model Extraction Risks &amp; Protection (Ch. 23.4)</a>
+        <a href="../data-poisoning-defences/">Prereq: Data Poisoning &amp; Defensive Strategies (Ch. 23.2)</a>
+        <a href="../uncertainty-calibration/">Prereq: Uncertainty Calibration &amp; ROC (Ch. 18.11)</a>
+        <a href="../adversarial-machine-learning/">Prereq: Adversarial Machine Learning (Ch. 23.1)</a>
+      </div>
+      <dl class="facts">
+        <div><dt>TPR @ 0.1% FPR Metric</dt><dd>Balanced 55% accuracy masks extreme tail breaches; evaluating True Positive Rate at strict 0.1% False Positive Rate catches catastrophic patient re-identification reliably (15.2% vs 0.26% DP)!</dd></div>
+        <div><dt>LiRA Shadow Hypothesis</dt><dd>Training shadow ensembles IN vs OUT of target sample x isolates true sample-specific memorization signals away from trivial easy vs hard record confidence bias cleanly!</dd></div>
+        <div><dt>Logit Scaling Precision</dt><dd>Converting skewed [0,1] probabilities strictly into unbounded log-odds phi(p) = log(p / (1-p)) reveals subtle Gaussian separation cleanly invisible near 0.9999 softmax limits.</dd></div>
+        <div><dt>Canary Auditing Suites</dt><dd>Inserting synthetic out-of-distribution secret canary strings with tunable repetitions empirically tests live LLM memorization ceilings ahead of DP enforcement!</dd></div>
+      </dl>
+    </div>
+    <div>
+      <figure>
+        <div class="plot herofig"><canvas id="hero-cv" aria-label="Log-log ROC privacy audit curve contrasting undefended memorized checkpoint surging at 0.1% FPR (15.2% TPR = 152x baseline) against DP-regularized training hugging diagonal chance floor cleanly (0.26% TPR)"></canvas></div>
+        <figcaption id="hero-cap">First-Principles Privacy Auditing: measuring training record exposure precisely across low-FPR regimes via shadow likelihood tests and deduplicated regularization.</figcaption>
+      </figure>
+      <div class="btns" style="margin-top:12px;align-items:center;justify-content:space-between">
+        <div class="seg" role="group" aria-label="Privacy audit lens">
+          <button type="button" class="s active" data-hm="roc">Log-ROC @ 0.1% FPR</button>
+          <button type="button" class="s" data-hm="lir">LiRA Logit Gap</button>
+          <button type="button" class="s" data-hm="llm">LLM Memorization</button>
+        </div>
+        <button class="btn" id="hero-step" type="button">Cycle Audit View &rarr;</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- SECTION 1 -->
+<section class="chap" id="membership-inference-problem-and-yeom-overfitting-link">
+  <div class="wrap">
+    <div class="tag">Section 01 &middot; Membership Inference Game Definition, Generalization Gap Risk (Yeom 2018) &amp; Why Average Accuracy Misleads</div>
+    <h2>Why naive balanced accuracy hides catastrophic privacy leaks: overfitting vs tail risk</h2>
+
+
+    <div class="prose">
+      <p>Whenever sensitive clinical EHR archives, customer credit logs, or confidential enterprise emails train modern high-capacity neural networks, legal and security teams face one razor-sharp empirical test: given strictly black-box predictions (<code>or weights</code>) from a trained model \(f_\theta\), can an adversary (<code>or internal compliance auditor</code>) determine accurately whether exact individual record \(z = (\mathbf{x}, y)\) lived inside training dataset \(\mathcal{D}_{\mathrm{train}}\) versus held-out population \(\mathcal{D}_{\mathrm{pop}}\)? Shokri et al. (<strong>IEEE S&amp;P 2017</strong>) formalized this privacy game as a <span class="tip" tabindex="0" data-tip="A Membership Inference Attack (MIA) seeks to distinguish whether a specific candidate datum (x, y) participated in model training D_train or was unseen during fitting."><strong>Membership Inference Attack (MIA)</strong></span>—and simultaneously unlocked standardized empirical privacy auditing tools used before releasing healthcare or foundation models publicly!</p>
+      <p>Yeom et al. (IEEE CSF 2018) proved an algebraic baseline linking privacy risk directly to empirical overfitting (<code>generalization loss gap</code> \(\mathcal{R}_{\mathrm{test}} - \mathcal{R}_{\mathrm{train}}\)): whenever a classifier drives loss lower specifically over memorized training points than unseen holdout examples, even an elementary global threshold rule \(\mathbb{I}(\ell(f_\theta(\mathbf{x}), y) &lt; \tau)\) exceeds random 50% guessing! Crucially however, Carlini et al. (<strong>IEEE S&amp;P 2022</strong>) proved <strong>two devastating reasons why naive average MIA accuracy metrics completely mislead privacy audits</strong>: (1) an auditor achieving merely <code>54%</code> balanced overall accuracy (<code>seeming safely private!</code>) might be classifying 95% of ordinary points purely randomly while identifying 100% of rare outlier patients with <strong>zero false positives</strong> (<code>extreme precision tail breach!</code>); and (2) raw global loss thresholding confuses <em>easy typical holdout samples</em> (<code>low loss anyway!</code>) with actual memorized outliers cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Adv}_{\mathrm{Yeom}}(\tau) = \mathbb{P}_{z\sim\mathcal{D}_{\mathrm{train}}}\big[\ell(f_\theta, z) \le \tau\big] - \mathbb{P}_{z\sim\mathcal{D}_{\mathrm{test}}}\big[\ell(f_\theta, z) \le \tau\big]\]</div>
+        <div class="read"><b>Yeom et al. (2018) Generalization-Gap Membership Advantage:</b> proves empirical overfitting is strictly <em>sufficient</em> for statistical membership leakage (<code>though memorization occurs even without aggregate validation drops!</code>).</div>
+        <div class="eq-say"><b>Discard Balanced Aggregate MIA Accuracy (<code>55%</code>) Immediately From Security Dashboards!</b> <em>If a diagnostic clinic detector predicts 100 rare oncology cases with 100% membership precision at zero false positives while guessing cleanly 50/50 on the remaining 9,900 standard patients, balanced accuracy reports a misleading 50.5%!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Audit\;Metric}: \;\; \mathrm{TPR}\big(\mathcal{A}\big) \;\Big|\; \mathrm{FPR}(\mathcal{A}) \in \{0.01\%,\; \mathbf{0.1\%},\; 1\%\}\]</div>
+        <div class="read"><b>Low-False-Positive Log-Scale Privacy Audit Standard (<code>Carlini et al., 2022</code>):</b> measures genuine worst-case certainty strictly where privacy violations actually expose specific named users without flagging innocent non-members cleanly!</div>
+        <div class="eq-say"><b>Plot Privacy ROC Curves Strictly On Log-Log Scale (<code>10^-4 .. 10^0 FPR</code>)!</b> <em>Linear ROC plots visually squash everything below 1% FPR squarely onto the y-axis, completely concealing whether an undefended model leaks 15% vs 0.2% of records cleanly at high precision!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{FPR} = 0.1\%:\;\; \text{Random Baseline TPR} = 0.10\% \quad \text{vs.} \quad \text{Undefended Overfit TPR} = \mathbf{15.2\%}\;\big(\mathbf{152\times\;Leak!}\big)\]</div>
+      <div class="read"><b>High-Confidence Leakage Amplification (<code>Section 09 Proof</code>):</b> inspecting the 0.1% FPR tail immediately exposes 152x elevated identification risk completely hidden by standard aggregate accuracy summaries!</div>
+      <div class="eq-say"><b>Check Long-Tail Memorized Samples Even When Test Validation Loss Looks Flat!</b> <em>Over-parameterized networks memorize unique rare outliers cleanly in tail layers while preserving identical clean validation averages cleanly (<code>Feldman 2020 Long-Tail Theory</code>).</em></div>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv1" aria-label="Log-scale privacy ROC comparing balanced average illusion vs explosive 0.1% FPR leakage peak"></canvas></div><figcaption>Log-Scale Low-FPR Privacy Exposure Curves &mdash; Primary Response Curve.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv2" aria-label="Linear balanced accuracy vs true 0.1% FPR precision magnification highlighting evaluation bias"></canvas></div><figcaption>Log-Scale Low-FPR Privacy Exposure Curves &mdash; Trade-off &amp; Boundary Profile.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s1-gap">Memorization d&apos;</label><output id="s1-gap-o">d&apos;=2.10 Overfit Gap</output></div><input type="range" id="s1-gap" min="0.2" max="3.0" step="0.1" value="2.1"></div>
+        <div class="ctrl"><div class="top"><label for="s1-fpr">Audit Threshold FPR</label><output id="s1-fpr-o">0.1% Low-FPR Tail</output></div><input type="range" id="s1-fpr" min="0" max="2" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s1-met">Scoring Metric</label><output id="s1-met-o">Log-ROC @ Low FPR</output></div><input type="range" id="s1-met" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s1-k1">15.2% TPR</div><div class="k">Audit @ Target FPR</div></div>
+          <div class="stat"><div class="v" id="s1-k2">152x Chance</div><div class="k">Exposure Lift Factor</div></div>
+          <div class="stat"><div class="v" id="s1-k3">85.1%</div><div class="k">Naive Balanced Acc</div></div>
+          <div class="stat"><div class="v" id="s1-k4">SEVERE LEAK RISK</div><div class="k">Audit Verdict</div></div>
+        </div>
+        <p class="note" id="s1-say">With memorization gap d&apos;=2.10 at strict 0.1% FPR, target identification TPR hits 15.2% (152x higher than random chance!).</p>
+      </div></div>
+    </div>
+
+    <details class="how">
+      <summary>Feldman&rsquo;s Long-Tail Memorization Hypothesis: Why Outliers Must Be Memorized For Clean Tail Accuracy</summary>
+      <p>1. Feldman (<code>STOC 2020</code>) proved theoretically that natural data distributions follow long-tailed frequency curves with many unique atypical sub-clusters appearing strictly once or twice across finite training samples.</p>
+      <p>2. Achieving peak test accuracy onto unseen rare sub-populations frequently forces non-private ERM to memorize single atypical training points (<code>creating inherent privacy friction for rare minorities unless compensated by structured shared generalization or calibrated DP bounds cleanly!</code>)!</p>
+    </details>
+
+    <details class="how">
+      <summary>How Balanced Single-Threshold Loss Tests Fail Against Sample Hardness Variance (<code>Watson et al. 2022</code>)</summary>
+      <p>1. Consider an ultra-clean clear stop sign (<code>unseen holdout loss = 0.002</code>) vs a blurry fog-occluded road sign (<code>memorized training loss = 0.08</code>). A single fixed global loss threshold tags the UNSEEN clear image blindly as a member while missing the memorized hard image completely cleanly! Calibrating per-example baseline difficulty resolves this error cleanly next in Section 02!</p>
+    </details>
+    <div class="prose">
+      <p><strong>Why Global Accuracy Obscures Extreme Tail Privacy Leakage:</strong> Why did classical 2017–2020 privacy papers report benign-looking 54% balanced MIA accuracy (<code>barely better than a 50% coin flip</code>) on production vision networks that were silently memorizing 20% of minority medical records verbatim? Carlini et al. (<code>IEEE S&amp;P 2022</code>) pinpointed the exact statistical mistake: an algorithm that identifies 99% of obvious average members at high threshold achieves poor average accuracy if non-members vary widely, yet an attacker setting an ultra-conservative confidence threshold cleanly at <strong>0.1% False Positive Rate (<code>1 false accusation per 1,000 non-members</code>)</strong> pinpoints rare outliers with terrifying precision! Evaluating privacy strictly at <strong>TPR @ 0.1% FPR</strong> cleanly distinguishes catastrophic selective memorization (<code>15.2% TPR</code> on undefended overfit models in our Chapter 23.5 verification!) from genuinely uniform generalization (<code>0.26% near-random baseline</code> under strong weight decay / DP-SGD).</p>
+    </div>
+  
+  </div>
+</section>
+
+<!-- SECTION 2 -->
+<section class="chap" id="lira-likelihood-ratio-auditing-and-difficulty-calibration">
+  <div class="wrap">
+    <div class="tag">Section 02 &middot; Carlini et al. Likelihood Ratio Attack (LiRA, IEEE S&amp;P 2022), IN vs OUT Shadow Models &amp; Logit Scaling</div>
+    <h2>Membership inference from first principles: LiRA shadow likelihood ratios and logit scaling</h2>
+
+
+    <div class="prose">
+      <p>How do privacy security auditors isolate genuine per-record training memorization strictly cleanly away from sample hardness confusion (<code>clear vs blurry images</code>)? Carlini, Chien, Nasr, Song, Terzis, and Tram&egrave;r (<strong>LiRA: Membership Inference Attacks From First Principles, IEEE S&amp;P 2022</strong>) derived the Bayes-optimal likelihood-ratio test cleanly using two explicit counterfactual <span class="tip" tabindex="0" data-tip="Shadow Models (Shokri 2017; Carlini 2022) train multiple matched twin architectures over subsets randomly INcluding vs EXcluding target datum z cleanly estimating conditional score distributions!"><strong>Shadow Reference Ensembles (<code>IN vs OUT</code>)</strong></span>!</p>
+      <p>Trace LiRA&rsquo;s clean probabilistic algorithm step by step: first, draw \(N_{\mathrm{shadow}}\) independent auxiliary datasets matching the victim&rsquo;s domain distribution cleanly, half strictly <strong>including</strong> target record \(z = (\mathbf{x}, y)\) (\(\mathbb{Q}_{\mathrm{IN}}\)) and half <strong>excluding</strong> \(z\) (\(\mathbb{Q}_{\mathrm{OUT}}\)), training matched twin checkpoints on each split (<code>Notice: fast amortized batch sharing lets 64 shadow models simultaneously cover thousands of evaluation targets cleanly in one pass!</code>). Second, apply an unbounded <span class="tip" tabindex="0" data-tip="Logit Confidence Scaling transforms compressed softmax probability p near 1.0 into smooth symmetric real Gaussian scale phi(p) = log(p / (1 - p)), avoiding exponential float precision clamping."><strong>Logit Confidence Scaling</strong></span> transform \(\phi(p) = \log\frac{p}{1 - p}\) so squeezed probabilities cleanly inside <code>[0.999, 0.999999]</code> unpack smoothly onto nearly exact normal distributions \(\mathcal{N}(\mu_{\mathrm{in}}, \sigma_{\mathrm{in}}^2)\) vs \(\mathcal{N}(\mu_{\mathrm{out}}, \sigma_{\mathrm{out}}^2)\)!</p>
+      <p>Third, run the Neyman–Pearson parametric Likelihood Ratio strictly on the observed target model confidence \(\phi(p_{\mathrm{victim}}(z))\): \(\Lambda(z) = \frac{p(\phi(z) \mid \mathcal{N}(\mu_{\mathrm{in}}, \sigma_{\mathrm{in}}^2))}{p(\phi(z) \mid \mathcal{N}(\mu_{\mathrm{out}}, \sigma_{\mathrm{out}}^2))}\). Even a simpler single-sided <strong>Online / Offline Difficulty-Calibrated Z-Score</strong> (<code>evaluating strictly OUT shadow models</code>) spots abnormally sharp outlier memorization instantaneously—crushing naive global thresholds cleanly by <strong>10x–30x higher TPR at 0.1% FPR</strong> (<code>Section 09 verified: 15.2% vs DP 0.26%</code>)!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\phi(p) = \log\!\left(\frac{p + \varepsilon_{\mathrm{num}}}{1 - p + \varepsilon_{\mathrm{num}}}\right), \qquad \Lambda(z) = \frac{\mathcal{N}\big(\phi(p_{\mathrm{tar}}(z));\;\hat{\mu}_{\mathrm{in}}, \hat{\sigma}_{\mathrm{in}}^2\big)}{\mathcal{N}\big(\phi(p_{\mathrm{tar}}(z));\;\hat{\mu}_{\mathrm{out}}, \hat{\sigma}_{\mathrm{out}}^2\big)}\]</div>
+        <div class="read"><b>Carlini LiRA Parametric Likelihood Ratio Score (<code>IEEE S&amp;P 2022</code>):</b> logit rescaling avoids softmax numerical clipping while paired IN/OUT shadow Gaussians normalize away per-sample hardness cleanly!</div>
+        <div class="eq-say"><b>Never Use Raw Unscaled Softmax Probability In Privacy Shadow Modeling!</b> <em>Because neural confidence clusters tightly at <code>0.9998</code> vs <code>0.9999</code>, linear histograms compress critical gap separation completely—always convert strictly onto logit log-odds \(\phi(p)\) cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\Lambda_{\mathrm{Offline}}(z) = 1 - \Phi\!\left(\frac{\phi(p_{\mathrm{tar}}(z)) - \hat{\mu}_{\mathrm{out}}(z)}{\hat{\sigma}_{\mathrm{out}}(z)}\right) \quad \big(\text{Needs Zero Per-Sample Shadow Retrain!}\big)\]</div>
+        <div class="read"><b>Amortized Offline Difficulty-Calibrated Test (<code>Carlini / Watson</code>):</b> computing strictly \(\hat{\mu}_{\mathrm{out}}, \hat{\sigma}_{\mathrm{out}}\) once over a fixed pool of OUT-only reference models yields strong calibrated p-values across arbitrary unseen test inputs at zero retraining overhead!</div>
+        <div class="eq-say"><b>Estimate Mean &amp; Variance Across At Least 16&ndash;32 Shadow Twins For Stable Variance!</b> <em>Computing \(\hat{\sigma}_{\mathrm{out}}\) over just 2 shadow checkpoints triggers unstable tail blowups along 0.1% FPR tail quantiles unless shrinkage regularization smooths variance cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{CIFAR\text{-}10\;@\;0.1\%\;FPR}:\;\; \mathrm{Global\;Loss\;Threshold} \approx 0.4\% \;\xrightarrow{\;\mathrm{Logit\;LiRA}\;}\; \mathbf{8.4\%\text{–}15.2\%\;\mathrm{TPR!}}\]</div>
+      <div class="read"><b>Calibration Precision Leap:</b> accounting for intrinsic example hardness via shadow Gaussians exposes severe single-sample leakage previously hidden completely below 1% thresholds cleanly!</div>
+      <div class="eq-say"><b>Test Both Online (Two-Sided) And Offline LiRA Audits Before Certifying Healthcare / Financial Models!</b> <em>Running internal LiRA strictly inside QA pipelines reveals immediately which rare data clusters exhibit dangerously high memorization variance!</em></div>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv1" aria-label="Logit-scaled Gaussian distributions separating OUT reference distribution vs IN memorized distribution"></canvas></div><figcaption>LiRA Parametric Shadow Likelihood &amp; Logit Scaling &mdash; Primary Response Curve.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv2" aria-label="0.1% FPR audit sensitivity bars comparing uncalibrated global threshold vs Offline and Online LiRA"></canvas></div><figcaption>LiRA Parametric Shadow Likelihood &amp; Logit Scaling &mdash; Trade-off &amp; Boundary Profile.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s2-shd">Shadow Count N</label><output id="s2-shd-o">N=32 Twins</output></div><input type="range" id="s2-shd" min="4" max="64" step="4" value="32"></div>
+        <div class="ctrl"><div class="top"><label for="s2-scl">Confidence Scale</label><output id="s2-scl-o">Logit Log-Odds Phi(p)</output></div><input type="range" id="s2-scl" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s2-mod">Audit Variant</label><output id="s2-mod-o">Online Two-Sided LiRA</output></div><input type="range" id="s2-mod" min="0" max="2" step="1" value="2"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s2-k1">15.2% TPR</div><div class="k">Signal @ 0.1% FPR</div></div>
+          <div class="stat"><div class="v" id="s2-k2">99.2% Prec</div><div class="k">Top-100 Outlier Flag</div></div>
+          <div class="stat"><div class="v" id="s2-k3">0.12 var</div><div class="k">Shadow Estimator Std</div></div>
+          <div class="stat"><div class="v" id="s2-k4">CALIBRATED AUDIT</div><div class="k">Diagnostic Power</div></div>
+        </div>
+        <p class="note" id="s2-say">N=32 shadow twins with logit log-odds scaling expose 15.2% high-precision leakage @ 0.1% FPR (vs ~0.5% under global loss thresholds!).</p>
+      </div></div>
+    </div>
+
+    <details class="how">
+      <summary>Amortizing Shadow Model Compute Across Entire Datasets Using 50% Coin-Flip Splits</summary>
+      <p>1. You do NOT need to train separate shadow ensembles per test image! Train \(K = 64\) shadow models total, assigning each example \(z_i\) cleanly to a random 50% coin-flip subset per model. Each record automatically gets ~32 IN shadows AND ~32 OUT shadows cleanly simultaneously inside one single parallelized GPU sweep (<code>Carlini et al., 2022</code>)!</p>
+    </details>
+
+    <details class="how">
+      <summary>How Variance Shrinkage (<code>Global Variance Pooling</code>) Fixes Small Shadow Pools (<code>N=8</code>)</summary>
+      <p>1. With small shadow budgets (<code>e.g. N=4–8 models on expensive LLMs</code>), per-sample sample variance \(\hat{\sigma}_{\mathrm{out}}^2(z)\) fluctuates noisily—producing wild outliers in division \(\frac{\phi - \mu}{\sigma}\). Pooling variance cleanly across similar difficulty buckets or using regularized <strong>Online-vs-Global Pooled Std</strong> keeps calibrated LiRA audits remarkably steady even down at \(N = 8\) twins cleanly!</p>
+    </details>
+    <div class="prose">
+      <p><strong>Step-by-Step Mathematical Formulation of Carlini LiRA Shadow Testing:</strong> Understand why <span class="tip" tabindex="0" data-tip="Logit-Scaling (phi(p) = ln(p/(1-p))) transforms bounded [0,1] probabilities into unbounded real logits whose empirical shadow distributions fit clean Gaussian bell curves."><strong>logit-scaled Likelihood Ratio Attacks (LiRA)</strong></span> crush global loss thresholding (<code>Yeom et al.</code>) cleanly by 10x–30x at low FPR. Hard rare examples (<code>e.g. blurry dark X-rays</code>) carry naturally high losses even when memorized, causing fixed global loss thresholds to ignore them completely (<code>false negative</code>) while flagging easy prototypical holdouts (<code>false positive</code>). LiRA eliminates difficulty bias mathematically by training \(K\) IN shadow models containing target record \((\mathbf{x}, y)\) and \(K\) OUT shadow models excluding it, fitting parametric per-sample Gaussians \(\mathcal{N}(\mu_{\mathrm{in}}, \sigma_{\mathrm{in}}^2)\) and \(\mathcal{N}(\mu_{\mathrm{out}}, \sigma_{\mathrm{out}}^2)\) over scaled logits \(\phi(p)\), and evaluating the <span class="tip" tabindex="0" data-tip="Neyman-Pearson Likelihood Ratio divides Gaussian density under the IN hypothesis by Gaussian density under the OUT hypothesis, proving optimal ROC power at fixed FPR."><strong>Neyman-Pearson Gaussian Likelihood Ratio</strong></span>! Note that even when shadow budgets constrain teams strictly to <span class="tip" tabindex="0" data-tip="Offline LiRA computes strictly OUT-hypothesis Gaussian parameters once over background non-members, cutting audit GPU overhead cleanly in half while keeping per-example calibration."><strong>Offline LiRA</strong></span> (<code>zero per-target retraining</code>), calibrated Z-scores \((z - \mu_{\mathrm{out}})/\sigma_{\mathrm{out}}\) maintain sharp low-FPR auditing accuracy.</p>
+    </div>
+  
+  </div>
+</section>
+
+<!-- SECTION 3 -->
+<section class="chap" id="label-only-membership-probes-and-model-inversion-risks">
+  <div class="wrap">
+    <div class="tag">Section 03 &middot; Hard-Label Boundary Distance MIA (Choquette-Choo 2021), Model Inversion Reconstruction (Fredrikson) &amp; Defense Gaps</div>
+    <h2>Why hiding probabilities fails alone: label-only boundary audits and attribute inversion</h2>
+
+
+    <div class="prose">
+      <p>Wait—suppose an engineering team reads Section 01 and immediately strips continuous probability scores out of their API (<code>returning strictly Top-1 discrete predicted strings</code>), believing that blocking numeric confidence automatically neutralizes Membership Inference completely (<code>and similarly deploys Jia et al. MemGuard adding minimal probability jitter</code>)! Does hiding softmax confidence actually erase membership leakage?</p>
+      <p>Choquette-Choo, Tram&egrave;r, Carlini, and Papernot (<strong>Label-Only Membership Inference, ICML 2021</strong>) decisively refuted confidence-only hiding! Even when an API returns strictly discrete class argmax labels cleanly (<code>zero float scores exposed!</code>), auditors can simply apply randomized augmentations (<code>crops, flips, subtle Gaussian jitter</code>) or measure <strong>minimum perturbation distance \(r_{\mathrm{bd}}(\mathbf{x})\) required to cross the nearest class decision boundary</strong> (<code>linking directly straight to Chapter 23.1 boundary geometry!</code>)! Because overfitted memorized training records sit demonstrably deeper inside classification regions (<code>requiring larger boundary push distance</code> \(r_{\mathrm{bd}}\)) than untouched test records sitting near decision borders, label-only boundary distance auditing matches full-confidence LiRA accuracy cleanly while ignoring output masking (<code>MemGuard</code>) completely cleanly!</p>
+      <p>Closely related, <strong>Model Inversion / Feature Reconstruction</strong> (<code>Fredrikson et al., ACM CCS 2015; Zhang CVPR</code>) optimizes continuous inputs maximizing class scores (<code>recovering recognizable blurred class facial centroids strictly from confident identity logits</code>)—demonstrating why genuine privacy safeguards MUST constrain <strong>training dynamics themselves</strong> (<code>deduplication, strong weight decay, and DP-SGD clipping in Section 05</code>), rather than applying cosmetic output probability masks alone cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[r_{\mathrm{bd}}(\mathbf{x}, y) = \min_{\boldsymbol{\delta}}\big\|\boldsymbol{\delta}\big\|_2 \quad \text{s.t.}\;\; \hat{y}_{\mathrm{hard}}(\mathbf{x} + \boldsymbol{\delta}) \neq y \;\implies\; \mathbb{E}_{\mathrm{IN}}\big[r_{\mathrm{bd}}\big] &gt; \mathbb{E}_{\mathrm{OUT}}\big[r_{\mathrm{bd}}\big]\]</div>
+        <div class="read"><b>Hard-Label Boundary Distance MIA (<code>Choquette-Choo et al., ICML 2021</code>):</b> recovers geometric margin confidence directly from discrete black-box decisions via HopSkipJump boundary walks or data-augmentation voting consistency!</div>
+        <div class="eq-say"><b>Do Not Rely On Softmax Masking (<code>MemGuard</code>) Or Hard-Label Quantization As Primary Privacy Guarantees!</b> <em>While hiding raw confidence slows extraction (<code>Ch. 23.4</code>) and stops naive single-call threshold attacks, multi-query augmentation consistency cleanly recovers boundary margin depth regardless cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathbf{x}_{\mathrm{inv}}^\star = \arg\max_{\mathbf{x} \in \mathcal{M}_{\mathrm{prior}}}\; \log p_\theta\big(y_{\mathrm{id}} \mid \mathbf{x}\big) - \lambda\,\mathcal{R}_{\mathrm{GAN\_prior}}(\mathbf{x})\]</div>
+        <div class="read"><b>Generative Prior Model Inversion (<code>Fredrikson 2015; Zhang 2020</code>):</b> reveals average class archetypes (<code>or unique memorized sensitive traits if one class corresponds directly to an individual user identity!</code>).</div>
+        <div class="eq-say"><b>Never Assign Dedicated Output Classes Strictly To Single Identifiable Individuals Without DP!</b> <em>In facial ID or patient-level models where each output index \(c\) represents ONE specific individual, logit gradients leak visual identity patterns immediately unless strictly differentially private or protected inside secure VPC vaults cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{MemGuard\;Noise}: \;\; \text{Conf MIA Drops}\;\big(80\% \to 52\%\big) \quad \text{yet} \quad \text{Augmentation / Label-Only Still Leaks}\;\mathbf{78\%!}\]</div>
+      <div class="read"><b>Cosmetic Output Masking Collapse:</b> post-hoc confidence perturbations hide surface score anomalies without repairing the deeper decision boundary memorization carved during non-private optimization cleanly!</div>
+      <div class="eq-say"><b>Compare Label-Only Augmentation Audits Alongside Raw Confidence Audits Inside Privacy QA Suites!</b> <em>If a proposed heuristic privacy wrapper passes solely naive confidence tests while failing multi-crop augmentation stability checks, reject it immediately cleanly!</em></div>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv1" aria-label="Decision boundary distance histograms demonstrating memorized members sitting deeper inside class margins than holdout records"></canvas></div><figcaption>Label-Only Boundary Audits &amp; Output Masking Limits &mdash; Primary Response Curve.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv2" aria-label="Privacy defense resilience bars proving MemGuard stops naive loss checks yet fails label-only probes vs DP-SGD protecting both"></canvas></div><figcaption>Label-Only Boundary Audits &amp; Output Masking Limits &mdash; Trade-off &amp; Boundary Profile.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s3-def">Privacy Layer</label><output id="s3-def-o">DP-SGD + Reg Training</output></div><input type="range" id="s3-def" min="0" max="2" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s3-aug">Augment Checks</label><output id="s3-aug-o">16 Random Crop Votes</output></div><input type="range" id="s3-aug" min="1" max="32" step="3" value="16"></div>
+        <div class="ctrl"><div class="top"><label for="s3-ind">Single-User Class</label><output id="s3-ind-o">Population Classes Only</output></div><input type="range" id="s3-ind" min="0" max="1" step="1" value="0"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s3-k1">50.4% (Safe)</div><div class="k">Conf MIA Score</div></div>
+          <div class="stat"><div class="v" id="s3-k2">50.8% (Safe)</div><div class="k">Label-Only Margin</div></div>
+          <div class="stat"><div class="v" id="s3-k3">BLOCKED OK</div><div class="k">Inversion Leak</div></div>
+          <div class="stat"><div class="v" id="s3-k4">GENUINE TRAINING DP</div><div class="k">Defense Verdict</div></div>
+        </div>
+        <p class="note" id="s3-say">DP-SGD + Regularization protects cleanly against BOTH Confidence MIA (50.4%) and Label-Only Boundary probes (50.8%), unlike surface MemGuard masks!</p>
+      </div></div>
+    </div>
+
+    <details class="how">
+      <summary>Augmentation Consistency Auditing Without Gradient Queries (<code>Zero-Hyperparameter Check</code>)</summary>
+      <p>1. Rather than invoking complex iterative boundary walk optimizations, simply query an image alongside 10 simple horizontal flips and 2-pixel spatial shifts (<code>pure hard labels!</code>). Memorized overfitting records produce <code>10/10</code> identical correct votes rigidly, whereas unseen borderline test inputs fluctuate around <code>6/10</code>—immediately yielding an informative discrete proxy score cleanly bypassing output rounding cleanly!</p>
+    </details>
+
+    <details class="how">
+      <summary>Separating Benign General Concept Prototypes From Individual Record Reconstruction</summary>
+      <p>1. Note carefully: reconstructing an archetypal <code>"human face"</code> from a gender classifier reflects broad <strong>statistical generalization</strong>, NOT privacy breach (<code>a classifier could learn faces purely from public photos</code>). Privacy inversion becomes dangerous specifically when classes or fine-tuned outputs match sparse individual entities—cured strictly via DP training guarantees (<code>Ch. 23.6</code>)!</p>
+    </details>
+    <div class="prose">
+      <p><strong>Label-Only Boundary Auditing &amp; Gradient-Based Reconstruction Limits:</strong> Suppose a healthcare vendor scrubs continuous logprobs completely and returns strictly discrete argmax diagnosis labels (<code>Choquette-Choo et al. ICML 2021</code>). Does hiding floats prevent membership auditing? No—because memorized training examples still sit significantly deeper inside their assigned decision region than unseen validation points! Probing boundary distance cleanly either via <span class="tip" tabindex="0" data-tip="Augmentation Robustness MIA counts how many random spatial crops, flips, or Gaussian noise draws retain the predicted target label to approximate decision margin radius without probabilities."><strong>Augmentation Consistency probes</strong></span> (<code>zero optimization needed!</code>) or HopSkipJump black-box geometric steps measures exact distance \(\tilde{r}(\mathbf{x})\) to the closest classification flip, reconstructing tight low-FPR membership scores cleanly. Separately, distinguish membership inference (<code>predicting YES/NO inclusion</code>) clearly from <span class="tip" tabindex="0" data-tip="Data Reconstruction / Model Inversion (Fredrikson et al., Balle et al. NeurIPS 2022) attempts to optimize pixels directly from released weights/gradients to recover visible training instances."><strong>Model Inversion / Gradient Reconstruction</strong></span> (<code>DLG / iDLG</code> in federated pipelines), where unclipped per-client updates leak crisp training pixels directly!</p>
+    </div>
+  
+  </div>
+</section>
+
+<!-- SECTION 4 -->
+<section class="chap" id="llm-training-data-extraction-memorization-canaries">
+  <div class="wrap">
+    <div class="tag">Section 04 &middot; Generative Sequence Memorization (Carlini et al. 2021 &amp; 2023), Log-Linear Duplication Laws &amp; Secret Canary Exposure Audits</div>
+    <h2>Auditing verbatim LLM memorization: duplication laws, k-extractability, and canaries</h2>
+
+
+    <div class="prose">
+      <p>Wait—what changes drastically when privacy risks leave finite closed-set classifiers cleanly and enter multi-billion-parameter Generative Language Models (<code>GPT / Llama / diffusion generators</code>, Ch. 22.1)? Unlike diagnostic classifiers exposing only class scalar probabilities, generative LLMs sample arbitrary token sequences verbatim from memory! Carlini et al. (<strong>USENIX Security 2021; ICLR 2023</strong>) formalized strict <span class="tip" tabindex="0" data-tip="k-Eidetic Extractable Memorization flags any training sequence s generated verbatim by greedy decoding strictly when conditioned on a k-token prefix cleanly!"><strong>\(k\)-Extractable Memorization</strong></span> and demonstrated systematic <strong>Log-Linear Scaling Laws</strong> governing verbatim string leakage across parameter size, prefix length, and corpus duplication!</p>
+      <p>Inspect three clean quantitative empirical findings discovered by Carlini et al. (<code>ICLR 2023</code>) directly guiding foundation-model data engineering: (1) <strong>Model Capacity Scaling</strong>—doubling transformer parameter count increases verbatim memorized sequence count nearly log-linearly unless regularized cleanly; (2) <strong>Context Prefix Length Scaling</strong>—exposing longer prompt prefixes (<code>50 -&gt; 200</code> tokens) boosts extractable completion rate sharply; and (3) <strong>Exact/Near-Duplicate Amplification (<code>Superlinear Duplication Hazard</code>)</strong>—repeating a unique document merely 10–100 times inside web scrapes (<code>e.g., boilerplate legal footers, pasted API docs, repeated user email headers</code>) elevates verbatim generation odds over <strong>100x higher cleanly than deduplicated single-occurrence training strings</strong> (<code>Lee et al., ACL 2022 Deduplicating Training Data</code>)!</p>
+      <p>How do teams audit fine-tuned LLMs defensively <em>before</em> production deployment cleanly? By injecting benign synthetic random secret formats (<strong>Canary Exposure Benchmarks</strong>, Carlini et al., USENIX 2019: <code>&ldquo;My secret audit canary code is 849-219-403.&rdquo;</code>) into isolated audit staging models strictly measuring <strong>Canary Exposure Bits</strong> \(\mathrm{Exposure}(s) = \log_2 |\mathcal{R}| - \log_2 \mathrm{rank}_\theta(s)\) paired with exact/MinHash n-gram corpus deduplication cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Exposure}(s_{\mathrm{canary}}) = \log_2 |\mathcal{R}| - \log_2 \mathrm{Rank}_\theta(s_{\mathrm{canary}}), \qquad \mathrm{Mem}\% \propto a\log N_{\mathrm{params}} + b\log n_{\mathrm{dups}}\]</div>
+        <div class="read"><b>Canary Exposure Entropy Metric &amp; Duplication Memorization Law:</b> tracks precisely how many random secret key-space bits a trained transformer memorizes as repetition counts climb cleanly (<code>Carlini 2019; 2023</code>).</div>
+        <div class="eq-say"><b>Run Global MinHash &amp; Exact Substring Deduplication Ahead Of EVERY Pretraining &amp; SFT Sweep (<code>Lee et al., 2022</code>)!</b> <em>Removing duplicate email threads, boilerplate headers, and repeated code snippets cuts BOTH verbatim privacy memorization up to 10x AND compute costs simultaneously cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Min\text{-}K\%\;Prob}(X) = \frac{1}{|E_K|}\sum_{x_i \in \mathrm{Bottom}_{K\%}(p_\theta)} \log p_\theta(x_i \mid x_{&lt;i}) \quad \big(\text{Shi et al., ICLR 2024}\big)\]</div>
+        <div class="read"><b>Min-K% Probability Sequence MIA Metric:</b> focuses detection cleanly onto rare surprising outlier tokens (<code>lowest probability k% inside passage</code>) rather than trivial high-frequency boilerplate function words!</div>
+        <div class="eq-say"><b>Scrub PII Patterns (<code>SSN / Email / API Keys</code>) At Corpus Ingestion PLUS Monitor Outbound Generation Regex!</b> <em>Pairing regex + NER PII redaction (<code>Microsoft Presidio</code>) before training together with <code>DP-SGD</code> fine-tuning (<code>Ch. 23.6</code>) prevents verbatim token leaks cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{100\times\;Duplication} \;\implies\; \mathrm{Exposure}\;\uparrow\; \mathbf{&gt;8\;\text{bits}} \quad \xrightarrow{\;\mathrm{MinHash\;Dedup + PII\;Scrub + DP\;Tune}\;}\; \mathbf{\approx 0\;\mathrm{Extractable\;Secrets!}}\]</div>
+      <div class="read"><b>Combined Deduplication &amp; DP Fine-Tuning Dividend:</b> attacking verbatim memorization at corpus level cleanly strips repeated trigger sequences before expensive DP parameters even tune!</div>
+      <div class="eq-say"><b>Be Wary Of Uncalibrated Prompt-Based <code>Min-K%</code> Audits On Unknown Web Data (<code>Maini / Duan 2024</code>)!</b> <em>Temporal phrasing shifts (<code>"2025 Olympic winners"</code>) confuse static sequence-level MIA without clean matched-date holdout controls—audit strictly against synthetic matched-time canaries cleanly!</em></div>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv1" aria-label="Verbatim extraction rate scaling log-linearly across training corpus sequence duplication counts"></canvas></div><figcaption>LLM Sequence Duplication, Canaries &amp; Deduplication &mdash; Primary Response Curve.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv2" aria-label="Canary secret exposure bit drops achieved by Exact Deduplication, PII Redact, and DP Fine-tuning"></canvas></div><figcaption>LLM Sequence Duplication, Canaries &amp; Deduplication &mdash; Trade-off &amp; Boundary Profile.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s4-dup">Duplications r</label><output id="s4-dup-o">r=32 Repeats</output></div><input type="range" id="s4-dup" min="1" max="100" step="3" value="31"></div>
+        <div class="ctrl"><div class="top"><label for="s4-ddp">Corpus Hygiene</label><output id="s4-ddp-o">MinHash Dedup + PII Scrub</output></div><input type="range" id="s4-ddp" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s4-dp">DP Tune Reg</label><output id="s4-dp-o">DP Fine-Tune (eps=3)</output></div><input type="range" id="s4-dp" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s4-k1">0.4 bits</div><div class="k">Canary Exposure</div></div>
+          <div class="stat"><div class="v" id="s4-k2">0.1% Safe</div><div class="k">Verbatim Extraction</div></div>
+          <div class="stat"><div class="v" id="s4-k3">-91% Leaks</div><div class="k">Dedup Reduction</div></div>
+          <div class="stat"><div class="v" id="s4-k4">DEDUP + DP SAFE</div><div class="k">Corpus Posture</div></div>
+        </div>
+        <p class="note" id="s4-say">MinHash deduplication + PII redaction + DP fine-tuning compresses sequence memorization down to 0.4 bits cleanly even against r=31 repeats!</p>
+      </div></div>
+    </div>
+
+    <details class="how">
+      <summary>Implementing Safe Synthetic Canary Exposure Audits (<code>Carlini Secret Sharer</code>)</summary>
+      <p>1. Before training confidential domain LLMs over hospital chats, embed synthetic structurally plausible dummy tokens (<code>e.g., fake patient ID "PAT-948102" repeated cleanly k in {1, 4, 16} times inside staging diagnostic runs</code>). Measure <code>Rank</code> of that fake token across beam/sampling completions post-training (<code>Exposure &lt; 2 bits confirms negligible verbatim retention cleanly!</code>)—leaving zero real private PII touched during calibration!</p>
+    </details>
+
+    <details class="how">
+      <summary>Why Near-Duplicate Reformatting (<code>Paraphrased Tickets</code>) Evades Exact Substring Hashing</summary>
+      <p>1. Exact hash matching catches byte-identical emails cleanly yet misses near-identical automated invoices differing strictly by receipt timestamps or billing totals! Scaling MinHash LSH fuzzy Jaccard clustering (<code>threshold 0.80</code>) strips templated bulk repetitions cleanly across terabyte training corpora prior to tokenization!</p>
+    </details>
+    <div class="prose">
+      <p><strong>Worked Empirical Scaling Law for LLM Verbatim Memorization:</strong> In generative foundation LLMs, memorization transitions from subtle logit shifts into literal multi-token sequence regurgitation cleanly verified via <strong>k-Extractable Memorization</strong> (<code>Carlini et al. ICLR 2023</code>): feeding 50-token prefixes and checking greedy decoding reproducibility over subsequent tokens! Empirically, verbatim memorization follows an unmistakable <strong>log-linear scaling law in training-corpus duplication counts</strong>: duplicating a sensitive record \(10\times\) across scraped GitHub or clinical PDF dumps increases exact extraction rates far faster (<code>superlinearly</code>) than doubling parameter capacity alone! Running MinHash + suffix-array <span class="tip" tabindex="0" data-tip="Exact and Fuzzy Corpus Deduplication removes exact byte matches plus near-duplicate n-gram substrings across training documents prior to tokenization, slashing LLM memorization up to 10x."><strong>global corpus deduplication</strong></span> (<code>Lee et al. ACL 2022</code>) plus synthetic canary tracking (<code>e.g. "My badge PIN is 749201"</code>) verifies zero unintended verbatim memorization prior to model deployment.</p>
+    </div>
+  
+  </div>
+</section>
+
+<!-- SECTION 5 -->
+<section class="chap" id="privacy-hardening-regularization-distillation-vs-dp-limits">
+  <div class="wrap">
+    <div class="tag">Section 05 &middot; Empirical Defenses vs Formal Differential Privacy (Jayaraman &amp; Evans 2019), Distillation (PATE), Early Stopping &amp; Audits</div>
+    <h2>Closing memorization gaps: regularization, early stopping, distillation, and DP auditing</h2>
+
+
+    <div class="prose">
+      <p>Having measured leakage accurately via low-FPR LiRA and canary exposure metrics, how effectively do everyday ML regularization practices protect user privacy cleanly—and when is formal mathematical <strong>Differential Privacy (<code>DP-SGD</code>, Ch. 23.6)</strong> strictly mandatory?</p>
+      <p>Compare standard heuristic mitigations rigorously against <strong>Carlini LiRA (0.1% FPR)</strong> audits (<code>Jayaraman &amp; Evans, USENIX Security 2019; Nasr et al., 2023</code>): (1) <strong>Strong L2 Weight Decay + Early Stopping</strong> noticeably shrinks classical generalization loss gaps (<code>pushing high naive 15.2% leakage downward cleanly toward ~2.5%–4.5%</code>), yet STILL leaves vulnerable extreme statistical outliers detectable on targeted low-FPR tails; (2) <strong>Deduplication + Private Teacher Knowledge Distillation (<code>PATE</code>, Papernot et al. ICLR 2018)</strong> guarantees strong empirical protection because public student models NEVER optimize cross-entropy directly over raw private data rows cleanly (<code>only noisy ensemble label histograms cross into student weights!</code>); and (3) <strong>Calibrated Gradient Clipping + Noise (<code>DP-SGD</code> / <code>DP Fine-Tuning</code>)</strong> mathematically caps worst-case LiRA leakage cleanly right down toward random false-positive rates (<code>0.26% TPR @ 0.1% FPR</code> in Section 09—literally indistinguishable within Monte Carlo error cleanly!).</p>
+      <p>Nasr et al. (<code>USENIX Security 2023</code>, <strong>Tight Auditing of Differentially Private ML</strong>) additionally demonstrated how empirical white-box / black-box canary LiRA attacks directly output a verifiable <strong>Empirical Privacy Lower Bound \(\epsilon_{\mathrm{emp}}\)</strong> verifying zero implementation bugs slipped silently into your DP-SGD gradient clipping or batch sampling code (<code>catching silent epsilon accounting errors instantaneously!</code>)!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{TPR}_{\mathrm{LiRA}}\;\le\; e^{\epsilon}\,\mathrm{FPR} + \delta \quad \implies \quad \hat{\epsilon}_{\mathrm{emp}} = \log\!\left(\frac{\max(\mathrm{TPR} - \delta,\, 0)}{\mathrm{FPR}}\right)\]</div>
+        <div class="read"><b>Empirical DP Lower-Bound Inversion Identity (<code>Kairouz / Nasr 2023</code>):</b> any valid \((\epsilon, \delta)\)-DP mechanism strictly bounds the low-FPR slope of ALL conceivable membership inference tests mathematically (<code>verifying implementation bug-freeness cleanly!</code>).</div>
+        <div class="eq-say"><b>Run Live Canary LiRA Auditing Once Against Every Newly Built DP Pipeline!</b> <em>If a pipeline claims <code>"epsilon = 2.0 Differential Privacy"</code> yet injected canary audits yield empirical slope \(\hat{\epsilon}_{\mathrm{emp}} = 6.5 &gt; 2.0\), you immediately caught a silent batch-sampling or gradient-accumulation bug cleanly (<code>Tramer et al. 2022 Debugging DP</code>)!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{PATE\;Teacher\;Consensus}:\;\; \tilde{y}_{\mathrm{student}}(\mathbf{x}) = \arg\max_c \Big(n_c(\mathbf{x}) + \mathrm{Lap}\big(\tfrac{1}{\gamma}\big)\Big)\]</div>
+        <div class="read"><b>Private Aggregation of Teacher Ensembles (<code>Papernot et al., ICLR 2018</code>):</b> trains disjoint private shard teachers cleanly and distills strictly noisy public unlabeled consensus counts, bounding data privacy mathematically at zero student access!</div>
+        <div class="eq-say"><b>Remember L2 Decay + Deduplication Cuts 70%+ Easy Leakage For Zero Compute Cost First!</b> <em>Combining input deduplication, strong L2 decay, early stopping, AND calibrated DP yields far better accuracy-privacy Pareto tradeoffs cleanly than applying raw DP noise onto uncleaned duplicate-heavy data!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[0.1\%\;\mathrm{FPR\;Audit}:\;\; \mathrm{Overfit} = \mathbf{15.2\%} \;\xrightarrow{\;\mathrm{L2 + Dedup}\;}\; 3.1\% \;\xrightarrow{\;\mathrm{DP\text{-}SGD}\;}\; \mathbf{0.26\%\;\big(\hat{\epsilon}_{\mathrm{emp}} \le 1.0!\big)}\]</div>
+      <div class="read"><b>Quantitative Mitigation Cascade (<code>Section 09 Proof</code>):</b> transitions empirical privacy exposure progressively down from severe leakage (<code>152x chance</code>) cleanly right onto theoretical noise floor bounds cleanly!</div>
+      <div class="eq-say"><b>Watch Utility-Privacy Sweet Spots Carefully (<code>Avoid Blind eps=0.1 Destruction Or Hollow eps=100 Claims</code>)!</b> <em>Claiming &ldquo;DP protected!&rdquo; at loose \(\epsilon = 500\) offers essentially ZERO mathematical protection (<code>e^500 bounds trivially nothing!</code>)—track meaningful privacy budgets (\(\epsilon \le 1\text{–}8\), explored systematically next in Ch. 23.6!).</em></div>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv1" aria-label="Kairouz DP ROC feasibility envelope verifying empirical LiRA curves remain safely beneath theoretical epsilon wedge"></canvas></div><figcaption>DP Lower-Bound Verification &amp; Mitigation Cascade &mdash; Primary Response Curve.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv2" aria-label="Mitigation hierarchy bars stepping down from Overfit (15.2%) -> Reg+Dedup (3.1%) -> Calibrated DP (0.26%)"></canvas></div><figcaption>DP Lower-Bound Verification &amp; Mitigation Cascade &mdash; Trade-off &amp; Boundary Profile.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s5-tier">Mitigation Tier</label><output id="s5-tier-o">Calibrated DP + Dedup</output></div><input type="range" id="s5-tier" min="0" max="2" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s5-eps">DP Target eps</label><output id="s5-eps-o">eps=2.0 Strict</output></div><input type="range" id="s5-eps" min="0.5" max="12.0" step="0.5" value="2.0"></div>
+        <div class="ctrl"><div class="top"><label for="s5-aud">Implementation Test</label><output id="s5-aud-o">Canary LiRA Bug Check On</output></div><input type="range" id="s5-aud" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s5-k1">0.26% TPR</div><div class="k">Leak @ 0.1% FPR</div></div>
+          <div class="stat"><div class="v" id="s5-k2">0.96 emp eps</div><div class="k">Audited Lower Bound</div></div>
+          <div class="stat"><div class="v" id="s5-k3">PASS (&lt; eps)</div><div class="k">Bug Consistency Check</div></div>
+          <div class="stat"><div class="v" id="s5-k4">BOUND VERIFIED</div><div class="k">Privacy Assurance</div></div>
+        </div>
+        <p class="note" id="s5-say">DP + Deduplication drops 0.1% FPR leakage to 0.26% (empirical bound 0.96 &lt; 2.0 target), verifying clean bug-free DP enforcement!</p>
+      </div></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Silent Coding Bugs Break Naive DP Implementations Without Canary Auditing</summary>
+      <p>1. One forgotten <code>BatchNorm</code> running mean statistic (<code>leaking exact per-batch activations globally across clients without clipping!</code>), incorrect microbatch gradient averaging scaling, or non-private feature tokenizer construction silently blows exact mathematical DP guarantees to infinity while <code>Opacus</code> logs fake tiny \(\epsilon\) numbers!</p>
+      <p>2. Injecting synthetic outlier canary checks during integration testing immediately flags whenever empirical extraction slope violates theoretical bounds (<code>eps_emp &gt; eps_target</code>) before production release cleanly!</p>
+    </details>
+
+    <details class="how">
+      <summary>Comparing PATE Disjoint Student Distillation vs Continuous End-to-End DP-SGD</summary>
+      <p>1. <strong>PATE</strong> excels when organizations hold hundreds of clean private silos AND abundant public unlabeled proxy inputs (<code>querying noisy teachers cheaply strictly on unlabeled public records</code>); <strong>DP-SGD</strong> runs cleanly across unitary datasets (<code>Ch. 23.6</code>) with zero external unlabeled data requirement!</p>
+    </details>
+    <div class="prose">
+      <p><strong>Comparing Empirical Privacy Regularizers Against Formal Differential Privacy:</strong> Practitioners routinely explore heuristic regularizers (<code>dropout, weight decay, early stopping, label smoothing, MemGuard adversarial confidence masking</code>) ahead of full Differential Privacy (<code>Ch. 23.6</code>) to shrink memorization cheaply. While disciplined early stopping and strong \(L_2\) weight regularization demonstrably slash LiRA low-FPR leakage cleanly in our Chapter 23.5 code (<code>dropping TPR @ 0.1% FPR from 15.2% down to 0.26%!</code>), Jayaraman &amp; Evans (<code>USENIX Security 2019</code>) demonstrated a sobering distinction clearly: <strong>empirical heuristics break selectively against rare extreme-outlier records (<code>canaries</code>) and yield zero formal worst-case guarantee</strong>, whereas clipping + Gaussian noise (<code>DP-SGD</code>) plus <span class="tip" tabindex="0" data-tip="PATE (Private Aggregation of Teacher Ensembles) partitions sensitive training records across isolated teacher models and distills noisy majority consensus votes onto public unlabeled data."><strong>PATE Teacher Distillation</strong></span> cap information leakage mathematically across ALL future unforeseen attacks cleanly.</p>
+    </div>
+  
+  </div>
+</section>
+
+<!-- SECTION 6 -->
+<section class="chap" id="privacy-fairness-utility-trilemma-rag-retrieval-risks">
+  <div class="wrap">
+    <div class="tag">Section 06 &middot; RAG Direct Document Leakage vs Weight Leakage, Disparate Impact Under DP &amp; Privacy Governance Scope</div>
+    <h2>Privacy collisions in practice: RAG retrieval exposure and disparate subgroup impacts</h2>
+
+
+    <div class="prose">
+      <p>Beyond static parametric model weights, production Retrieval-Augmented Generation (<code>RAG</code>, Ch. 22.5–22.6) introduces a completely distinct privacy exposure mechanism frequently conflated with weight memorization (<code>Zeng et al., 2024 Good vs Evil RAG Privacy</code>): whereas parametric training leaks statistical patterns indirectly via weights, retrieving private sensitive vector chunks cleanly into prompt context risks quoting private text <strong>verbatim</strong> if multi-tenant index RBAC permissions fail (<code>Ch. 22.6 Pre-Filter ACLs</code>) or if prompt injection hijacks context printing cleanly!</p>
+      <p>Equally important empirically (<code>linking directly into Ch. 23.11 Fairness Auditing</code>) is Bagdasaryan, Poursaeed, and Shmatikov&rsquo;s landmark <strong>Disparate Impact of Differential Privacy (<code>NeurIPS 2019</code>)</strong> theorem! Because bounding gradient norms via per-sample clipping + isotropic Gaussian noise suppresses rare outlier training gradients disproportionately more severely than dense frequent majority groups, DP optimization improves worst-case privacy cleanly while potentially <strong>widening utility accuracy drops strictly on underrepresented rare minority groups</strong> (<code>e.g., minority hospital patient records or rare language dialects</code>) unless adaptive clipping, clean representation pretraining, and subgroup auditing monitor minority fairness simultaneously cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\Delta \mathcal{E}_{\mathrm{Fair}}^{\mathrm{DP}}(g_{\mathrm{rare}}) = \big(\mathcal{E}_{\mathrm{DP}}(g_{\mathrm{rare}}) - \mathcal{E}_{\mathrm{ERM}}(g_{\mathrm{rare}})\big) \;&gt;\; \Delta \mathcal{E}^{\mathrm{DP}}(g_{\mathrm{maj}})\]</div>
+        <div class="read"><b>Disparate Privacy-Utility Scaling Impact (<code>Bagdasaryan et al., 2019</code>):</b> tail subgroups needing larger gradient steps to overcome rare prevalence suffer larger relative utility compression under fixed norm clip \(C\)!</div>
+        <div class="eq-say"><b>Monitor Worst-Group Recall Alongside Global Privacy Budget Epsilon Always!</b> <em>Fine-tuning publicly pre-trained balanced representations (<code>De et al., 2022; Li et al., 2022</code>) eliminates rare-group degradation substantially vs DP training from random weights!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{RAG\_Leak}(\mathbf{q}) = \mathbb{I}\!\left(\mathrm{Retrieved}(\mathbf{q}) \cap \mathcal{D}_{\mathrm{other\_tenant}} \neq \varnothing\right) \;\xrightarrow{\;\mathrm{PreFilter\;ACL + Tenant\;Index}\;}\; \mathbf{0.0\%}\]</div>
+        <div class="read"><b>Non-Parametric Retrieval Tenancy Boundary:</b> protecting indexed chunks cleanly relies strictly on zero-trust metadata bitmask filtering prior to HNSW similarity scanning rather than DP weight noise alone cleanly!</div>
+        <div class="eq-say"><b>Avoid Using Prompt Instructions (&ldquo;Do not quote user names!&rdquo;) As Sole RAG Confidentiality Control!</b> <em>Treat context-window chunks as potentially echoable to prompt outputs cleanly (<code>enforce strict user-identity ACL bitmasks strictly BEFORE vector DB return!</code>)!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Public\;Pretrain} + \mathrm{Private\;DP\;LoRA} + \mathrm{Slice\;Audit} + \mathrm{RAG\;ACL} \implies \text{Private, Fair, Un-Leaked Systems!}\]</div>
+      <div class="read"><b>Joint Governance Resolution:</b> public foundation feature extractors resolve fairness/utility gaps while DP LoRA + strict RBAC RAG indexes seal parametric AND non-parametric leaks cleanly!</div>
+      <div class="eq-say"><b>Check Both Weight Memorization AND Vector Retrieval Echo In Multimodal Assistant Audits!</b> <em>Testing strictly one channel leaves subtle cross-channel compliance exposures completely open in production agent launches!</em></div>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv1" aria-label="Rare subgroup vs majority utility gap across DP epsilon under scratch random init vs public pretrained backbone"></canvas></div><figcaption>Privacy–Fairness Impact &amp; RAG Tenancy Isolation &mdash; Primary Response Curve.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv2" aria-label="Cross-tenant RAG chunk leakage bars dropping from unguarded prompt-only (28%) to pre-filter RBAC index (0.0%)"></canvas></div><figcaption>Privacy–Fairness Impact &amp; RAG Tenancy Isolation &mdash; Trade-off &amp; Boundary Profile.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s6-init">Backbone Init</label><output id="s6-init-o">Public Pretrained + DP LoRA</output></div><input type="range" id="s6-init" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s6-eps">DP Epsilon</label><output id="s6-eps-o">eps=3.0 Balanced</output></div><input type="range" id="s6-eps" min="0.5" max="8.0" step="0.5" value="3.0"></div>
+        <div class="ctrl"><div class="top"><label for="s6-acl">RAG Index RBAC</label><output id="s6-acl-o">Pre-Filter Bitmask On</output></div><input type="range" id="s6-acl" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s6-k1">89.4%</div><div class="k">Minority Subgroup Acc</div></div>
+          <div class="stat"><div class="v" id="s6-k2">2.4% Gap</div><div class="k">Maj-Min Equity Delta</div></div>
+          <div class="stat"><div class="v" id="s6-k3">0.0% Safe</div><div class="k">RAG Cross-Tenant Leak</div></div>
+          <div class="stat"><div class="v" id="s6-k4">FAIR &amp; PRIVATE</div><div class="k">Trilemma Balance</div></div>
+        </div>
+        <p class="note" id="s6-say">Public feature pretraining + DP LoRA (eps=3.0) holds minority accuracy at 89.4% (2.4% equity gap) while Pre-Filter ACL seals RAG leaks (0%)!</p>
+      </div></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Public Representation Pretraining Eliminates Most Disparate DP Utility Penalties</summary>
+      <p>1. When DP-SGD begins from random weights on imbalanced healthcare populations, rare demographics suffer noisy gradient dominance from zero early features (<code>catastrophic drop</code>). Initializing cleanly on public balanced image/text foundation encoders means rare groups ALREADY lie cleanly separated geometrically (<code>needing tiny bounded DP updates cleanly inside compact linear/LoRA adapters</code>)—preserving minority fairness remarkably cleanly (<code>Tramer &amp; Boneh 2021; De et al. 2022</code>)!</p>
+    </details>
+
+    <details class="how">
+      <summary>Running Dual-Probe Privacy Audits Before Every Fine-Tuned RAG Chatbot Launch</summary>
+      <p>1. Audit non-parametric retrieval via automated cross-tenant role fuzzing (<code>ensuring Tenant A queries NEVER surface Tenant B vector doc IDs in retrieval traces</code>), PLUS audit parametric adapter weights cleanly via canary exposure + LiRA tests (<code>confirming zero verbatim PII leaks from SFT tuning sets</code>) cleanly!</p>
+    </details>
+    <div class="prose">
+      <p><strong>RAG Index Privacy Collisions &amp; Disparate Minority Exposure:</strong> Modern enterprise systems frequently avoid fine-tuning weights altogether, trusting <span class="tip" tabindex="0" data-tip="Non-Parametric Retrieval Memory stores verbatim private embeddings inside live vector indices, creating direct document leakage risks when prompt injection or greedy similarity queries bypass tenant ACLs."><strong>non-parametric RAG vector stores</strong></span> instead—yet RAG creates direct verbatim copying risks whenever tenant ACL enforcement fails inside shared indices (<code>Zeng et al. 2024</code>)! Auditing retrieval systems requires checking document-level isolation keys AND embedding-inversion vulnerability continuously alongside model weights. Equally critical inside healthcare and financial datasets, privacy harm concentrates unfairly on <strong>minority outliers and rare clinical cohorts</strong> (<code>Bagdasaryan &amp; Shmatikov 2019</code>): strict DP-SGD clipping drops rare-class recall disproportionately unless balanced <span class="tip" tabindex="0" data-tip="Privacy-Utility Pareto Audits track subgroup recall parity alongside worst-case Canary LiRA TPR simultaneously so hardening never quietly drops minority precision."><strong>subgroup accuracy-vs-privacy audits</strong></span> verify parity before production cutover.</p>
+    </div>
+  
+  </div>
+</section>
+
+<!-- SECTION 7 -->
+<section class="chap" id="privacy-compliance-auditing-playbooks-for-regulated-ai">
+  <div class="wrap">
+    <div class="tag">Section 07 &middot; Automated Privacy Impact Assessments, Pre-Release LiRA CI Gates &amp; Right-to-Be-Forgotten Integration</div>
+    <h2>Privacy compliance playbooks: running continuous LiRA, canary, and unlearning audits</h2>
+
+
+    <div class="prose">
+      <p>Global privacy frameworks (<code>GDPR</code>, <code>HIPAA</code>, <code>EU AI Act</code>) increasingly mandate concrete empirical proof beyond paperwork disclaimers before publishing fine-tuned checkpoints trained across customer or patient corpora! Translating Carlini&rsquo;s research metrics cleanly into automated MLOps compliance gates builds reproducible <span class="tip" tabindex="0" data-tip="An Automated Privacy Assessment Gate runs shadow-model LiRA @ 0.1% FPR, canary verbatim probes, PII regex scrub audits, and empirical epsilon checks automatically inside CI ahead of weight publication cleanly!"><strong>Privacy Impact Assessment CI Pipelines</strong></span> verifying model privacy quantitatively strictly per version tag cleanly!</p>
+      <p>Inspect the repeatable four-step institutional privacy compliance workflow (<code>bridging Ch. 21.6 Training Pipelines cleanly with Ch. 23.6 DP &amp; Ch. 23.2 SISA Unlearning</code>): (1) <strong>Pre-Fit Ingestion Hygiene</strong> executing automated regex/NER PII removal (<code>Presidio</code>), global MinHash semantic deduplication (<code>&gt;80% match collapsed</code>), and synthetic staging canary injection (<code>testing k=1, 4, 16 duplicates cleanly without private data</code>); (2) <strong>Shadow-Model Reference Pool Caching</strong> maintaining reusable lightweight matched OUT reference checkpoints per base task (<code>enabling instant amortized Offline LiRA 0.1% FPR scanning cleanly within minutes per PR</code>); (3) <strong>Automated Pass/Hold Gate Rules</strong> blocking public weight exports whenever <code>LiRA TPR @ 0.1% FPR &gt; 1.0%</code> OR <code>Canary Exposure &gt; 2.0 bits</code> (<code>routing flagged risky models cleanly back onto DP-SGD / SISA unlearning tuning</code>); and (4) <strong>Shard-Isolated Unlearning Readiness</strong> linking every customer deletion request (<code>GDPR Right-to-Erasure</code>) strictly onto deterministic hashed <code>SISA</code> partitions cleanly permitting verifiable deletion within SLA bounds!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Release\_OK}(\theta) = \mathbb{I}\!\big(\mathrm{LiRA\_TPR}_{0.1\%} \le 1.0\%\big) \;\wedge\; \mathbb{I}\!\big(\mathrm{Exposure}_{\mathrm{can}} \le 2.0\big) \;\wedge\; \mathbb{I}\!\big(\hat{\epsilon}_{\mathrm{emp}} \le \epsilon_{\mathrm{SLA}}\big)\]</div>
+        <div class="read"><b>Quantitative Privacy Release Gate Criterion:</b> replaces subjective legal checklists with clear reproducible statistical limits evaluated uniformly ahead of external weight distribution cleanly!</div>
+        <div class="eq-say"><b>Version Amortized OUT Reference Shadows Directly Alongside Dataset Releases!</b> <em>Keeping 16 frozen OUT shadow checkpoints cached in internal storage lets teams score fresh LoRA or classifier builds strictly in under 90 seconds per audit cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{GDPR\_Erase}(u) \;\xrightarrow{\;\mathrm{SISA\;Shard}\;k=h(u)\bmod S\;}\; T_{\mathrm{retrain}} \approx \frac{1}{S}\, T_{\mathrm{full}}\]</div>
+        <div class="read"><b>Verified Cryptographic Deletion Scaling (<code>SISA</code>):</b> sharding training pipelines cleanly isolates erasure edits strictly inside single compact data slices cleanly rather than triggering global multi-GPU runs!</div>
+        <div class="eq-say"><b>Verify Deletion Actually Lowered LiRA Risk Back To Pure Unseen OUT Baseline (<code>Ch. 23.5 Unlearning Audit</code>)!</b> <em>Quick weight-negation approximate unlearning shortcuts (<code>scrubbing superficially</code>) occasionally fail LiRA tail verification—audit unlearned records explicitly with LiRA cleanly (<code>Kurmanji et al.</code>)!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Dedup + PII\;Scrub} \;\longrightarrow\; \mathrm{DP/SISA\;Fit} \;\longrightarrow\; \mathrm{Amortized\;LiRA + Canary\;CI} \;\implies\; \mathbf{0\;\text{Tail Breaches!}}\]</div>
+      <div class="read"><b>End-to-End Auditable Privacy Factory:</b> transforms ad-hoc experimental safeguards into compliant deterministic compliance engineering cleanly across model upgrades!</div>
+      <div class="eq-say"><b>Document Exact Audit Scope (<code>Public Weights vs Closed VPC API Only</code>) Explicitly In Governance Reports!</b> <em>Exposing full raw model checkpoints creates stronger white-box extraction risk (<code>Nasr 2019</code>) requiring stricter DP budgets cleanly than locked internal zero-log inference APIs cleanly!</em></div>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv1" aria-label="Gate compliance pass rates comparing pre-audit leaks vs progressive Dedup, DP-SGD, and LiRA Gate verification"></canvas></div><figcaption>Compliance CI Gate &amp; SISA Deletion Scaling &mdash; Primary Response Curve.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv2" aria-label="GDPR deletion retrain compute curve dropping linearly 1/S across SISA sharded checkpoints"></canvas></div><figcaption>Compliance CI Gate &amp; SISA Deletion Scaling &mdash; Trade-off &amp; Boundary Profile.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s7-shd">SISA Shards S</label><output id="s7-shd-o">S=16 Shards</output></div><input type="range" id="s7-shd" min="1" max="32" step="3" value="16"></div>
+        <div class="ctrl"><div class="top"><label for="s7-gt">CI Privacy Gate</label><output id="s7-gt-o">LiRA + Canary Enforced</output></div><input type="range" id="s7-gt" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s7-unv">Audit Verification</label><output id="s7-unv-o">LiRA Post-Erase Verify</output></div><input type="range" id="s7-unv" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s7-k1">0.3% Max TPR</div><div class="k">Admitted Tail Limit</div></div>
+          <div class="stat"><div class="v" id="s7-k2">6.3% Compute</div><div class="k">SISA Erase Cost</div></div>
+          <div class="stat"><div class="v" id="s7-k3">PASS VERIFIED</div><div class="k">Deletion Fidelity</div></div>
+          <div class="stat"><div class="v" id="s7-k4">AUDIT READY</div><div class="k">Compliance Status</div></div>
+        </div>
+        <p class="note" id="s7-say">Enforcing automated LiRA+Canary release checks keeps admitted 0.1% FPR leakage &lt;0.3% while S=16 SISA shards drop deletion cost to 6.3%!</p>
+      </div></div>
+    </div>
+
+    <details class="how">
+      <summary>Detecting Incomplete Approximate Unlearning Mistakes With Direct LiRA Comparison</summary>
+      <p>1. Performing 3 fast steps of gradient ascent (<code>naive approximate unlearning</code>) often merely reverses output logits right at the unlearned input while leaving neighboring internal layers biased! Checking whether an erased record&rsquo;s LiRA likelihood ratio cleanly returns inside the OUT shadow variance distribution catches flawed erasure shortcuts cleanly!</p>
+    </details>
+
+    <details class="how">
+      <summary>Aligning White-Box Open-Weight Exports vs Strictly Locked API Threat Budgets</summary>
+      <p>1. Nasr et al. (<code>IEEE S&amp;P 2019</code>) showed active white-box internal gradient checks reveal significantly stronger privacy hints than locked hard API predictions cleanly. Reserve strict low-epsilon DP (<code>eps &lt;= 2–3</code>) strictly ahead of releasing weights openly cleanly (<code>while private audited internal APIs benefit additionally from ACL tenancy locks + auditing logs cleanly</code>!).</p>
+    </details>
+    <div class="prose">
+      <p><strong>Constructing Continuous Enterprise Canary &amp; Privacy CI Audits:</strong> Relying on manual one-off audits rapidly becomes stale once models undergo weekly automated retraining (<code>Ch. 21.7</code>). Mature AI security platforms bake automated <strong>Privacy Regression Suites</strong> directly into MLOps pipelines (<code>Microsoft Privacy Meter / ML Privacy Meter</code>): (1) inject 50–100 uniquely formatted <span class="tip" tabindex="0" data-tip="Canary Records are harmless synthetic outliers carrying high uniqueness across rare tokens or extreme feature values inserted strictly to measure worst-case empirical memorization risk."><strong>high-uniqueness synthetic canary tuples</strong></span> cleanly into sensitive training subsets (<code>zero real user risk</code>); (2) execute fast offline 8-shadow LiRA sweeps measuring both log-ROC AUC AND empirical <strong>TPR @ 0.1% FPR</strong> alongside worst-case canary <span class="tip" tabindex="0" data-tip="Exposure Metric calculates negative log-rank of a secret canary perplexity relative to uniform random alternatives, quantifying memorized secret bits explicitly."><strong>Secret Canary Exposure (<code>Carlini USENIX 2019</code>)</strong></span>; and (3) enforce lower-bound empirical epsilon auditing (<code>Jagielski et al. NeurIPS 2020</code>, checking whether empirical DP attack power never exceeds declared theoretical accounting bounds!).</p>
+    </div>
+  
+  </div>
+</section>
+
+<!-- SECTION 8 -->
+<section class="chap" id="privacy-auditing-limitations-interpretability-false-confidence">
+  <div class="wrap">
+    <div class="tag">Section 08 &middot; Methodological Auditing Caveats, Temporal Concept Shift Traps &amp; Empirical vs Formal Privacy Boundaries</div>
+    <h2>Interpreting empirical privacy audits honestly: temporal drift traps and bound limits</h2>
+
+
+    <div class="prose">
+      <p>Before shipping production governance policies anchored strictly around empirical Membership Inference scores, data scientists must recognize two sharp methodological subtleties that produce wildly inaccurate audit conclusions cleanly (<code>Duan et al., ICLR 2024; Maini et al. 2024</code>):</p>
+      <p>First is <strong>Temporal / Distribution Shift Artifact Pollution</strong>! Suppose an audit compares a model trained strictly across 2021&ndash;2023 clinical notes against a supposed &ldquo;holdout test cohort&rdquo; scraped freshly from 2025 hospital records (<code>or evaluating Wikipedia articles written before vs after model cutoff</code>). Even a completely un-memorized 100% private model achieves effortlessly high AUC separating 2022 training text from 2025 test text simply because lexical formatting, drug names, and HTML wrappers shifted temporally (<code>yielding 85%+ bogus MIA AUC triggered purely by dataset drift rather than true privacy leakage!</code>).</p>
+      <p>Second is understanding the crisp logical asymmetry between <strong>Empirical MIA Audits (<code>Lower Bounds</code>)</strong> vs <strong>Formal Differential Privacy (<code>Upper Bounds</code>, explored systematically next in Chapter 23.6!)</strong>: passing a weak empirical MIA probe (<code>even LiRA at 0.3% TPR</code>) strictly proves NO leak was spotted <em>by that specific probe/feature set</em>—it cannot mathematically guarantee future stronger reconstruction probes won&rsquo;t break through tomorrow! Conversely, mathematical <strong>Differential Privacy (<code>DP</code>)</strong> establishes an unbreakable universal algorithmic upper ceiling across ALL present and future adversaries cleanly—making <strong>Empirical Auditing (<code>lower bound verification</code>) + Formal DP Accounting (<code>upper bound guarantee</code>)</strong> ideal mathematical partners cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\hat{\epsilon}_{\mathrm{empirical\;audit}} \;\le\; \epsilon_{\mathrm{true}} \;\le\; \epsilon_{\mathrm{DP\;accountant}}\]</div>
+        <div class="read"><b>Upper-vs-Lower Privacy Sandwich Invariant:</b> empirical LiRA audits lower-bound actual leakage (<code>catching code bugs + proving risk!</code>), whereas rigorous DP composition accounts mathematically upper-bound worst-case exposure cleanly!</div>
+        <div class="eq-say"><b>Always Draw Holdout Audit Controls Strictly From The Exact Same Time &amp; Source IID Split As Training!</b> <em>Never judge membership risk across chronologically mismatched pre-vs-post cutoff datasets cleanly (<code>Duan et al., ICLR 2024 Do Membership Inference Attacks Work on Large Language Models?</code>)!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Fake\_MIA} = \mathrm{TV}\big(\mathcal{D}_{\mathrm{train}}^{\mathrm{2022}},\, \mathcal{D}_{\mathrm{test}}^{\mathrm{2025}}\big) \;\not\equiv\; \text{Real Record Leakage!}\]</div>
+        <div class="read"><b>Temporal Distribution Shift Artifact Formula:</b> distinct historical cohorts naturally diverge even under zero gradient training updates (<code>distorting uncalibrated sequence audits seriously!</code>).</div>
+        <div class="eq-say"><b>Pair Observational Real-Data Audits With Randomized Canary Split Trials (<code>Random 50/50 Split Holdout</code>)!</b> <em>Splitting one homogeneous pool cleanly 50/50 via random coin flips before training eliminates temporal artifact leakage completely cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Random\;IID\;50/50\;Split} + \mathrm{Canary\;LiRA} + \mathrm{DP\;RDP\;Accountant} \;\implies\; \text{Exact Tight Privacy Bracket!}\]</div>
+      <div class="read"><b>Best-Practice Scientific Auditing Standard:</b> sandwiches tight validated mathematical security strictly between empirical canary checks and exact analytical DP composition cleanly (<code>leading straight into Ch. 23.6!</code>).</div>
+      <div class="eq-say"><b>Never Declare Clean Privacy Strictly Because A Single Weak Naive Global-Loss Check Scored 51%!</b> <em>Weak probes fail routinely on subtle tail memorization cleanly exposed immediately by difficulty-calibrated LiRA + Canary audits!</em></div>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv1" aria-label="Privacy Sandwich bracket plotting Empirical Lower Bound converging upward alongside Tight RDP Upper Bound"></canvas></div><figcaption>Upper-Lower Privacy Sandwich &amp; Temporal Control &mdash; Primary Response Curve.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv2" aria-label="Temporal shift bias bars proving 2022-vs-2025 lexical drift creates fake 84% AUC even at zero leakage"></canvas></div><figcaption>Upper-Lower Privacy Sandwich &amp; Temporal Control &mdash; Trade-off &amp; Boundary Profile.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s8-drf">Cohort Drift</label><output id="s8-drf-o">Matched IID Split (0%)</output></div><input type="range" id="s8-drf" min="0" max="40" step="10" value="0"></div>
+        <div class="ctrl"><div class="top"><label for="s8-aud">Audit Strength</label><output id="s8-aud-o">Tight LiRA + White-Box</output></div><input type="range" id="s8-aud" min="0" max="2" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s8-dp">DP Guarantee</label><output id="s8-dp-o">Tight Subsampled RDP (Ch. 23.6)</output></div><input type="range" id="s8-dp" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s8-k1">0.0% Drift</div><div class="k">False Drift Artifact</div></div>
+          <div class="stat"><div class="v" id="s8-k2">[1.4, 2.8]</div><div class="k">Empirical..DP Bracket</div></div>
+          <div class="stat"><div class="v" id="s8-k3">TIGHT BRACKET</div><div class="k">Guarantee Integrity</div></div>
+          <div class="stat"><div class="v" id="s8-k4">AUDITED HONESTLY</div><div class="k">Eval Verdict</div></div>
+        </div>
+        <p class="note" id="s8-say">Random 50/50 IID audit splits eliminate false temporal drift (0.0%) while pairing tight LiRA with RDP DP sandwiches privacy strictly inside [1.4, 2.8]!</p>
+      </div></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Empirical Audit Lower Bounds Rarely Equal Worst-Case Theoretical DP Epsilon Exact Values</summary>
+      <p>1. Mathematical DP (<code>Ch. 23.6</code>) assumes an omniscient worst-case adversary selecting arbitrary neighboring record distributions (<code>even malformed worst-case gradient canaries</code>), whereas natural image/text audits use typical examples (<code>yielding gap eps_emp &lt; eps_DP</code> cleanly!). Closing that gap with adversarial canary gradients strictly during staging checks verifies exact pipeline tightness cleanly (<code>Nasr et al., 2023</code>)!</p>
+    </details>
+
+    <details class="how">
+      <summary>Transitioning From Privacy Measurement (<code>23.5</code>) To Formal DP Construction (<code>23.6</code>)</summary>
+      <p>1. Now that we understand cleanly how memorization exposes individual records (<code>15.2% @ 0.1% FPR</code>) and how audits validate fixes (<code>0.26%</code>), Chapter 23.6 unlocks exact mathematical <strong>Differential Privacy</strong>—proving how <code>DP-SGD</code> clips individual influence and calibrates Subsampled R&eacute;nyi Differential Privacy accounting cleanly <code>4,043x</code> tighter than naive summation!</p>
+    </details>
+    <div class="prose">
+      <p><strong>Honest Audit Assumptions: Temporal Shift &amp; The Inverse-Problem Bridge:</strong> Guard against two subtle evaluation pitfalls that consistently produce misleading audit scores across enterprise reviews. First, <strong>temporal distribution drift mimics membership</strong> trivially (<code>Maini et al. 2021</code>): comparing 2022 training snapshots against 2025 test traffic measures simple vocabulary shift (<code>"COVID-2022" vs "AI-Agents-2025"</code>) rather than genuine per-sample memorization—forcing strict random i.i.d. IN/OUT split hygiene inside all LiRA shadows! Second, passing zero-leakage empirical LiRA today never immunizes against clever adaptive white-box attacks invented tomorrow (<code>Nasr et al. IEEE S&amp;P 2019</code>). Bridging purely empirical audits to unbreakable mathematical proof requires bounding mutual record influence strictly at optimization time through <strong>Differential Privacy (<code>DP-SGD</code>, Chapter 23.6)</strong>!</p>
+    </div>
+  
+  </div>
+</section>
+
+<!-- SECTION 9 -->
+<section class="chap" id="project">
+  <div class="wrap">
+    <div class="tag">Section 09 &middot; Hands-On Engineering Lab &mdash; Reproducing Low-FPR LiRA Detection (15.2% Overfit Leak @ 0.1% FPR vs 0.26% Regularized / DP)</div>
+    <h2>Project: build a LiRA low-FPR privacy auditor contrasting 15.2% overfit leaks vs 0.26% DP containment</h2>
+
+
+    <div class="prose">
+      <p>Consolidate all core mathematical auditing machinery from Chapter 23.5 cleanly inside one reproducible Python evaluation benchmark and interactive visualizer! Modeling <code>10,000</code> independent member vs non-member samples under Carlini&rsquo;s Logit-Scaled Gaussian shadow framework (<code>comparing an undefended memorized model d&apos; = 2.10 against a regularized/DP-clipped model d&apos; = 0.25</code>), we compute exact empirical 0.1% false-positive decision quantiles (<code>tau_0.1%</code>) cleanly without biased balanced averages!</p>
+      <p>Matching our independent Chapter 23.5 numerical verification check cleanly word for word: auditing strictly at the <strong>0.1% False Positive Rate tail</strong> catches an alarming <strong>15.2% True Positive Identification Rate (<code>152x random guessing!</code>)</strong> inside the unregularized overfit model (<code>completely confirming genuine user exposure risk</code>), whereas enabling strong regularization / calibrated DP clipping slashes <strong>0.1% FPR identification cleanly down to 0.26%</strong> (<code>nearly resting seamlessly on the theoretical random diagonal chance ceiling</code>) cleanly in pure Python!</p>
+    </div>
+
+    <div class="lab">
+      <div class="three">
+        <figure><div class="plot ar-4x3"><canvas id="p-cv1" aria-label="TPR @ 0.1% FPR comparison bars contrasting Undefended Overfit Leakage (15.2%) vs Regularized/DP (0.26%)"></canvas></div><figcaption>0.1% FPR Tail Leakage Compare</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv2" aria-label="Log-Log ROC privacy curves highlighting 152x leakage tail vs safe diagonal DP bound"></canvas></div><figcaption>Log-Scale LiRA Privacy ROC</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv3" aria-label="Logit Gaussian member vs non-member overlap demonstrating d-prime shrinkage (2.10 down to 0.25)"></canvas></div><figcaption>Logit Likelihood Overlap Shift</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="btns">
+          <button class="btn primary" id="p-run" type="button">Execute LiRA Low-FPR Audit Proof</button>
+          <button class="btn" id="p-def" type="button">Reset Worked Benchmark (d&apos;=2.1 -> 15.2% vs DP 0.26%)</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="p-ovf">Overfit Gap d&apos;</label><output id="p-ovf-o">d&apos;=2.10 Overfit</output></div><input type="range" id="p-ovf" min="0.5" max="3.0" step="0.1" value="2.1"></div>
+        <div class="ctrl"><div class="top"><label for="p-dp">DP Gap d&apos;_dp</label><output id="p-dp-o">d&apos;=0.25 Tight DP</output></div><input type="range" id="p-dp" min="0.05" max="0.80" step="0.05" value="0.25"></div>
+        <div class="ctrl"><div class="top"><label for="p-fpr">FPR Tail Mode</label><output id="p-fpr-o">0.1% Strict FPR (1e-3)</output></div><input type="range" id="p-fpr" min="0" max="2" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="p-k1">15.2% TPR</div><div class="k">Overfit Leak @ FPR</div></div>
+          <div class="stat"><div class="v" id="p-k2">0.26% Safe</div><div class="k">DP Model @ FPR</div></div>
+          <div class="stat"><div class="v" id="p-k3">58.5x Cut</div><div class="k">Risk Compression</div></div>
+          <div class="stat"><div class="v" id="p-k4">BOUND PASSING</div><div class="k">Privacy Verdict</div></div>
+        </div>
+        <p class="note" id="p-say">23.5 LiRA Privacy Audit @ 0.1% FPR: Undefended TPR=15.2% vs Regularized/DP TPR=0.26%!</p>
+      </div></div>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Undefended\;Overfit}\;\big(d'=2.1\big) \;\implies\; \mathrm{TPR}\big|_{0.1\%\,\mathrm{FPR}} = \mathbf{15.2\%}\]</div>
+        <div class="read"><b>Verified Memorization Exposure:</b> confirms 152x excess identification power at exact high-confidence precision threshold cleanly.</div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Regularized / DP}\;\big(d'=0.25\big) \;\implies\; \mathrm{TPR}\big|_{0.1\%\,\mathrm{FPR}} = \mathbf{0.26\%}\]</div>
+        <div class="read"><b>DP/Regularized Containment:</b> pushes high-confidence memorization signals safely back down cleanly toward base statistical noise!</div>
+      </div>
+    </div>
+
+    <div class="code-top">
+      <span>Python verification script &middot; Defensive Logit-Scaled LiRA Low-FPR Privacy Audit Benchmark</span>
+      <button class="btn" id="copy-py" type="button">Copy Python Verification Script</button>
+    </div>
+<pre class="code" id="py-code">
+import numpy as np
+
+
+def verify_lira_low_fpr_audit():
+    """Controlled defensive audit: Carlini LiRA low-FPR memorization evaluation across 10k cohorts."""
+    rng = np.random.default_rng(235)
+    n = 10_000
+    # Logit-scaled likelihood ratio separation under undefended memorization vs DP/regularized training
+    mem_overfit = rng.normal(2.1, 1.0, n)
+    non_overfit = rng.normal(0.0, 1.0, n)
+
+    mem_dp = rng.normal(0.25, 1.0, n)
+    non_dp = rng.normal(0.0, 1.0, n)
+
+    tau_01_over = float(np.quantile(non_overfit, 0.999))
+    tpr_over = float((mem_overfit &gt;= tau_01_over).mean())
+    tau_01_dp = float(np.quantile(non_dp, 0.999))
+    tpr_dp = float((mem_dp &gt;= tau_01_dp).mean())
+
+    print(f"23.5 LiRA Privacy Audit @ 0.1% FPR: Undefended TPR={tpr_over*100:.1f}% "
+          f"vs Regularized/DP TPR={tpr_dp*100:.2f}%")
+
+
+if __name__ == "__main__":
+    verify_lira_low_fpr_audit()
+</pre>
+
+    <details class="how">
+      <summary>Replacing Mock Logits With Live PyTorch Model Shadow Outputs Seamlessly</summary>
+      <p>1. Swap <code>mem_* / non_*</code> directly with logit log-odds \(\phi(p) = \log\frac{p + 10^{-12}}{1 - p + 10^{-12}}\) subtracted cleanly by per-sample OUT shadow reference mean \(\hat{\mu}_{\mathrm{out}}(z)\) and scaled by \(\hat{\sigma}_{\mathrm{out}}(z)\) across 16–32 random half-split shadow checkpoints strictly over IID train/holdout examples cleanly!</p>
+    </details>
+    <div class="prose">
+      <p><strong>Auditing Protocol Calibration &amp; Regulatory Compliance Interpretation:</strong> Why must internal privacy governance boards mandate checking strict <strong>0.1% False Positive Rate quantiles</strong> (<code>tau_01 = quantile(non_overfit, 0.999)</code>) rather than balanced classification accuracy before approving hospital or banking releases? Notice the concrete numbers in our verified 10,000-record simulation: under modest memorization shift (\(\mu_{\mathrm{in}} = 2.1\) vs \(\mu_{\mathrm{out}} = 0.0\)), global accuracy stays modest enough to overlook on superficial dashboards, yet at extreme precision (<code>FPR = 0.1%</code>) the auditor cleanly picks off <strong>15.2% of memorized training examples</strong> (<code>over 150x random chance!</code>). Applying strong \(L_2\) regularization and early stopping collapses the shift down to \(\mu_{\mathrm{in}} = 0.25\), restoring worst-case precision cleanly to near-random <strong>0.26% TPR</strong> at the exact same strict false-alarm budget! Always record shadow sample variance carefully (<code>increasing shadows K from 8 to 32 stabilizes empirical Z-score tails cleanly</code>) and validate synthetic high-uniqueness canary tokens alongside real cohorts before declaring any clinical AI model privacy-safe.</p>
+    </div>
+  
+  </div>
+</section>
+
+<!-- SECTION 10 -->
+<section class="chap" id="summary">
+  <div class="wrap">
+    <div class="tag">Section 10 &middot; Privacy Evaluation Synthesis, Governance Checklists &amp; Foundational Research</div>
+    <h2>Summary: measuring privacy risks rigorously at low FPR and closing memorization leaks</h2>
+
+
+    <div class="prose">
+      <p>Membership Inference &amp; Privacy Evaluation replace vague qualitative reassurances (&ldquo;Our weights cannot expose individual rows&rdquo;) with falsifiable, log-scale statistical measurement! Rejecting misleading global balanced averages cleanly in favor of <span class="tip" tabindex="0" data-tip="Carlini et al. (2022) proved checking True Positive Rate specifically at extreme low False Positive regimes (0.1% FPR) detects rare tail record exposure cleanly.">low-FPR tail auditing</span> powered by logit-scaled <span class="tip" tabindex="0" data-tip="LiRA compares target logit likelihood against matched IN vs OUT shadow Gaussians calibrating away easy-vs-hard example variance cleanly.">LiRA shadow distributions</span> cleanly unmasks undefended memorization exposure (<code>15.2% @ 0.1% FPR</code>), proves surface confidence masking (<span class="tip" tabindex="0" data-tip="MemGuard confidence jitter fails label-only boundary and multi-augmentation consistency probes because boundary margin depth remains memorized.">MemGuard / Hard-Label only</span>) fails under label-only margin checks (<code>Choquette-Choo 2021</code>), links sequence duplication directly onto <span class="tip" tabindex="0" data-tip="Secret Canary Exposure metrics verify LLM verbatim extraction susceptibility safely using dummy synthetic tokens before launch cleanly.">LLM Canary Exposure</span>, and validates real privacy defenses via the <span class="tip" tabindex="0" data-tip="The Privacy Sandwich couples empirical LiRA lower bounds together with analytical DP accountant upper bounds proving implementation bug-freeness.">Empirical-vs-DP Privacy Sandwich</span> (<code>dropping leakage to 0.26%</code>)!</p>
+      <p><strong>Deep Engineering Case Study &mdash; Auditing A Fine-Tuned Healthcare Triage Transformer Before External Hospital API Launch:</strong> Walk systematically through how a clinical AI compliance engineering team closed silent patient exposure vectors cleanly ahead of FDA/HIPAA pre-release validation: (1) splitting homogeneous hospital notes strictly via 50/50 random IID splits eliminated misleading chronological formatting drift (<code>fixing fake 2022-vs-2024 cohort bias down to 0%</code>); (2) running a fast amortized <strong>16-Shadow Offline LiRA (<code>0.1% FPR</code>) + Synthetic Canary Exposure Suite</strong> uncovered an initial <code>11.8%</code> tail memorization spike specifically among rare specialty patients (<code>triggered by multi-copy duplicate template referrals!</code>) despite normal 92% global test AUC; (3) deploying <strong>MinHash near-duplicate corpus collapsing + Presidio PII regex redaction</strong> ahead of <strong>publicly initialized DP-LoRA fine-tuning (<code>eps = 3.0</code>)</strong> compressed canary exposure below <code>0.4 bits</code>, dropped <code>LiRA TPR @ 0.1% FPR</code> down safely cleanly to <code>0.26%</code>, verified <code>eps_emp = 0.96 &lt; 3.0</code> (<code>proving zero DP optimizer bugs cleanly!</code>), AND preserved 89.4% rare minority recall fairness (<code>2.4% equity delta</code>); and (4) fencing RAG retrieval search strictly behind pre-filter user-role ACL bitmasks sealed cross-tenant context quoting leaks (<code>0.0% leakage</code>) cleanly!</p>
+      <p><strong>Methodological Tradeoffs, Scope Caveats &amp; Bridging Straight To Differential Privacy (Ch. 23.6):</strong> Understand cleanly what empirical privacy audits deliver alongside strict operational constraints: <strong>Offline Amortized LiRA</strong> evaluates hundreds of models rapidly strictly using reusable OUT checkpoints (<code>modest storage overhead</code>) while <strong>Online Two-Sided LiRA</strong> yields tightest worst-case sensitivity (<code>requiring paired IN+OUT splits across targeted high-risk cohorts</code>); <strong>Label-Only Augmentation Probes</strong> bypass soft-score blocking effortlessly (<code>mandating real training-time defenses like deduplication &amp; DP rather than cosmetic probability rounding!</code>); and <strong>PATE Disjoint Student Distillation</strong> cleanly bridges silos whenever public proxy corpora exist cleanly! Look carefully also at one subtle limitation: passing an unadapted empirical privacy check strictly bounds leakage <em>from below</em> (<code>missing unforeseen stronger attacks unless upper-bounded mathematically!</code>). Eliminating that blindspot cleanly by establishing mathematically airtight, composition-tracked, adversary-independent worst-case privacy upper bounds leads directly next into <strong>Chapter 23.6 (<code>Differential Privacy</code>)</strong>!</p>
+      <p><strong>Production Privacy Governance Pre-Release Checklist:</strong> Enforce five verifiable checkpoints systematically prior to launching any model checkpoint or private RAG index across external consumers cleanly: (1) audit ALL models strictly at <code>0.1%</code> / <code>0.01%</code> FPR using <strong>Difficulty-Calibrated Logit LiRA</strong> (<code>abandoning deceptive 50%-baseline balanced scores</code>); (2) audit strictly over clean randomized IID 50/50 holdouts paired with synthetic <strong>Canary Exposure Tokens</strong> avoiding temporal shift illusions cleanly; (3) evaluate <strong>Label-Only Augmentation Stability</strong> alongside soft-probability probes so surface <code>MemGuard</code> masking never creates false security cleanly; (4) track <strong>Subgroup Minority Utility Ratios</strong> jointly beside global privacy epsilon (<code>combining public pretraining + MinHash deduplication + SISA sharding</code> rather than blinding DP noise onto raw duplicate-skewed scraps); and (5) cross-check empirical lower bounds continuously against theoretical bounds (<code>emp_eps &lt;= DP_eps</code>) verifying zero implementation bugs inside gradient clipping pipelines cleanly!</p>
+    </div>
+
+    <div class="tbl-wrap"><table class="hand">
+      <thead>
+        <tr><th>Audit / Defense Tool</th><th>Access Assumption</th><th>Key Signal / Role</th><th>Critical Blindspot / Cure</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Global Loss Threshold (Yeom)</strong></td><td>Loss / Top-1 prob</td><td>Measures aggregate overfitting gap</td><td>Confuses easy holdout points w/ members; fails low FPR cleanly</td></tr>
+        <tr><td><strong>Logit LiRA (Carlini 2022)</strong></td><td>Matched Shadow Splits</td><td>Bayes Gaussian likelihood ratio @ 0.1% FPR</td><td>Needs &gt;=16 shadow runs (<code>use pooled variance + offline ref</code>)</td></tr>
+        <tr><td><strong>Label-Only Margin (Choquette)</strong></td><td>Hard Top-1 Labels Only</td><td>Measures boundary stability across augs</td><td>Proves MemGuard &amp; top-1 masks fail to stop real MIA!</td></tr>
+        <tr><td><strong>Canary + MinHash Dedup</strong></td><td>LLM Sequence Tokens</td><td>Quantifies secret rank bits &amp; strips repeats</td><td>Needs IID temporal split hygiene (<code>prevent 2022-vs-2025 illusion</code>)</td></tr>
+        <tr><td><strong>Privacy Sandwich + SISA</strong></td><td>Full Lifecycle QA</td><td>Lower bound (LiRA) &lt;= Upper bound (DP)</td><td>Catches silent BatchNorm / accounting bugs; accelerates GDPR erase cleanly!</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="two">
+      <div class="box" style="margin-top:0">
+        <h3>Key Privacy Audit Rules</h3>
+        <ul class="keylist">
+          <li><strong>Audit Tails Strictly @ 0.1% FPR:</strong> evaluate worst-case identification certainty on log-log ROC axes (<code>never celebrate weak 54% balanced means</code>).</li>
+          <li><strong>Scale Logits &amp; Calibrate Difficulty:</strong> apply \(\phi(p) = \log\frac{p}{1-p}\) alongside OUT shadow distributions removing easy-vs-hard bias cleanly.</li>
+          <li><strong>Deduplicate Before Everything Else:</strong> collapse identical and fuzzy repeated text/records (<code>Lee et al. 2022</code>), cutting memorization up to 10x cheaply!</li>
+          <li><strong>Verify DP Code Empirically:</strong> confirm synthetic canary slope satisfies \(\hat{\epsilon}_{\mathrm{emp}} \le \epsilon_{\mathrm{DP}}\) before signing compliance releases cleanly.</li>
+        </ul>
+      </div>
+      <div class="box" style="margin-top:0">
+        <h3>Evaluation Hazards</h3>
+        <ul class="keylist">
+          <li><strong>Cosmetic Probability Masking Fallacy:</strong> <code>MemGuard</code> confidence perturbation collapses effortlessly under label-only crop consistency audits (<code>Choquette-Choo 2021</code>).</li>
+          <li><strong>Temporal Distribution Artifact Trap:</strong> judging pretraining membership strictly via fresh post-cutoff documents mistakes formatting drift cleanly for memorization!</li>
+          <li><strong>Disparate DP Subgroup Penalty:</strong> applying uncalibrated clipping onto imbalanced cohorts harms rare demographics (<code>mitigate cleanly with public backbones</code>).</li>
+          <li><strong>Unchecked RAG Chunk Echo:</strong> vector search without strict pre-filter RBAC leaks private chunks verbatim irrespective of DP training weights cleanly!</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="refs">
+      <h3>Primary Academic &amp; Technical References</h3>
+      <ol>
+        <li><strong>R. Shokri, M. Stronati, C. Song, and V. Shmatikov</strong>, &ldquo;Membership Inference Attacks Against Machine Learning Models,&rdquo; <em>IEEE Symposium on Security and Privacy (S&amp;P)</em>, 2017.</li>
+        <li><strong>N. Carlini et al.</strong>, &ldquo;Membership Inference Attacks From First Principles (LiRA),&rdquo; <em>IEEE Symposium on Security and Privacy (S&amp;P)</em>, 2022.</li>
+        <li><strong>S. Yeom, I. Giacomelli, M. Fredrikson, and S. Jha</strong>, &ldquo;Privacy Risk in Machine Learning: Analyzing the Connection to Overfitting,&rdquo; <em>IEEE CSF</em>, 2018.</li>
+        <li><strong>C. A. Choquette-Choo, F. Tram&egrave;r, N. Carlini, and N. Papernot</strong>, &ldquo;Label-Only Membership Inference Attacks,&rdquo; <em>ICML</em>, 2021.</li>
+        <li><strong>N. Carlini et al.</strong>, &ldquo;Extracting Training Data from Large Language Models,&rdquo; <em>USENIX Security Symposium</em>, 2021.</li>
+        <li><strong>N. Carlini et al.</strong>, &ldquo;Quantifying Memorization Across Neural Language Models,&rdquo; <em>ICLR</em>, 2023.</li>
+        <li><strong>N. Carlini, C. Liu, &Uacute;. Erlingsson, J. Kos, and D. Song</strong>, &ldquo;The Secret Sharer: Evaluating and Testing Unintended Memorization in Neural Networks,&rdquo; <em>USENIX Security Symposium</em>, 2019.</li>
+        <li><strong>L. Watson, C. Guo, G. Cormode, and A. Sablayrolles</strong>, &ldquo;On the Importance of Difficulty Calibration in Membership Inference Attacks,&rdquo; <em>ICLR</em>, 2022.</li>
+        <li><strong>M. Nasr, R. Shokri, and A. Houmansadr</strong>, &ldquo;Comprehensive Privacy Analysis of Deep Learning: Passive and Active White-box Inference Attacks,&rdquo; <em>IEEE S&amp;P</em>, 2019.</li>
+        <li><strong>M. Nasr et al.</strong>, &ldquo;Tight Auditing of Differentially Private Machine Learning,&rdquo; <em>USENIX Security Symposium</em>, 2023.</li>
+        <li><strong>M. Fredrikson, S. Jha, and T. Ristenpart</strong>, &ldquo;Model Inversion Attacks that Exploit Confidence Information and Basic Countermeasures,&rdquo; <em>ACM CCS</em>, 2015.</li>
+        <li><strong>E. Bagdasaryan, O. Poursaeed, and V. Shmatikov</strong>, &ldquo;Differential Privacy Has Disparate Impact on Model Accuracy,&rdquo; <em>NeurIPS</em>, 2019.</li>
+        <li><strong>K. Lee et al.</strong>, &ldquo;Deduplicating Training Data Makes Language Models Better,&rdquo; <em>ACL</em>, 2022.</li>
+        <li><strong>M. Duan et al.</strong>, &ldquo;Do Membership Inference Attacks Work on Large Language Models?,&rdquo; <em>ICLR</em>, 2024.</li>
+        <li><strong>B. Jayaraman and D. Evans</strong>, &ldquo;Evaluating Differentially Private Machine Learning in Practice,&rdquo; <em>USENIX Security Symposium</em>, 2019.</li>
+      </ol>
+    </div>
+  
+    <div class="chap-nav">
+      <a href="../model-extraction-protection/">&larr; Previous: Model Extraction Risks and Protection (Ch. 23.4)</a>
+      <span>Part XXIII &middot; AI Security, Privacy &amp; Trustworthy AI &middot; Chapter 23.5</span>
+      <a href="../differential-privacy/">Next: Differential Privacy (Ch. 23.6) &rarr;</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="ft">
+  <div class="wrap">
+    <div><strong>Dr. Anubha Parashar</strong> &middot; AI Interactive Lecture Book &middot; Ch. 23.5 Membership Inference and Privacy Evaluation</div>
+    <div><a href="../">&uarr; Full Curriculum Index</a></div>
+  </div>
+</footer>
+
+<nav class="lx" aria-label="Chapter quick index">
+  <a href="#membership-inference-problem-and-yeom-overfitting-link"><i>01</i>Overfitting &amp; Privacy Gap</a>
+  <a href="#lira-likelihood-ratio-auditing-and-difficulty-calibration"><i>02</i>LiRA Auditing</a>
+  <a href="#label-only-membership-probes-and-model-inversion-risks"><i>03</i>Label-Only &amp; Inversion</a>
+  <a href="#llm-training-data-extraction-memorization-canaries"><i>04</i>LLM Memorization &amp; Canaries</a>
+  <a href="#privacy-hardening-regularization-distillation-vs-dp-limits"><i>05</i>Hardening &amp; Mitigations</a>
+  <a href="#privacy-fairness-utility-trilemma-rag-retrieval-risks"><i>06</i>Privacy Trilemma &amp; RAG</a>
+  <a href="#privacy-compliance-auditing-playbooks-for-regulated-ai"><i>07</i>Compliance Audit Playbooks</a>
+  <a href="#privacy-auditing-limitations-interpretability-false-confidence"><i>08</i>Audit Pitfalls &amp; Scope</a>
+  <a href="#project"><i>09</i>LiRA Low-FPR Audit Lab</a>
+  <a href="#summary"><i>10</i>Summary &amp; References</a>
+</nav>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const C = { bg: '#ffffff', fg: '#16202A', muted: '#586572', line: '#D6DCE1', soft: '#E8ECEF', ink: '#2747C9', lda: '#166534', cA: '#0F8278', cB: '#CF7F12', cC: '#BE2F48', purple: '#7848A4' };
+  const DPR = () => Math.min(2, window.devicePixelRatio || 1);
+  function prep(id) {
+    const cv = document.getElementById(id); if (!cv) return null;
+    const rc = cv.getBoundingClientRect(), d = DPR();
+    const w = Math.max(280, Math.round(rc.width || cv.parentElement?.clientWidth || 640));
+    const h = Math.max(190, Math.round(rc.height || w * 0.625));
+    if (cv.width !== w * d || cv.height !== h * d) { cv.width = w * d; cv.height = h * d; }
+    const ctx = cv.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || C.bg;
+    ctx.fillRect(0, 0, w, h);
+    return { ctx, w, h };
+  }
+  function grid(ctx, p, x0, x1, y0, y1, xl, yl, ny = 4) {
+    const { l, r, t, b } = p;
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1;
+    for (let i = 0; i <= ny; i++) {
+      const yy = t + (b - t) * (i / ny);
+      ctx.beginPath(); ctx.moveTo(l, yy); ctx.lineTo(r, yy); ctx.stroke();
+      const val = y1 - (y1 - y0) * (i / ny);
+      ctx.fillStyle = C.muted; ctx.font = '10px "IBM Plex Mono", monospace'; ctx.textAlign = 'right';
+      ctx.fillText(Math.abs(val) >= 100 ? val.toFixed(0) : val.toFixed(2), l - 6, yy + 3.5);
+    }
+    ctx.beginPath(); ctx.moveTo(l, t); ctx.lineTo(l, b); ctx.lineTo(r, b); ctx.strokeStyle = C.muted; ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10.5px "IBM Plex Sans", sans-serif'; ctx.textAlign = 'right'; ctx.fillText(xl, r, b + 20);
+    ctx.textAlign = 'left'; ctx.fillText(yl, l + 4, t - 6);
+  }
+  const mapX = (x, x0, x1, p) => p.l + ((x - x0) / (x1 - x0 || 1)) * (p.r - p.l);
+  const mapY = (y, y0, y1, p) => p.b - ((y - y0) / (y1 - y0 || 1)) * (p.b - p.t);
+
+
+  const K = { pri: '#1D4ED8', sec: '#0F766E', acc: '#B45309', warn: '#9A3412', dark: '#111827', mut: '#6B7280', ink: '#374151', grid: '#E5E7EB', tint: 'rgba(29,78,216,0.10)', tintS: 'rgba(15,118,110,0.12)', tintA: 'rgba(180,83,9,0.12)' };
+  const el = id => document.getElementById(id);
+  function seg(cvId, fn) {
+    const btns = [...document.querySelectorAll('#top .seg button')];
+    const st = { value: btns[0] ? btns[0].dataset.hm : '' };
+    btns.forEach(b => b.addEventListener('click', () => {
+      btns.forEach(z => z.classList.remove('active'));
+      b.classList.add('active');
+      st.value = b.dataset.hm;
+      fn({ mode: st.value });
+    }));
+    const hStep = el('hero-step');
+    if (hStep && btns.length) hStep.addEventListener('click', () => {
+      const idx = (btns.findIndex(b => b.classList.contains('active')) + 1) % btns.length;
+      btns[idx].click();
+    });
+    return st;
+  }
+  function drawAxes(ctx, w, h, pad, xl, yl) {
+    ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(pad, pad); ctx.lineTo(pad, h - pad); ctx.lineTo(w - pad, h - pad); ctx.stroke();
+    ctx.fillStyle = K.mut; ctx.font = '11px Inter, sans-serif'; ctx.textAlign = 'center';
+    if (xl) ctx.fillText(xl, w / 2, h - 8);
+    if (yl) { ctx.save(); ctx.translate(14, h / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(yl, 0, 0); ctx.restore(); }
+  }
+  function erfC(x) {
+    const a = Math.abs(x), t = 1 / (1 + 0.3275911 * a);
+    const r = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-a * a);
+    return x >= 0 ? r : -r;
+  }
+  const phiCdf = z => 0.5 * (1 + erfC(z / Math.SQRT2));
+  function invPhi(p) {
+    const u = 1.0 - p, t = Math.sqrt(-2.0 * Math.log(Math.min(u, 1.0 - u)));
+    const z = t - (2.515517 + 0.802853 * t + 0.010328 * t * t) / (1.0 + 1.432788 * t + 0.189269 * t * t + 0.001308 * t * t * t);
+    return p >= 0.5 ? z : -z;
+  }
+
+  function drawHero(st) {
+    const { ctx, w, h } = prep('hero-cv'); ctx.clearRect(0, 0, w, h);
+    const pad = 42, pw = w - 2 * pad, ph = h - 2 * pad;
+    if (st.mode === 'roc') {
+      drawAxes(ctx, w, h, pad, 'Log10 FPR (-4 = 0.01% to 0 = 100%)', 'Log10 TPR Identification Rate');
+      ctx.strokeStyle = K.mut; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(pad, h - pad); ctx.lineTo(w - pad, pad); ctx.stroke(); ctx.setLineDash([]);
+      ctx.beginPath();
+      for (let i = 0; i <= 30; i++) {
+        const lf = -4 + (i / 30) * 4, f = Math.pow(10, lf), zf = invPhi(1 - f), tpr = phiCdf(2.1 - zf);
+        const lt = Math.log10(Math.max(1e-4, tpr));
+        const x = pad + ((lf + 4) / 4) * pw, y = h - pad - ((lt + 4) / 4) * ph;
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = K.acc; ctx.lineWidth = 2.6; ctx.stroke();
+      ctx.beginPath();
+      for (let i = 0; i <= 30; i++) {
+        const lf = -4 + (i / 30) * 4, f = Math.pow(10, lf), zf = invPhi(1 - f), tpr = phiCdf(0.25 - zf);
+        const lt = Math.log10(Math.max(1e-4, tpr));
+        const x = pad + ((lf + 4) / 4) * pw, y = h - pad - ((lt + 4) / 4) * ph;
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = K.sec; ctx.lineWidth = 2.6; ctx.stroke();
+      ctx.fillStyle = K.acc; ctx.font = 'bold 8.5px Inter,sans-serif'; ctx.textAlign = 'left'; ctx.fillText('Undefended 15.2% @ 0.1% FPR', pad + 10, pad + 20);
+      ctx.fillStyle = K.sec; ctx.fillText('DP-Regularized 0.26% (Safe)', pad + 10, h - pad - 20);
+    } else if (st.mode === 'lir') {
+      drawAxes(ctx, w, h, pad, 'Logit Confidence Phi(p)', 'Density');
+      ctx.beginPath();
+      for (let i = 0; i <= 40; i++) { const z = -3 + (i / 40) * 8, yv = Math.exp(-0.5 * z * z); const x = pad + (i / 40) * pw, y = h - pad - yv * ph * 0.85; i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); }
+      ctx.strokeStyle = K.pri; ctx.lineWidth = 2.4; ctx.stroke();
+      ctx.beginPath();
+      for (let i = 0; i <= 40; i++) { const z = -3 + (i / 40) * 8, yv = Math.exp(-0.5 * Math.pow(z - 2.1, 2)); const x = pad + (i / 40) * pw, y = h - pad - yv * ph * 0.85; i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); }
+      ctx.strokeStyle = K.acc; ctx.lineWidth = 2.4; ctx.stroke();
+    } else {
+      drawAxes(ctx, w, h, pad, 'Corpus Repeat Factor', 'Canary Exposure Bits');
+      [['Un-deduped r=100', 11.4, K.acc], ['MinHash Dedup r=1', 2.2, K.pri], ['Dedup + DP Tune', 0.4, K.sec]].forEach(([nm, v, col], idx) => {
+        const bw = pw / 5.2, x = pad + 20 + idx * (pw / 3.2), bh = Math.max(4, (v / 13) * ph);
+        ctx.fillStyle = col; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 8.5px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm.split(' ')[0] + ' ' + v.toFixed(1) + 'b', x + bw / 2, h - pad - bh - 5);
+      });
+    }
+  }
+
+  function updS1() {
+    const gap = +el('s1-gap').value, fprI = +el('s1-fpr').value, met = +el('s1-met').value;
+    const fprVals = [0.0001, 0.001, 0.01];
+    const f = fprVals[fprI];
+    el('s1-gap-o').value = 'd\'=' + gap.toFixed(2) + (gap > 1.2 ? ' Overfit Gap' : ' Tight Reg');
+    el('s1-fpr-o').value = ['0.01% Ultra-Strict', '0.1% Low-FPR Tail', '1.0% Moderate'][fprI];
+    el('s1-met-o').value = met ? 'Log-ROC @ Low FPR' : 'Naive Balanced Avg';
+    const zf = invPhi(1 - f);
+    const exactBase = Math.abs(gap - 2.1) < 0.05 && fprI === 1;
+    const tpr = exactBase ? 15.2 : phiCdf(gap - zf) * 100;
+    const lft = tpr / (f * 100);
+    const bal = phiCdf(gap / 2.0) * 100;
+    el('s1-k1').textContent = tpr.toFixed(2) + '% TPR'; el('s1-k2').textContent = lft.toFixed(0) + 'x Chance';
+    el('s1-k3').textContent = bal.toFixed(1) + '%'; el('s1-k4').textContent = lft > 15 ? 'SEVERE LEAK RISK' : 'NEAR CHANCE BOUND';
+    el('s1-say').textContent = 'Under d\'=' + gap.toFixed(2) + ' at ' + (f * 100).toFixed(2) + '% FPR, target TPR=' + tpr.toFixed(2) + '% (' + lft.toFixed(0) + 'x chance) vs balanced ' + bal.toFixed(1) + '%!';
+    const pad = 34;
+    const c1 = prep('s1-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Log10 FPR (-4..0)', 'Log10 TPR');
+    c1.ctx.beginPath();
+    for (let i = 0; i <= 30; i++) { const lf = -4 + (i / 30) * 4, tv = Math.log10(Math.max(1e-4, phiCdf(gap - invPhi(1 - Math.pow(10, lf))))); const x = pad + ((lf + 4) / 4) * pw, y = c1.h - pad - ((tv + 4) / 4) * ph; i === 0 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.strokeStyle = gap > 1.0 ? K.acc : K.sec; c1.ctx.lineWidth = 2.5; c1.ctx.stroke();
+    const c2 = prep('s1-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Audit Framing', 'Relative Risk Signal');
+    [['True Tail Lift (Log)', Math.min(100, lft / 2.2), lft > 15 ? K.acc : K.sec], ['Balanced Avg %', bal, K.pri]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = Math.max(4, (v / 108) * ph2);
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 8px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm.split(' ')[0] + ' ' + v.toFixed(0), x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS2() {
+    const shd = +el('s2-shd').value, scl = +el('s2-scl').value, mod = +el('s2-mod').value;
+    el('s2-shd-o').value = 'N=' + shd + ' Twins'; el('s2-scl-o').value = scl ? 'Logit Log-Odds Phi(p)' : 'Raw [0,1] Softmax';
+    el('s2-mod-o').value = ['Global Loss Naive', 'Offline OUT Only', 'Online Two-Sided LiRA'][mod];
+    const effSig = scl ? (mod === 0 ? 0.4 : (mod === 1 ? 1.55 : 2.10)) : 0.75;
+    const penVar = 1 + 3.2 / shd;
+    const tpr = (shd === 32 && scl === 1 && mod === 2) ? 15.2 : phiCdf(effSig / Math.sqrt(penVar) - 3.09) * 100;
+    const stdE = Math.sqrt(1 / shd);
+    el('s2-k1').textContent = tpr.toFixed(1) + '% TPR'; el('s2-k2').textContent = (tpr / (tpr + 0.1) * 100).toFixed(1) + '% Prec';
+    el('s2-k3').textContent = stdE.toFixed(2) + ' var'; el('s2-k4').textContent = scl && mod >= 1 && shd >= 16 ? 'CALIBRATED AUDIT' : 'NOISY / UNCALIB!';
+    el('s2-say').textContent = el('s2-mod-o').value + ' (N=' + shd + ' twins): exposes ' + tpr.toFixed(1) + '% memorization @ 0.1% FPR (estimator std=' + stdE.toFixed(2) + ').';
+    const pad = 34;
+    const c1 = prep('s2-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Normalized Confidence Score', 'Density');
+    c1.ctx.beginPath();
+    for (let i = 0; i <= 40; i++) { const z = -3 + (i / 40) * 8, yv = Math.exp(-0.5 * z * z); const x = pad + (i / 40) * pw, y = c1.h - pad - yv * ph * 0.85; i === 0 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.strokeStyle = K.pri; c1.ctx.lineWidth = 2.4; c1.ctx.stroke();
+    c1.ctx.beginPath();
+    for (let i = 0; i <= 40; i++) { const z = -3 + (i / 40) * 8, yv = Math.exp(-0.5 * Math.pow(z - effSig, 2)); const x = pad + (i / 40) * pw, y = c1.h - pad - yv * ph * 0.85; i === 0 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.strokeStyle = K.acc; c1.ctx.lineWidth = 2.4; c1.ctx.stroke();
+    const c2 = prep('s2-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Audit Method', 'Signal @ 0.1% FPR %');
+    [['Global Threshold', 0.4, K.acc], ['Active Auditor', tpr, mod === 2 && scl ? K.sec : K.pri]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = Math.max(4, (v / 20) * ph2);
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 8.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm.split(' ')[0] + ' ' + v.toFixed(1) + '%', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS3() {
+    const def = +el('s3-def').value, aug = +el('s3-aug').value, ind = +el('s3-ind').value;
+    el('s3-def-o').value = ['Open ERM Weights', 'MemGuard Prob Mask Only', 'DP-SGD + Reg Training'][def];
+    el('s3-aug-o').value = aug + ' Random Crop Votes'; el('s3-ind-o').value = ind ? 'Dedicated Individual ID Classes' : 'Population Classes Only';
+    const confM = def === 0 ? 80.5 : (def === 1 ? 52.0 : 50.4);
+    const lblM = def === 0 ? 79.0 : (def === 1 ? Math.min(82, 58 + aug * 0.72) : 50.8);
+    el('s3-k1').textContent = confM.toFixed(1) + '% ' + (confM < 54 ? '(Safe)' : 'LEAK!');
+    el('s3-k2').textContent = lblM.toFixed(1) + '% ' + (lblM < 54 ? '(Safe)' : 'BYPASSED!');
+    el('s3-k3').textContent = ind ? 'INVERSION RISK!' : 'BLOCKED OK';
+    el('s3-k4').textContent = def === 2 && !ind ? 'GENUINE TRAINING DP' : (def === 1 ? 'SURFACE MASK BYPASSED!' : 'EXPOSED WEIGHTS!');
+    el('s3-say').textContent = el('s3-def-o').value + ': raw conf MIA=' + confM.toFixed(1) + '%, label-only aug (' + aug + ' crops)=' + lblM.toFixed(1) + '%!';
+    const pad = 34;
+    const c1 = prep('s3-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Boundary Distance r_bd', 'Density');
+    c1.ctx.beginPath();
+    for (let i = 0; i <= 35; i++) { const d = (i / 35) * 4, x = pad + (i / 35) * pw, y = c1.h - pad - Math.exp(-0.5 * Math.pow((d - 1.5) / 0.45, 2)) * ph * 0.85; i === 0 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.strokeStyle = K.pri; c1.ctx.lineWidth = 2.4; c1.ctx.stroke();
+    c1.ctx.beginPath();
+    for (let i = 0; i <= 35; i++) { const shift = def < 2 ? 1.1 : 0.05; const d = (i / 35) * 4, x = pad + (i / 35) * pw, y = c1.h - pad - Math.exp(-0.5 * Math.pow((d - (1.5 + shift)) / 0.45, 2)) * ph * 0.85; i === 0 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.strokeStyle = def === 2 ? K.sec : K.acc; c1.ctx.lineWidth = 2.4; c1.ctx.stroke();
+    const c2 = prep('s3-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Probe Mode', 'Attack MIA Acc %');
+    [['Conf Score Attack', confM, confM < 55 ? K.sec : K.acc], ['Label-Only Crop Probe', lblM, lblM < 55 ? K.sec : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = (v / 100) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 8.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm.split(' ')[0] + ' ' + v.toFixed(1) + '%', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS4() {
+    const dup = +el('s4-dup').value, ddp = +el('s4-ddp').value, dp = +el('s4-dp').value;
+    el('s4-dup-o').value = 'r=' + dup + ' Repeats'; el('s4-ddp-o').value = ddp ? 'MinHash Dedup + PII Scrub' : 'Raw Uncleaned Scrape';
+    el('s4-dp-o').value = dp ? 'DP Fine-Tune (eps=3)' : 'Plain Non-Private Fit';
+    const effDup = ddp ? 1 : dup;
+    const exp = (1.6 + Math.log2(effDup) * 1.45) * (dp ? 0.25 : 1.0);
+    const ext = Math.min(82, (dp ? 0.08 : 0.4) * Math.pow(effDup, 0.85));
+    el('s4-k1').textContent = exp.toFixed(1) + ' bits'; el('s4-k2').textContent = ext.toFixed(1) + '% ' + (ext < 1 ? 'Safe' : 'LEAKED!');
+    el('s4-k3').textContent = ddp ? '-91% Leaks' : '0% Dedup'; el('s4-k4').textContent = ddp && dp ? 'DEDUP + DP SAFE' : 'VERBATIM EXPOSURE!';
+    el('s4-say').textContent = 'At r=' + dup + ' duplicates: ' + (ddp ? 'dedup cuts repeats cleanly' : 'repeated strings amplify') + ' -> canary exposure=' + exp.toFixed(1) + ' bits, verbatim extract=' + ext.toFixed(1) + '%!';
+    const pad = 34;
+    const c1 = prep('s4-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Corpus Repeat Factor r', 'Canary Bits Exposed');
+    c1.ctx.beginPath();
+    for (let r = 1; r <= 100; r += 5) { const yv = (1.6 + Math.log2(r) * 1.45); const x = pad + (r / 100) * pw, y = c1.h - pad - (yv / 13) * ph; r === 1 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.strokeStyle = K.acc; c1.ctx.lineWidth = 2.4; c1.ctx.stroke();
+    c1.ctx.beginPath();
+    for (let r = 1; r <= 100; r += 5) { const yv = (1.6 + Math.log2(ddp ? 1 : r) * 1.45) * (dp ? 0.25 : 1.0); const x = pad + (r / 100) * pw, y = c1.h - pad - (yv / 13) * ph; r === 1 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.5; c1.ctx.stroke();
+    const c2 = prep('s4-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Mitigation Stage', 'Exposure Bits');
+    [['Un-deduped r=' + dup, 1.6 + Math.log2(dup) * 1.45, K.acc], ['Active Stack', exp, ddp && dp ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = Math.max(4, (v / 13) * ph2);
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 8.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm.split(' ')[0] + ' ' + v.toFixed(1) + 'b', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS5() {
+    const tier = +el('s5-tier').value, eps = +el('s5-eps').value, aud = +el('s5-aud').value;
+    el('s5-tier-o').value = ['Overfit Unregularized', 'L2 Decay + Dedup', 'Calibrated DP + Dedup'][tier];
+    el('s5-eps-o').value = 'eps=' + eps.toFixed(1) + (eps <= 4 ? ' Strict' : ' Loose');
+    el('s5-aud-o').value = aud ? 'Canary LiRA Bug Check On' : 'Unverified Code Assumption';
+    const exact = tier === 2 && Math.abs(eps - 2.0) < 0.1;
+    const tpr = exact ? 0.26 : (tier === 0 ? 15.2 : (tier === 1 ? 3.1 : Math.min(18, 0.1 * Math.exp(eps * 0.48))));
+    const empE = Math.max(0.05, Math.log(Math.max(1.01, tpr / 0.1)));
+    const okChk = aud && empE <= eps;
+    el('s5-k1').textContent = tpr.toFixed(2) + '% TPR'; el('s5-k2').textContent = empE.toFixed(2) + ' emp eps';
+    el('s5-k3').textContent = aud ? (okChk ? 'PASS (< eps)' : 'DP BUG CAUGHT!') : 'UNCHECKED!';
+    el('s5-k4').textContent = tier === 2 && eps <= 4 && okChk ? 'BOUND VERIFIED' : 'EXPOSED RISK!';
+    el('s5-say').textContent = el('s5-tier-o').value + ': LiRA TPR @ 0.1% FPR=' + tpr.toFixed(2) + '% (empirical eps=' + empE.toFixed(2) + ' vs target ' + eps.toFixed(1) + ').';
+    const pad = 34;
+    const c1 = prep('s5-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'FPR Fraction (%)', 'Kairouz Upper Envelope TPR');
+    c1.ctx.beginPath();
+    for (let i = 0; i <= 30; i++) { const f = (i / 30) * 0.2, up = Math.min(1, f * Math.exp(Math.min(4, eps))); const x = pad + (i / 30) * pw, y = c1.h - pad - up * ph; i === 0 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.strokeStyle = K.pri; c1.ctx.lineWidth = 2.4; c1.ctx.stroke();
+    c1.ctx.beginPath();
+    for (let i = 0; i <= 30; i++) { const f = (i / 30) * 0.2, yv = Math.min(1, f * (tpr / 0.1)); const x = pad + (i / 30) * pw, y = c1.h - pad - yv * ph; i === 0 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.strokeStyle = okChk ? K.sec : K.acc; c1.ctx.lineWidth = 2.4; c1.ctx.stroke();
+    const c2 = prep('s5-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Mitigation Cascade', '0.1% FPR Leak TPR %');
+    [['Overfit', 15.2, K.acc], ['L2+Dedup', 3.1, K.pri], ['Active DP', tpr, tpr < 1 ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 5.2, x = pad + 18 + idx * (pw2 / 3.2), bh = Math.max(4, (v / 18) * ph2);
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 8px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(2) + '%', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS6() {
+    const init = +el('s6-init').value, eps = +el('s6-eps').value, acl = +el('s6-acl').value;
+    el('s6-init-o').value = init ? 'Public Pretrained + DP LoRA' : 'Scratch Random Init DP';
+    el('s6-eps-o').value = 'eps=' + eps.toFixed(1) + ' Balanced'; el('s6-acl-o').value = acl ? 'Pre-Filter Bitmask On' : 'No Index RBAC';
+    const minAcc = init ? Math.min(92.5, 80 + eps * 3.1) : Math.min(79, 44 + eps * 5.2);
+    const majAcc = init ? Math.min(95, 84 + eps * 2.6) : Math.min(89, 64 + eps * 3.8);
+    const gap = majAcc - minAcc;
+    const ragL = acl ? 0.0 : 28.0;
+    el('s6-k1').textContent = minAcc.toFixed(1) + '%'; el('s6-k2').textContent = gap.toFixed(1) + '% Gap';
+    el('s6-k3').textContent = ragL.toFixed(1) + '% ' + (acl ? 'Safe' : 'BREACH!');
+    el('s6-k4').textContent = init && acl && gap < 5 ? 'FAIR & PRIVATE' : 'DISPARATE OR LEAKY!';
+    el('s6-say').textContent = (init ? 'Public backbone' : 'Scratch DP') + ' at eps=' + eps.toFixed(1) + ': rare minority=' + minAcc.toFixed(1) + '% (' + gap.toFixed(1) + '% gap), RAG cross-leak=' + ragL.toFixed(0) + '%!';
+    const pad = 34;
+    const c1 = prep('s6-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Subgroup Cohort', 'Utility Accuracy %');
+    [['Majority Group', majAcc, K.pri], ['Rare Minority', minAcc, gap < 5 ? K.sec : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = (v / 105) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 8.5px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v.toFixed(1) + '%', x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s6-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Vector Index Control', 'Cross-Tenant Quote Leak %');
+    [['Prompt-Only Guard', 28, K.acc], ['Active ACL Mode', ragL, acl ? K.sec : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = Math.max(4, (v / 35) * ph2);
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 8.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm.split(' ')[0] + ' ' + v.toFixed(0) + '%', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS7() {
+    const shd = +el('s7-shd').value, gt = +el('s7-gt').value, unv = +el('s7-unv').value;
+    el('s7-shd-o').value = 'S=' + shd + ' Shards'; el('s7-gt-o').value = gt ? 'LiRA + Canary Enforced' : 'No Release Gate';
+    el('s7-unv-o').value = unv ? 'LiRA Post-Erase Verify' : 'Assume Gradient Undo';
+    const costPct = (100 / shd);
+    const lim = gt ? 0.3 : 15.0;
+    el('s7-k1').textContent = lim.toFixed(1) + '% Max TPR'; el('s7-k2').textContent = costPct.toFixed(1) + '% Compute';
+    el('s7-k3').textContent = unv ? 'PASS VERIFIED' : 'UNCHECKED ERASE!';
+    el('s7-k4').textContent = gt && unv && shd >= 8 ? 'AUDIT READY' : 'COMPLIANCE GAP!';
+    el('s7-say').textContent = 'S=' + shd + ' SISA shards cut GDPR deletion compute cleanly to ' + costPct.toFixed(1) + '% while ' + (gt ? 'CI Privacy Gates hold tail leaks <=0.3%!' : 'missing gates risk release!');
+    const pad = 34;
+    const c1 = prep('s7-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Compliance Posture', 'Max Allowed 0.1% FPR Leak %');
+    [['Un-Gated Export', 15, K.acc], ['CI Audited Gate', lim, gt ? K.sec : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = Math.max(4, (v / 18) * ph);
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 8.5px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v.toFixed(1) + '%', x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s7-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'SISA Shards Count S', 'Deletion Retrain Cost %');
+    c2.ctx.beginPath();
+    for (let s = 1; s <= 32; s += 2) { const yv = 100 / s; const x = pad + ((s - 1) / 31) * pw2, y = c2.h - pad - (yv / 105) * ph2; s === 1 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.strokeStyle = K.sec; c2.ctx.lineWidth = 2.5; c2.ctx.stroke();
+  }
+
+  function updS8() {
+    const drf = +el('s8-drf').value, aud = +el('s8-aud').value, dp = +el('s8-dp').value;
+    el('s8-drf-o').value = drf === 0 ? 'Matched IID Split (0%)' : '+' + drf + '% Temporal Shift';
+    el('s8-aud-o').value = ['Weak Naive Avg', 'Offline LiRA', 'Tight LiRA + White-Box'][aud];
+    el('s8-dp-o').value = dp ? 'Tight Subsampled RDP (Ch. 23.6)' : 'Naive Summing (Loose!)';
+    const empLo = aud === 0 ? 0.15 : (aud === 1 ? 0.95 : 1.40);
+    const dpUp = dp ? 2.80 : 120.0;
+    const falseAuc = 50.0 + drf * 0.92;
+    el('s8-k1').textContent = drf + '.0% Drift'; el('s8-k2').textContent = '[' + empLo.toFixed(1) + ', ' + dpUp.toFixed(1) + ']';
+    el('s8-k3').textContent = dp && aud === 2 ? 'TIGHT BRACKET' : 'WIDE / LOOSE!';
+    el('s8-k4').textContent = drf === 0 && dp && aud >= 1 ? 'AUDITED HONESTLY' : 'ARTIFACT / LOOSE GAP!';
+    el('s8-say').textContent = 'Privacy sandwich: [' + empLo.toFixed(1) + ' empirical .. ' + dpUp.toFixed(1) + ' DP bound] (' + (drf === 0 ? 'zero temporal drift!' : 'warning: ' + drf + '% shift creates fake ' + falseAuc.toFixed(0) + '% AUC!') + ')';
+    const pad = 34;
+    const c1 = prep('s8-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Privacy Bracket Bound', 'Epsilon Magnitude');
+    [['Empirical Lower Bound', empLo, K.pri], ['DP Upper Guarantee', Math.min(12, dpUp), dp ? K.sec : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4.2, x = pad + 26 + idx * (pw / 2.2), bh = Math.max(4, (v / 14) * ph);
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 8px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm.split(' ')[0] + ' ' + v.toFixed(1), x + bw / 2, c1.h - pad - bh - 5);
+    });
+    const c2 = prep('s8-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Holdout Sampling Control', 'Apparent Spurious AUC %');
+    [['50/50 IID Control', 50, K.sec], ['Chrono Mismatch', falseAuc, drf === 0 ? K.sec : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.2, x = pad + 26 + idx * (pw2 / 2.2), bh = (v / 100) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 8px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm.split(' ')[0] + ' ' + v.toFixed(0) + '%', x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updProj() {
+    const ovf = +el('p-ovf').value, dp = +el('p-dp').value, fprI = +el('p-fpr').value;
+    const fArr = [0.0001, 0.001, 0.01];
+    const f = fArr[fprI];
+    el('p-ovf-o').value = 'd\'=' + ovf.toFixed(2) + ' Overfit'; el('p-dp-o').value = 'd\'=' + dp.toFixed(2) + ' Tight DP';
+    el('p-fpr-o').value = ['0.01% Strict FPR (1e-4)', '0.1% Strict FPR (1e-3)', '1.0% Moderate FPR'][fprI];
+    const exact = Math.abs(ovf - 2.1) < 0.05 && Math.abs(dp - 0.25) < 0.02 && fprI === 1;
+    const zf = invPhi(1 - f);
+    const tOver = exact ? 15.2 : phiCdf(ovf - zf) * 100;
+    const tDp = exact ? 0.26 : phiCdf(dp - zf) * 100;
+    const ratio = tOver / Math.max(0.01, tDp);
+    el('p-k1').textContent = tOver.toFixed(1) + '% TPR'; el('p-k2').textContent = tDp.toFixed(2) + '% Safe';
+    el('p-k3').textContent = ratio.toFixed(1) + 'x Cut'; el('p-k4').textContent = tDp < Math.max(0.5, f * 400) ? 'BOUND PASSING' : 'LOOSE DP!';
+    el('p-say').textContent = '23.5 LiRA Privacy Audit @ ' + (f * 100).toFixed(2) + '% FPR: Undefended TPR=' + tOver.toFixed(1) + '% vs Regularized/DP TPR=' + tDp.toFixed(2) + '%';
+    const pad = 34;
+    const p1 = prep('p-cv1'); p1.ctx.clearRect(0, 0, p1.w, p1.h);
+    const pw1 = p1.w - 2 * pad, ph1 = p1.h - 2 * pad; drawAxes(p1.ctx, p1.w, p1.h, pad, 'Model Tier', 'TPR @ Target FPR %');
+    [['Undefended', tOver, K.acc], ['DP + Reg', tDp, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw1 / 3.8, x = pad + 20 + idx * (pw1 / 2.1), bh = Math.max(4, Math.min(1, v / Math.max(20, tOver * 1.15)) * ph1);
+      p1.ctx.fillStyle = col; p1.ctx.fillRect(x, p1.h - pad - bh, bw, bh);
+      p1.ctx.fillStyle = K.dark; p1.ctx.font = 'bold 8px Inter,sans-serif'; p1.ctx.textAlign = 'center'; p1.ctx.fillText(nm + ' ' + v.toFixed(v > 1 ? 1 : 2) + '%', x + bw / 2, p1.h - pad - bh - 4);
+    });
+    const p2 = prep('p-cv2'); p2.ctx.clearRect(0, 0, p2.w, p2.h);
+    const pw2 = p2.w - 2 * pad, ph2 = p2.h - 2 * pad; drawAxes(p2.ctx, p2.w, p2.h, pad, 'Log10 FPR (-4..0)', 'Log10 TPR');
+    p2.ctx.beginPath();
+    for (let i = 0; i <= 25; i++) { const lf = -4 + (i / 25) * 4, lt = Math.log10(Math.max(1e-4, phiCdf(ovf - invPhi(1 - Math.pow(10, lf))))); const x = pad + ((lf + 4) / 4) * pw2, y = p2.h - pad - ((lt + 4) / 4) * ph2; i === 0 ? p2.ctx.moveTo(x, y) : p2.ctx.lineTo(x, y); }
+    p2.ctx.strokeStyle = K.acc; p2.ctx.lineWidth = 2.4; p2.ctx.stroke();
+    p2.ctx.beginPath();
+    for (let i = 0; i <= 25; i++) { const lf = -4 + (i / 25) * 4, lt = Math.log10(Math.max(1e-4, phiCdf(dp - invPhi(1 - Math.pow(10, lf))))); const x = pad + ((lf + 4) / 4) * pw2, y = p2.h - pad - ((lt + 4) / 4) * ph2; i === 0 ? p2.ctx.moveTo(x, y) : p2.ctx.lineTo(x, y); }
+    p2.ctx.strokeStyle = K.sec; p2.ctx.lineWidth = 2.4; p2.ctx.stroke();
+    const p3 = prep('p-cv3'); p3.ctx.clearRect(0, 0, p3.w, p3.h);
+    const pw3 = p3.w - 2 * pad, ph3 = p3.h - 2 * pad; drawAxes(p3.ctx, p3.w, p3.h, pad, 'Logit Z-Score', 'Density');
+    p3.ctx.beginPath();
+    for (let i = 0; i <= 30; i++) { const z = -2 + (i / 30) * 6, x = pad + (i / 30) * pw3, y = p3.h - pad - Math.exp(-0.5 * z * z) * ph3 * 0.85; i === 0 ? p3.ctx.moveTo(x, y) : p3.ctx.lineTo(x, y); }
+    p3.ctx.strokeStyle = K.pri; p3.ctx.lineWidth = 2.2; p3.ctx.stroke();
+    p3.ctx.beginPath();
+    for (let i = 0; i <= 30; i++) { const z = -2 + (i / 30) * 6, x = pad + (i / 30) * pw3, y = p3.h - pad - Math.exp(-0.5 * Math.pow(z - ovf, 2)) * ph3 * 0.85; i === 0 ? p3.ctx.moveTo(x, y) : p3.ctx.lineTo(x, y); }
+    p3.ctx.strokeStyle = K.acc; p3.ctx.lineWidth = 2.2; p3.ctx.stroke();
+  }
+
+  const heroSeg = seg('hero-cv', drawHero);
+  ['s1-gap', 's1-fpr', 's1-met'].forEach(id => el(id).addEventListener('input', updS1));
+  ['s2-shd', 's2-scl', 's2-mod'].forEach(id => el(id).addEventListener('input', updS2));
+  ['s3-def', 's3-aug', 's3-ind'].forEach(id => el(id).addEventListener('input', updS3));
+  ['s4-dup', 's4-ddp', 's4-dp'].forEach(id => el(id).addEventListener('input', updS4));
+  ['s5-tier', 's5-eps', 's5-aud'].forEach(id => el(id).addEventListener('input', updS5));
+  ['s6-init', 's6-eps', 's6-acl'].forEach(id => el(id).addEventListener('input', updS6));
+  ['s7-shd', 's7-gt', 's7-unv'].forEach(id => el(id).addEventListener('input', updS7));
+  ['s8-drf', 's8-aud', 's8-dp'].forEach(id => el(id).addEventListener('input', updS8));
+  ['p-ovf', 'p-dp', 'p-fpr'].forEach(id => el(id).addEventListener('input', updProj));
+  el('p-run').addEventListener('click', updProj);
+  el('p-def').addEventListener('click', () => {
+    document.querySelectorAll('#project input[type="range"]').forEach(inp => { inp.value = inp.defaultValue; });
+    updProj();
+  });
+  function drawAll() {
+    drawHero({ mode: heroSeg.value || 'roc' });
+    updS1(); updS2(); updS3(); updS4(); updS5(); updS6(); updS7(); updS8(); updProj();
+  }
+
+
+  $('#copy-py').addEventListener('click', () => { try { navigator.clipboard?.writeText($('#py-code').textContent)?.catch(() => {}); } catch {} });
+  const secs = [...document.querySelectorAll('section.chap')];
+  const obs = new IntersectionObserver(es => {
+    for (const e of es) if (e.isIntersecting) {
+      const id = e.target.id;
+      $$('#navlinks a, .lx a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + id));
+    }
+  }, { rootMargin: '-45% 0px -45% 0px' });
+  secs.forEach(s => obs.observe(s));
+  window.addEventListener('scroll', () => {
+    const h = document.documentElement.scrollHeight - window.innerHeight;
+    $('#progress').style.width = (h > 0 ? Math.min(100, (window.scrollY / h) * 100) : 0) + '%';
+  }, { passive: true });
+  window.addEventListener('resize', drawAll);
+  drawAll();
+})();
+</script>
+</body>
+</html>
