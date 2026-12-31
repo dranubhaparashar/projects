@@ -8,6 +8,11 @@ declare global {
 			count: (event: { path: string; title?: string; event?: boolean }) => void;
 		};
 		__portfolioAnalyticsBound?: boolean;
+		__accentObserverBound?: boolean;
+		__projectCardDetailBound?: boolean;
+		__pagefindLoadedBound?: boolean;
+		__pswpSwupBound?: boolean;
+		__tagTogglesBound?: boolean;
 		pagefind: {
 			search: (query: string) => Promise<{
 				results: Array<{
