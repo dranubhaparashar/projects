@@ -390,12 +390,12 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 | 23.4 | Model Extraction Risks and Protection | model-extraction-protection | done | `150KB, 8585w, 20cv, 26eq, 17how` | OK | desktop+mobile clean | indexed (branch) |
 | 23.5 | Membership Inference and Privacy Evaluation | membership-inference-privacy | done | `151KB, 8631w, 20cv, 26eq, 17how` | OK | desktop+mobile clean | indexed (branch) |
 | 23.6 | Differential Privacy | differential-privacy | done | `149KB, 8758w, 20cv, 26eq, 17how` | OK | desktop+mobile clean | indexed (branch) |
-| 23.7 | Privacy-Preserving Machine Learning | privacy-preserving-ml | pending | pending | pending | pending | planned |
-| 23.8 | Secure Federated Learning | secure-federated-learning | pending | pending | pending | pending | planned |
-| 23.9 | AI Supply-Chain Security | ai-supply-chain-security | pending | pending | pending | pending | planned |
-| 23.10 | LLM Application Security | llm-application-security | pending | pending | pending | pending | planned |
-| 23.11 | Fairness and Responsible AI Auditing | fairness-responsible-ai-auditing | pending | pending | pending | pending | planned |
-| 23.12 | Robustness Verification and Testing | robustness-verification-testing | pending | pending | pending | pending | planned |
+| 23.7 | Privacy-Preserving Machine Learning | privacy-preserving-ml | done | `149KB, 9243w, 20cv, 24eq, 17how` | OK | desktop+mobile clean | indexed (branch) |
+| 23.8 | Secure Federated Learning | secure-federated-learning | done | `146KB, 8841w, 20cv, 24eq, 17how` | OK | desktop+mobile clean | indexed (branch) |
+| 23.9 | AI Supply-Chain Security | ai-supply-chain-security | done | `145KB, 8534w, 20cv, 24eq, 17how` | OK | desktop+mobile clean | indexed (branch) |
+| 23.10 | LLM Application Security | llm-application-security | done | `146KB, 8531w, 20cv, 24eq, 17how` | OK | desktop+mobile clean | indexed (branch) |
+| 23.11 | Fairness and Responsible AI Auditing | fairness-responsible-ai-auditing | done | `145KB, 8585w, 20cv, 24eq, 17how` | OK | desktop+mobile clean | indexed (branch) |
+| 23.12 | Robustness Verification and Testing | robustness-verification-testing | done | `148KB, 8905w, 20cv, 24eq, 17how` | OK | desktop+mobile clean | indexed (branch) |
 
 ### Part 24: AI for Science & Engineering (12 chapters)
 
