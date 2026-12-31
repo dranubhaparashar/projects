@@ -1,0 +1,1352 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Integer-only neural inference and hardware-aware quantisation: symmetric vs asymmetric affine scale/zero-point mapping, Jacob et al. dyadic fixed-point integer multipliers (M0 * 2^-n), Straight-Through Estimator (STE) QAT and LSQ learnable step-size gradients, per-channel weights vs per-token activations, LLM activation outlier mitigation via SmoothQuant, AWQ, GPTQ &amp; QuaRot rotations, and verified dyadic/SmoothQuant NumPy proofs.">
+<style>html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>Hardware-Aware Quantisation</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+<style>
+:root {
+  --bg: #F3F5F6; --surface: #FFFFFF; --ink: #16202A; --muted: #586572; --line: #D6DCE1; --soft: #E8ECEF;
+  --lda: #2747C9; --qda: #BE2F48; --cA: #0F8278; --cB: #CF7F12; --cC: #7848A4; --lx: #2747C9; --bad: #BE2F48;
+  --f-display: "STIX Two Text", Cambria, Georgia, "Times New Roman", serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+    --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+  --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 64px; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) var(--bg); }
+::-webkit-scrollbar { width: 12px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border-radius: 999px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+#progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cA), var(--lda)); z-index: 40; pointer-events: none; border-radius: 0 2px 2px 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.prose { max-width: 68ch; }
+.prose > * + * { margin-top: 0.9em; }
+p { margin: 0; }
+a { color: var(--lda); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--lda); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; line-height: 1.12; }
+h2 { font-size: clamp(1.85rem, 4vw, 2.7rem); }
+h3 { font-size: 1.32rem; margin-top: 2.2em; }
+em.term { font-family: var(--f-display); font-style: italic; font-size: 1.08em; }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.back { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.back:hover { color: var(--ink); background: var(--soft); }
+.brand { font-family: var(--f-display); font-weight: 600; font-size: 1.15rem; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.brand span { color: var(--muted); font-weight: 400; }
+.navlinks { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; }
+.navlinks::-webkit-scrollbar { display: none; }
+.navlinks a { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border-radius: 999px; }
+.navlinks a:hover { color: var(--ink); background: var(--soft); }
+.navlinks a.on { color: var(--ink); background: var(--soft); font-weight: 500; }
+.hero { padding-block: 56px 40px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 48px; align-items: center; }
+.hero-grid > * { min-width: 0; }
+.kicker { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.prereq-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.prereq-bar a { font-family: var(--f-mono); font-size: 0.76rem; text-decoration: none; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.prereq-bar a:hover { border-color: var(--lda); color: var(--ink); }
+.hero h1 { font-size: clamp(2.4rem, 5.8vw, 4.15rem); line-height: 1.02; margin-top: 14px; letter-spacing: -0.02em; }
+.hero .sub { font-family: var(--f-display); font-style: italic; font-size: 1.32rem; color: var(--muted); margin-top: 10px; }
+.hero .lead { margin-top: 20px; font-size: 1.1rem; max-width: 52ch; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 28px; border-top: 1px solid var(--line); }
+.facts div { padding: 12px 14px 0 0; }
+.facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+.facts dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 4px 0 0; font-size: 0.94rem; line-height: 1.4; }
+figure { margin: 0; }
+.plot { position: relative; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plot canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.plot.herofig { aspect-ratio: 1.45 / 1; cursor: pointer; }
+.plot.ar-16x10 { aspect-ratio: 16 / 10; }
+.plot.ar-4x3 { aspect-ratio: 4 / 3; }
+figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; line-height: 1.5; max-width: 72ch; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.seg button.active, .seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 500; }
+section.chap { padding-block: 72px; border-top: 1px solid var(--line); }
+.tag { display: inline-flex; align-items: center; gap: 8px; font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; margin-bottom: 14px; color: var(--muted); }
+.tag::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
+.chap > .wrap > h2 + .prose { margin-top: 18px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.two > * { min-width: 0; }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.three > * { min-width: 0; }
+.eq { margin-top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px 14px; max-width: 780px; }
+.eq .m { overflow-x: auto; overflow-y: hidden; font-size: 1.04rem; }
+.eq .read { font-size: 0.9rem; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq .read b { color: var(--ink); font-weight: 600; }
+.eq-say { font-size: 0.92rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq-say b { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cC); font-weight: 700; margin-right: 6px; }
+.eq-say em { font-family: var(--f-display); font-size: 1.04em; }
+mjx-container[display="true"] { margin: 0.5em 0 !important; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+mjx-container:not([display="true"]) { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+mjx-container { color: var(--ink); }
+.tip { border-bottom: 1.5px dotted color-mix(in srgb, var(--lda) 65%, transparent); cursor: help; position: relative; outline: none; border-radius: 2px; }
+.tip:hover, .tip:focus { background: color-mix(in srgb, var(--lda) 10%, transparent); }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 9px); background: var(--ink); color: var(--bg); padding: 9px 12px; border-radius: 7px; font-size: 0.8rem; font-family: var(--f-mono); line-height: 1.55; font-weight: 400; white-space: pre-line; width: max-content; max-width: min(78vw, 360px); z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.22); pointer-events: none; }
+.ctrl { display: grid; gap: 4px; }
+.ctrl .top { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); gap: 8px; }
+.ctrl .top output { font-family: var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
+.btn { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 13px; border-radius: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 24px; margin-top: 24px; }
+.lab > * { min-width: 0; }
+.panel { display: grid; gap: 18px; align-content: start; }
+.panel > * { min-width: 0; }
+.panel .grp { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.panel .grp > * { min-width: 0; }
+.panel .grp:last-child { border-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; max-width: 100%; }
+table.hand td, table.hand th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-size: 1.12rem; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.stat .k { font-size: 0.74rem; color: var(--muted); letter-spacing: 0.04em; }
+details.how { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 820px; }
+details.how summary { cursor: pointer; padding: 10px 14px 10px 36px; font-weight: 500; font-size: 0.93rem; list-style: none; display: block; position: relative; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how summary::before { content: "+"; font-family: var(--f-mono); color: var(--cC); width: 12px; position: absolute; left: 14px; top: 10px; }
+details.how[open] summary::before { content: "\2212"; }
+details.how > div { padding: 0 16px 14px 36px; font-size: 0.93rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; line-height: 1.6; }
+.code-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; max-width: 860px; flex-wrap: wrap; }
+.code-top span { font-size: 0.82rem; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 14px 0 0; max-width: 860px; max-height: 520px; }
+.refs { font-size: 0.92rem; padding-left: 1.2em; max-width: 820px; }
+.refs li + li { margin-top: 6px; }
+.chap-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 0.9rem; }
+footer.ft { padding-block: 32px 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+footer.ft .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.lx { padding-block: 22px 26px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px; max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.lx a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.88rem; line-height: 1.3; transition: border-color .15s ease, background .15s ease; }
+.lx a:hover, .lx a:focus-visible { border-color: var(--lx); }
+.lx a.on { border-color: var(--lx); background: color-mix(in srgb, var(--lx) 8%, var(--surface)); }
+.lx i { font-style: normal; font-family: var(--f-mono); font-size: 0.7rem; font-weight: 500; color: var(--lx); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--lx) 13%, transparent); }
+@media (max-width: 920px) { .hero-grid, .lab, .three { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  body { font-size: 1rem; }
+  section.chap { padding-block: 52px; }
+  .two, .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts div + div { border-left: 0; padding-left: 0; }
+  .brand span { display: none; }
+  .plot.herofig { aspect-ratio: 1.45 / 1; }
+  table.hand { font-size: 0.8rem; }
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+
+<nav class="topbar" aria-label="Sections">
+  <div class="wrap">
+    <a class="back" href="../" aria-label="Back to all lectures">&larr; Lectures</a>
+    <a class="brand" href="#top">Hardware-Aware Quantisation <span>&middot; Dyadic Integer, QAT &amp; SmoothQuant</span></a>
+    <div class="navlinks" id="navlinks">
+      <a href="#affine-asymmetric-symmetric-mapping">Affine Mapping</a>
+      <a href="#dyadic-integer-only-arithmetic">Dyadic Integer Math</a>
+      <a href="#worked-dyadic-smoothquant-proofs">Worked Math</a>
+      <a href="#qat-ste-lsq-gradient-training">QAT & STE</a>
+      <a href="#granularity-channel-token-group">Granularity</a>
+      <a href="#llm-quantization-gptq-awq-quarot">LLM Quantization</a>
+      <a href="#fp8-int8-deployment-formats">FP8 & Formats</a>
+      <a href="#quantization-pitfalls-drift-overflow">Limits & Traps</a>
+      <a href="#projects">Experiments</a>
+      <a href="#summary">Summary</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker">Part XX &middot; Edge AI, TinyML &amp; Intelligent IoT &middot; Ch. 20.5</div>
+      <h1>Hardware-Aware Quantisation</h1>
+      <div class="sub">Affine Zero-Point Arithmetic, Dyadic Multipliers, QAT Gradients, Per-Channel Granularity &amp; Outlier Mitigation</div>
+      <p class="lead">Advancing cleanly beyond high-level memory math (Ch. 4.4c) into physical circuit arithmetic reveals how quantized inference eliminates every single floating-point unit from edge NPUs: dyadic fixed-point shifts scale 32-bit integer dot accumulators purely with integer multiplies and bit-shifts, while SmoothQuant and AWQ tame massive transformer outlier channels before INT8 or W4A16 compression.</p>
+      <div class="prereq-bar">
+        <a href="../precision-quantisation/">Prereq: Precision &amp; Memory Maths (Ch. 4.4c)</a>
+        <a href="../model-pruning-compression/">Prereq: Model Pruning &amp; Compression (Ch. 20.4)</a>
+        <a href="../ml-on-microcontrollers/">Prereq: ML on Microcontrollers (Ch. 20.2)</a>
+        <a href="../embedded-ai-architectures/">Prereq: Embedded AI Architectures (Ch. 20.1)</a>
+      </div>
+      <dl class="facts">
+        <div><dt>Dyadic GEMM</dt><dd>Jacob et al. (CVPR 2018): converts real ratio S_x * S_w / S_y = M_0 * 2^-n into pure Q31 integer multiply + bit shift with ZERO float instructions!</dd></div>
+        <div><dt>QAT STE + LSQ</dt><dd>Straight-Through Estimator routes gradients cleanly across non-differentiable roundings while LSQ optimizes step size S via analytic boundary slopes!</dd></div>
+        <div><dt>Granularity Gap</dt><dd>Per-channel weight scaling (C scales) rescues wildly uneven conv filter widths that collapse catastrophically under coarse per-tensor quantization!</dd></div>
+        <div><dt>SmoothQuant Fix</dt><dd>Migrates 45x LLM channel activation outliers smoothly into weight scales via Y=(X/s)(sW)—preserving exact output to 7.1e-15 while slashing MSE 9.5x!</dd></div>
+      </dl>
+    </div>
+    <div>
+      <figure>
+        <div class="plot herofig"><canvas id="hero-cv" aria-label="Affine integer-only dyadic multiplication pipeline alongside SmoothQuant channel outlier migration histogram reducing quantization MSE sharply"></canvas></div>
+        <figcaption id="hero-cap">Zero-Float Integer Pipelines: eliminating FP32 units via dyadic multipliers while mathematically balancing activation outliers into weights via SmoothQuant and AWQ.</figcaption>
+      </figure>
+      <div class="btns" style="margin-top:12px;align-items:center;justify-content:space-between">
+        <div class="seg" role="group" aria-label="Quantization mechanics view">
+          <button type="button" class="s active" data-hm="dyadic">Dyadic Integer Math</button>
+          <button type="button" class="s" data-hm="smooth">SmoothQuant Outliers</button>
+          <button type="button" class="s" data-hm="qat">QAT / PTQ Pareto</button>
+        </div>
+        <button class="btn" id="hero-step" type="button">Cycle Focus &rarr;</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- SECTION 1 -->
+<section class="chap" id="affine-asymmetric-symmetric-mapping">
+  <div class="wrap">
+    <div class="tag">Section 01 &middot; Scale, Zero-Point Mapping &amp; Zero-Value Exactness</div>
+    <h2>Symmetric vs asymmetric affine quantization &amp; exact zero representation</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Building systematically upon <a href="../precision-quantisation/">Precision and Memory Maths (Ch. 4.4c)</a>—which introduced floating-point exponent/mantissa trade-offs (<code>FP16 / BF16 / INT8</code> memory capacities)—true edge NPU and TensorRT quantization (<code>Ch. 20.7</code>) maps continuous real distributions cleanly onto uniform integer grids via <span class="tip" tabindex="0" data-tip="Affine (Asymmetric) Quantization maps an arbitrary real interval [alpha, beta] linearly onto signed or unsigned integers [q_min, q_max] using a floating scale factor S and an exact integer zero-point Z."><strong>Uniform Affine Quantization</strong></span> (<code>Jacob et al., CVPR 2018</code>). Specifically, a real number \(r \in [\alpha, \beta]\) discretizes onto integer \(q = \mathrm{clip}(\lfloor r / S \rceil + Z,\; q_{\min},\; q_{\max})\), recovering \(\hat{r} = S(q - Z)\), where step width is \(S = (\beta - \alpha) / (q_{\max} - q_{\min})\) and integer zero-point \(Z = \mathrm{clip}(\lfloor -\alpha / S \rceil + q_{\min})\) guarantees one absolute requirement: <strong>Real Zero (\(r = 0.0\)) Must Map To An Exact Integer Without Rounding Error!</strong></p>
+      <p>Why is exact zero representation non-negotiable in hardware? Consider zero-padding borders around every convolutional feature map: if <code>r = 0.0</code> rounded to <code>0.032</code> because zero missed the quantization lattice cleanly, zero-padding corners across a 20-layer detector would accumulate severe artificial border illumination bias! By shifting \(Z \in \mathbb{Z}\), zero represents identically as \(S(Z - Z) = 0\). Compare <strong>Asymmetric Affine</strong> (<code>allows Z != 0, utilizing 100% of all 256 bins across asymmetric [0, +6.0] ReLU outputs cleanly</code>) against <strong>Symmetric Quantization</strong> (<code>pins Z = 0 across signed [-127, +127]</code>). Symmetric quantization loses half of its bins on strictly non-negative ReLU activations, YET eliminates costly <code>Z * sum(q_x)</code> cross-term compensations during weight multiplication (<code>requiring weights strictly symmetric Z_w = 0, and activations optionally affine Z_x != 0!</code>)! Consider carefully also how hardware handles <span class="tip" tabindex="0" data-tip="Zero-Point Cross-Sum Bias Folding precomputes the input-independent offset terms (-Z_x * sum(q_w)) once offline inside INT32 layer biases so dynamic loops compute zero extra subtractions!"><strong>Zero-Point Offset Bias Folding</strong></span> alongside asymmetric activation distribution matching: choosing dynamic <span class="tip" tabindex="0" data-tip="Percentile Clipping trims rare top/bottom 0.05% calibration outlier values cleanly before estimating integer step size S, cutting bulk quantization error sharply."><code>Percentile / KL-Entropy Range Calibration</code></span> ensures extreme transient background pixels cannot stretch quantizer grid step size \(S\) across normal semantic structures cleanly. Quantitatively, observe how choosing percentile clipping cleanly (<code>99.95%</code> quantile bounds) preserves smooth interior structural features: when a single aberrant camera glare pixel raises max activation from <code>6.0</code> to <code>24.0</code>, naive MinMax spreads step size \(S\) cleanly <code>4x</code> wider (<code>boosting uniform bulk quantization noise MSE by 16x</code>!)—whereas clipping that lonely pixel restores fine grayscale texture gradients cleanly across every foreground object inside edge detection pipelines cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[r \approx S\,(q - Z), \qquad q = \mathrm{clip}\!\left(\Big\lfloor \frac{r}{S} \Big\rceil + Z,\;\; q_{\min},\; q_{\max}\right), \qquad S = \frac{\beta - \alpha}{2^b - 1}\]</div>
+        <div class="read"><b>Uniform Affine Quantize/Dequantize Pair (<code>Jacob et al., 2018</code>):</b> preserves exact zero invariance (<code>S(Z - Z) = 0</code>) across convolution spatial borders and residual skip connections!</div>
+        <div class="eq-say"><b>Signed <code>INT8 [-128, 127]</code> vs Full-Range <code>[-127, 127]</code> Symmetry!</b> <em>In symmetric signed quantization, clipping weights to <code>[-127, 127]</code> guarantees exact symmetrical negatives (<code>-q = -(q)</code> without asymmetric <code>-128</code> overflow bugs cleanly!).</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\sum_{i=1}^K \hat{x}_i \hat{w}_i = S_x S_w \Big(\sum_{i=1}^K q_{x,i} q_{w,i} - Z_x \sum_{i=1}^K q_{w,i}\Big) \quad\text{when } Z_w \equiv 0!\]</div>
+        <div class="read"><b>Offline Weight Offset Folding Trick:</b> pinning weight zero-point strictly to \(Z_w = 0\) makes the extra <code>- Z_x * sum(q_w)</code> term purely input-independent—folded cleanly once into layer bias offline!</div>
+        <div class="eq-say"><b>Never Quantize Weights With Arbitrary Asymmetric Zero-Points!</b> <em>Setting \(Z_w \ne 0\) forces dynamic runtime computation of <code>Z_w * sum(q_x)</code> on every pixel, slowing NPU hardware GEMM loops down noticeably!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{ClipError}(\alpha, \beta) = \mathbb{E}\big[(r - \mathrm{clip}(r, \alpha, \beta))^2\big] + \frac{S(\alpha, \beta)^2}{12}\cdot \mathbb{P}\big(r \in [\alpha, \beta]\big)\]</div>
+      <div class="read"><b>Clipping vs Rounding MSE Trade-Off Objective (<code>Banner et al., 2019</code>):</b> expanding range \([\alpha, \beta]\) strictly to extreme max outliers widens quantization step \(S\), inflating uniform rounding noise across normal values!</div>
+      <div class="eq-say"><b>Blind <code>Min/Max</code> Calibration Ruins 4-Bit &amp; Outlier-Heavy 8-Bit Tensors!</b> <em>A single <code>35.0</code> outlier spike stretches min-max scales <code>6x</code> wider—percentile clipping (<code>99.95%</code>), MSE sweeping, or KL-Entropy (<code>Section 02 / Ch. 20.7</code>) recovers massive precision cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Choosing Range Calibrators: MinMax vs Percentile vs Mean-Squared Error (MSE) vs KL-Entropy</summary>
+      <div>
+        <p>Select your Post-Training Quantization (<code>PTQ</code>) range estimator directly from tensor shape geometry: symmetric weights near bell curves respond best to simple <strong>MSE Grid Search</strong> (<code>sweeping 100 candidate clip ratios alpha in [0.7, 1.0]</code> minimizing exact squared error cleanly per channel!); asymmetric <code>SiLU / GELU / ReLU</code> post-activation histograms containing slight extreme tails favor <strong>Percentile Clipping (<code>99.9%–99.99%</code>)</strong> OR <strong>KL-Divergence Entropy Minimization</strong> (<code>TensorRT</code>, minimizing information loss between quantized discrete distributions and crisp FP32 baselines cleanly as studied in Ch. 20.7!).</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Why <code>Concat</code>, <code>Residual Add</code>, And <code>ReLU</code> Branches Enforce Coordinated Shared Tensor Scales</summary>
+      <div>
+        <p>Audit DAG graph constraints before assuming every tensor picks arbitrary independent <code>(S, Z)</code>: whenever a skip arrow <code>y = x_main + x_skip</code> or channel concat <code>cat([A, B])</code> merges two branches, <code>x_main</code> and <code>x_skip</code> sit on completely distinct <code>S_main</code> vs <code>S_skip</code> units! Adding raw mismatched integers corrupts outputs cleanly unless compilers either explicitly rescale one stream dynamically (<code>adding requant overhead</code>) OR harmonize both concat inputs onto one common union scale cleanly!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv1" aria-label="Asymmetric ReLU mapping showing wasted negative integer range under naive symmetric Z=0 vs full 256-level utilization"></canvas></div><figcaption>Asymmetric Utilization: Z!=0 captures [0, +6] ReLU activations cleanly with twice the effective resolution.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv2" aria-label="U-shaped clipping vs rounding total quantization MSE curve plotting optimal clip factor below naive min-max max"></canvas></div><figcaption>Clip-vs-Round U-Curve: trimming rare 0.1% tails slashes overall quantization MSE sharply vs min-max.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s1-cl">Clip Alpha (% Max)</label><output id="s1-cl-o"></output></div><input type="range" id="s1-cl" min="40" max="100" step="2" value="84"></div>
+        <div class="ctrl"><div class="top"><label for="s1-as">Symmetric Weights? (Z_w=0)</label><output id="s1-as-o"></output></div><input type="range" id="s1-as" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s1-k1"></div><div class="k">Grid Step S</div></div>
+          <div class="stat"><div class="v" id="s1-k2"></div><div class="k">Total Quant MSE</div></div>
+          <div class="stat"><div class="v" id="s1-k3"></div><div class="k">Runtime Cost</div></div>
+          <div class="stat"><div class="v" id="s1-k4"></div><div class="k">Zero Exactness</div></div>
+        </div>
+        <p class="note" id="s1-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Clip-vs-Rounding Optimal Equilibrium:</strong> Sweeping clipping fraction alpha reveals a sharp U-shaped error bowl quantifying why blind MinMax scales fail edge detectors: stretching boundaries to cover rare specular outliers bloats bulk quantization grid spacing across 99.9% of interior pixels (<code>degrading subtle boundaries!</code>), whereas percentile, MSE, or KL-Entropy calibration (<code>Section 01/07</code>) pinpoints exact cutoff thresholds balancing occasional extreme tail clips cleanly against tight overall step precision.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 2 -->
+<section class="chap" id="dyadic-integer-only-arithmetic">
+  <div class="wrap">
+    <div class="tag">Section 02 &middot; Eliminating Floating-Point Hardware via Dyadic Fixed-Point Shifts</div>
+    <h2>Dyadic integer-only multipliers (<code>M = 2^-n M_0</code>) inside pure integer cores</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>How do pure integer chips (<code>Arm Cortex-M0+, Google TPU v1, Ethos-U55</code>) execute arbitrary floating-point scale ratios \(M = (S_x \cdot S_w) / S_y\)—for example \(M = (0.025 \times 0.015) / 0.040 = 0.009375\)—across every single output neuron <strong>without calling a single floating-point multiply or divide instruction</strong>? The clean mathematical solution formalized by <span class="tip" tabindex="0" data-tip="Dyadic Quantization (Jacob et al., CVPR 2018) represents the arbitrary floating rescale ratio M = S_x * S_w / S_y identically as a normalized 31-bit signed fraction M_0 in [0.5, 1.0) paired with an exact power-of-two arithmetic right shift 2^-n."><strong>Dyadic Integer-Only Requantization</strong></span> (<code>Jacob et al., CVPR 2018</code>) separates any positive real multiplier strictly cleanly via IEEE <code>frexp()</code> factorization into \(M = 2^{-n}\,M_0\), where normalized mantissa \(M_0 \in [0.5, 1.0)\) multiplies up smoothly into an exact integer constant \(\widetilde{M}_0 = \lfloor M_0 \cdot 2^{31} \rceil\) stored inside flash as a standard <code>int32_t</code>!</p>
+      <p>Trace exact integer-only hardware evaluation step by step cleanly (<code>no floats anywhere!</code>!): first, the integer MAC array sums raw signed products + pre-folded integer bias inside a wide 32-bit accumulator (<code>A = bias_q + sum(q_x * q_w)</code>). Second, a single fast <code>32x32 -> 64-bit</code> widening integer multiply computes \(A \cdot \widetilde{M}_0\) (<code>Arm __SMMUL</code> instruction!). Third, adding rounding offset \(2^{30+n}\) and executing one logical/arithmetic right bit-shift <code>>> (31 + n)</code> yields exact requantized difference \((q_y - Z_y)\) within <code>&lt;= 1 LSB</code> of IEEE float32 (<code>followed immediately by zero-point offset + Z_y and clamping cleanly inside [q_min, q_max]</code>)! Because both \(\widetilde{M}_0\) and shift \(n\) depend strictly on static calibration scales, runtime inference touches ZERO floating hardware cleanly! Inspect the exact Arm/C bit arithmetic executed inside TFLite Micro and CMSIS-NN (<code>arm_nn_requantize</code>): <code>int64_t ab_64 = (int64_t)acc * M0</code>, add nudge bias <code>(ab_64 >= 0 ? (1LL << 30) : (1LL - (1LL << 30)))</code> via hardware rounding high-word multiplier (<span class="tip" tabindex="0" data-tip="__SMMUL executes single-cycle signed 32x32->top-32-bit fractional multiply on Arm Cortex-M4/M7 cores to evaluate M_0 * A without 64-bit software splits cleanly."><code>__SMMUL / SRLDM</code></span>), and perform <span class="tip" tabindex="0" data-tip="Rounding-To-Zero Shift Correction fixes negative arithmetic right-shift asymmetry so (-5)/2 rounds consistently with (+5)/2 rather than drifting toward negative infinity!"><strong>Signed Rounding Right-Shift</strong></span> by <code>n</code> bits right before clamping cleanly onto <code>[-128, +127]</code>! Inspect concretely why signed dyadic scaling cleanly beats naive power-of-two shifting (<code>Qm.n</code>) inside general deep neural nets: because arbitrary learned weights and activation spans rarely sit nicely on exact power-of-two boundaries (<code>like 0.25 or 0.50</code>), locking strictly to powers of two wastes up to <code>50%</code> of active integer bins per tensor (<code>losing ~1 full bit = 6 dB SQNR every single layer!</code>!). Conversely, keeping 31-bit binary precision in mantissa <code>M_0</code> captures optimal calibrated dynamic intervals arbitrarily tightly while executing cleanly strictly via integer ops on float-less silicon cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[M = \frac{S_x S_w}{S_y} = 2^{-n}\,M_0, \quad M_0 \in [0.5, 1.0) \;\implies\; \widetilde{M}_0 = \big\lfloor M_0 \cdot 2^{31} \big\rceil \in \mathbb{Z}_{32}\]</div>
+        <div class="read"><b>Offline Scale-to-Dyadic Decomposition (<code>frexp</code> Factorization):</b> converts arbitrary multi-branch floating scale ratios strictly into exact Q31 integer constants + shift exponents!</div>
+        <div class="eq-say"><b>Check Left Shifts When \(M \ge 1\) (<code>Rare Steep Amplification</code>)!</b> <em>While almost all neural output scales compress below 1.0 (<code>requiring right shift n &gt; 0</code>), occasional high-gain residual joins produce <code>n &lt; 0</code>, handled cleanly via explicit pre-left-shift right before applying Q31 multiply!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[q_y = \mathrm{clip}\!\left(Z_y + \left(\frac{A_{\mathrm{int32}}\cdot \widetilde{M}_0 + 2^{30+n}}{2^{31+n}}\right),\;\; -128,\; 127\right)\]</div>
+        <div class="read"><b>Single-Pass <code>INT64 -> INT8</code> Requantization Step:</b> performs rounding nearest-half-up via bit addition and power-of-two shift cleanly, running natively inside tiny C/SIMD instructions!</div>
+        <div class="eq-say"><b>Watch Out For <code>INT32</code> Right-Shift Casting Overflow In Python / C!</b> <em>Note: computing <code>1 << (31 + n)</code> requires 64-bit integer literals (<code>1LL << shift</code> in C or pure Python <code>int</code>, NEVER <code>np.int32</code>!) cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Bias}_{\mathrm{int32}}(c) = \Big\lfloor \frac{b_{\mathrm{float}}(c)}{S_x \cdot S_w(c)} \Big\rceil - Z_x \sum_{k} q_{w,c,k} \qquad (\text{Pure INT32 Addition In Inner MAC Loop!})\]</div>
+      <div class="read"><b>Combined Integer Bias &amp; Zero-Point Pre-Folding (<code>Per-Channel Aware</code>):</b> pre-subtracts the entire asymmetric activation zero-point cross-sum cleanly off each filter's 32-bit bias offline!</div>
+      <div class="eq-say"><b>Quantize Biases At 32-Bit Precision ALWAYS (<code>S_bias = S_x * S_w</code>), NEVER 8-Bit!</b> <em>Quantizing biases to 8 bits destroys sensitive decision thresholds while adding practically zero Flash savings (<code>biases represent &lt; 0.3% of model size</code>!).</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Fusing <code>ReLU</code>, <code>ReLU6</code>, And <code>LeakyReLU</code> Directly Into Clamping Limits <code>[q_min, q_max]</code> At Zero Cost</summary>
+      <div>
+        <p>Observe an architectural gift of affine quantization (<code>Section 01</code>!): because <code>r = 0.0</code> maps exactly onto integer zero-point \(Z_y\), executing <code>ReLU(x) = max(0, x)</code> literally just sets lower clamp bound \(q_{\min} \leftarrow Z_y\) inside the final saturation instruction! Similarly, <code>ReLU6</code> just tightens upper clamp bound \(q_{\max} \leftarrow \min(127,\; \lfloor 6/S_y \rceil + Z_y)\)! Zero conditional branches, zero lookup tables, and zero activation compute cycles cleanly across hardware!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Approximating Nonlinear <code>GeLU / SiLU / Exp / Softmax</code> Strictly Using Integer Lookups Or Polynomials (<code>I-BERT</code>)</summary>
+      <div>
+        <p>Understand how integer-only Transformers (<code>I-BERT, Kim et al. ICML 2021</code>) avoid calling <code>float32 exp()</code> and <code>erf()</code> across attention blocks cleanly: either compile 256-entry precomputed <code>int8 -> int8</code> <strong>LUT Tables</strong> (<code>ideal on 8-bit pointwise unary ops like Swish/Sigmoid/Tanh</code>) OR approximate <code>exp(-x)</code> and <code>sqrt(x)</code> purely via low-order integer-only polynomial iterations (<code>shifting 32-bit dyadic polynomials</code>), keeping complete ViT/BERT blocks 100% inside pure integer silicon pipelines cleanly!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv1" aria-label="Integer-only dyadic multiplication parity curve comparing Q31 shift outputs cleanly against FP32 products"></canvas></div><figcaption>Zero-Float Exact Parity: Q31 dyadic multiplier tracks FP32 arithmetic cleanly within 1 LSB across inputs.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv2" aria-label="Cycle latency waterfall comparing naive float scale casts against pure integer Q31 shift requantization on M4/NPU"></canvas></div><figcaption>Hardware Requantization Gain: eliminating float casts cuts per-output overhead sharply on M0+/M4 cores.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s2-m">Target Scale M = SxSw/Sy</label><output id="s2-m-o"></output></div><input type="range" id="s2-m" min="0.002" max="0.050" step="0.001" value="0.009"></div>
+        <div class="ctrl"><div class="top"><label for="s2-ac">Accumulator A (int32)</label><output id="s2-ac-o"></output></div><input type="range" id="s2-ac" min="1000" max="20000" step="250" value="12450"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s2-k1"></div><div class="k">Q31 Mantissa M0</div></div>
+          <div class="stat"><div class="v" id="s2-k2"></div><div class="k">Right Shift n</div></div>
+          <div class="stat"><div class="v" id="s2-k3"></div><div class="k">Dyadic Int Output</div></div>
+          <div class="stat"><div class="v" id="s2-k4"></div><div class="k">FP Ref Output</div></div>
+        </div>
+        <p class="note" id="s2-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Exact Float-Free Requantization:</strong> Watch integer shift outputs mirror exact IEEE floating reference calculations step-by-step across arbitrary multiplier ratios <code>M = S_x * S_w / S_y</code>: storing <code>31-bit</code> fractional mantissas cleanly inside static C tables eliminates every expensive soft-float cast cleanly (<code>saving 10x+ cycles per output neuron on M0+/M4 cores</code>) while holding cumulative drift well below single-bit boundaries cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3 -->
+<section class="chap" id="worked-dyadic-smoothquant-proofs">
+  <div class="wrap">
+    <div class="tag">Section 03 &middot; Exact Dyadic Bit-Shift Execution &amp; SmoothQuant Outlier Invariance Proofs</div>
+    <h2>Worked calculations: Q31 dyadic parity &amp; SmoothQuant MSE collapse</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Trace exact numerical verification for two foundational hardware-quantization proofs cleanly step by step! First, take typical quantized convolution scales \(S_x = 0.025\), \(S_w = 0.015\), and \(S_y = 0.040\). The floating scale ratio evaluates to \(M = (0.025 \times 0.015) / 0.040 = 0.009375\). Applying IEEE binary decomposition (<code>frexp</code>) splits \(0.009375 = 0.600000 \times 2^{-6}\), giving normalized fraction \(M_0 = 0.600\) cleanly inside \([0.5, 1.0)\) and power shift \(n = 6\). Encoding \(M_0\) into 31 bits produces integer constant \(\widetilde{M}_0 = \lfloor 0.600 \times 2^{31} \rceil = 1{,}288{,}490{,}189\). Feeding raw <code>INT32</code> dot product <code>acc = 12,450</code> gives <code>((12450 * 1288490189 + 2^36) >> 37) = 117</code>—matching exact IEEE FP32 rounded output \(\lfloor 12450 \times 0.009375 \rceil = \lfloor 116.71875 \rceil = 117\) <strong>bit-for-bit with ZERO floating-point ops</strong>!</p>
+      <p>Second, solve <strong>Transformer Outlier Migration (<code>SmoothQuant, Xiao et al. ICML 2023</code>)</strong> rigorously: generate activations \(\mathbf{X}_{16\times 32} \sim \mathcal{N}(0, 1)\) where just TWO emergent channels (<code>col 3</code> scaled <code>45x</code>, <code>col 17</code> scaled <code>30x</code>—mirroring real attention/FFN outlier spikes!) create huge dynamic range asymmetries across a dense linear matrix \(\mathbf{W}_{32\times 24} \sim 0.2\,\mathcal{N}(0, 1)\). Directly applying per-tensor <code>INT8</code> quantization across un-smoothed \(\mathbf{X}\) stretches step size \(S_x\) to cover <code>max(|X|) ~ 110</code>, crushing ordinary clean columns into near-zero noise (<code>output MSE = 0.0940</code>)!</p>
+      <p>Now apply SmoothQuant mathematical identity scaling \(\mathbf{s}_j = \max(|\mathbf{X}_{:,j}|)^\alpha / \max(|\mathbf{W}_{j,:}|)^{1-\alpha}\) with balanced migration strength \(\alpha = 0.50\): dividing \(\mathbf{X}_{\mathrm{sm}} = \mathbf{X}\mathrm{diag}(\mathbf{s})^{-1}\) and multiplying \(\mathbf{W}_{\mathrm{sm}} = \mathrm{diag}(\mathbf{s})\mathbf{W}\) cancels mathematically identically cleanly (\(\max|\mathbf{Y}_{\mathrm{sm}} - \mathbf{Y}_{\mathrm{orig}}| = 7.11 \times 10^{-15}\)) while slicing the activation dynamic peak ~<code>6x</code> cleanly—slashing <code>INT8</code> quantized output MSE cleanly by <strong>9.5x from <code>0.0940</code> right down to <code>0.0099</code></strong>! Notice geometrically why this trick preserves neural representations cleanly across Transformers: attention outputs inject correlated <span class="tip" tabindex="0" data-tip="Emergent Transformer Activation Outliers are systematic 20x-100x channel magnitude spikes consistently locked onto fixed hidden coordinates (detectors 2022) that starve ordinary uniform INT8 grids."><strong>Emergent Channel Outliers</strong></span> consistently into strictly <code>0.1%–0.5%</code> of fixed feature columns regardless of user prompt text—allowing offline static diagonal migration <code>s</code> calibrated over just ~128 sentences to balance scales permanently across millions of downstream edge queries cleanly! Compare concretely how <code>SmoothQuant</code> (<code>W8A8</code>) interacts cleanly with <code>GPTQ</code> (<code>Hessian error compensation</code>) when compressing edge multimodal models (<code>Ch. 14.3 / 19.10</code>): running balanced <code>alpha = 0.5–0.75</code> scaling FIRST removes pathological activation spikes ahead of quantizing activations smoothly down to 8 bits, AND running <code>GPTQ</code> Cholesky column compensation afterward absorbs minor weight rounding errors across the smoothed weights (<code>delivering synergistic W8A8/W4A8 recovery cleanly with zero extra runtime overhead!</code>). </p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[M = \frac{0.025\cdot 0.015}{0.040} = 0.600 \times 2^{-6} \;\implies\; \big(12450 \cdot \widetilde{M}_0 + 2^{36}\big)\gg 37 = \mathbf{117} \equiv \lfloor 116.72 \rceil\]</div>
+        <div class="read"><b>Exact Q31 Dyadic Shift Benchmark:</b> confirms pure 64-bit integer multiply-shift agrees strictly with IEEE FP32 scaling (<code>117 == 117</code>) cleanly at zero float hardware cost!</div>
+        <div class="eq-say"><b>Check How <code>Q31</code> Precision Holds Cleanly Down To Tiny Steps!</b> <em>Keeping 31 bits of scale mantissa bounds multiplier approximation error below \(5\times 10^{-10}\)—completely invisible relative to 8-bit activation rounding!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathbf{Y} = (\mathbf{X}\,\mathrm{diag}(\mathbf{s})^{-1})\,(\mathrm{diag}(\mathbf{s})\,\mathbf{W}), \quad \|\mathbf{Y}_{\mathrm{sm}} - \mathbf{Y}\|_\infty = 7.11\times 10^{-15}, \quad \mathrm{MSE}: 0.094 \to 0.0099\]</div>
+        <div class="read"><b>Exact SmoothQuant Invariance &amp; 9.5x MSE Collapse Proof:</b> verifies zero floating distortion (<code>7.11e-15</code>) paired with nearly one full order of magnitude INT8 error reduction!</div>
+        <div class="eq-say"><b>Fold \(\mathrm{diag}(\mathbf{s})^{-1}\) Into Previous LayerNorm Weights!</b> <em>On Transformers (<code>LayerNorm -> Linear</code>), multiplying the preceding LayerNorm \(\gamma\) and \(\beta\) directly by \(1/\mathbf{s}\) gives ZERO extra inference runtime ops cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[s_j(\alpha) = \frac{\max_i |\mathbf{X}_{ij}|^\alpha}{\max_k |\mathbf{W}_{jk}|^{1-\alpha}}, \qquad \alpha \in [0.4,\; 0.85] \;\;(\text{Balances X vs W quantization pain!})\]</div>
+      <div class="read"><b>Optimal Outlier Migration Strength Formula (<code>Xiao et al., 2023</code>):</b> sweeps \(\alpha\) cleanly toward <code>0.5</code> for balanced encoders or <code>0.75–0.85</code> when massive 70B LLM channels hit <code>100x</code> outliers!</div>
+      <div class="eq-say"><b>Guard Against Tiny Near-Zero Denominators In Unused Weight Columns!</b> <em>Always add small clamping (<code>+ 1e-8</code>) or floor bounds inside \(s_j\) so near-dead weight rows don&rsquo;t spike infinite inverse ratios!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Absorbing SmoothQuant Scales Directly Into LayerNorm Removes Runtime Overhead</summary>
+      <div>
+        <p>Trace exact layer fusion making <code>SmoothQuant</code> (<code>and Cross-Layer Equalization</code>) completely cost-free at inference: right before every <code>QKV</code> or <code>FFN Up</code> linear projection sits a <code>LayerNorm</code> or <code>RMSNorm</code> (<code>y_norm = gamma * x_hat + beta</code>). Setting <code>gamma_new = gamma / s</code> and <code>beta_new = beta / s</code> pre-divides outgoing channels smoothly inside existing normalization steps (<code>zero extra kernels, zero extra vector divisions!</code>), while multiplying <code>W_new = diag(s) * W</code> updates static Flash/DRAM weights offline once cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Why Pure Weight-Only <code>AWQ</code> Differs From Symmetric <code>W8A8</code> <code>SmoothQuant</code> Migration</summary>
+      <div>
+        <p>Distinguish two famous scaling cousins carefully: <strong>SmoothQuant (<code>W8A8</code>)</strong> divides activations down by <code>s</code> specifically so BOTH activations AND weights quantize smoothly onto fast <code>INT8 x INT8</code> tensor cores (<code>compute-bound prefill + vision!</code>); conversely, <strong>AWQ (<code>Lin et al., MLSys 2024</code>, <code>W4A16</code> weight-only)</strong> leaves activations in crisp <code>FP16</code> (<code>for M=1 decode</code>) and scales strictly salient weights UPWARD before <code>INT4</code> rounding (<code>and cancels via FP16 scale * 1/s during group dequant</code>), specifically protecting the ~<code>1%</code> salient weights aligned with hot activation channels cleanly!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv1" aria-label="Channel-wise activation vs weight magnitude box bars before vs after alpha=0.5 SmoothQuant balancing"></canvas></div><figcaption>Dynamic Range Balancing: dividing outlier channels shifts variance cleanly from brittle activations into forgiving weights.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv2" aria-label="Quantized INT8 output MSE curve across migration strength alpha=0..1 revealing dramatic minimum around alpha=0.5"></canvas></div><figcaption>MSE Migration Valley: moving alpha from 0 to 0.5 collapses quantized output distortion nearly 10x.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s3-al">Smooth Alpha (0..1)</label><output id="s3-al-o"></output></div><input type="range" id="s3-al" min="0.0" max="1.0" step="0.05" value="0.50"></div>
+        <div class="ctrl"><div class="top"><label for="s3-ol">Outlier Spike Ratio</label><output id="s3-ol-o"></output></div><input type="range" id="s3-ol" min="5" max="60" step="5" value="45"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s3-k1"></div><div class="k">Naive INT8 MSE</div></div>
+          <div class="stat"><div class="v" id="s3-k2"></div><div class="k">Smoothed MSE</div></div>
+          <div class="stat"><div class="v" id="s3-k3"></div><div class="k">MSE Drop Factor</div></div>
+          <div class="stat"><div class="v" id="s3-k4"></div><div class="k">Float Parity</div></div>
+        </div>
+        <p class="note" id="s3-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Outlier Migration Mechanics:</strong> Inspecting activation-weight channel magnitude balancing explains directly why SmoothQuant achieves near-10x MSE reduction at balanced <code>alpha = 0.5</code>: rather than squashing normal channels alongside a single 45x emergent transformer spike inside a wide global INT8 scale, diagonal scaling migrates half of outlier curvature smoothly into well-behaved dense weights cleanly with exact zero-loss algebraic invariance (<code>7.11e-15</code>).</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 4 -->
+<section class="chap" id="qat-ste-lsq-gradient-training">
+  <div class="wrap">
+    <div class="tag">Section 04 &middot; Straight-Through Estimators, FakeQuant Nodes &amp; Learned Step Size (LSQ)</div>
+    <h2>Quantization-Aware Training (QAT), STE gradients &amp; LSQ step-size learning</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Whenever Post-Training Quantization (<code>PTQ</code>, zero gradient steps) drops model accuracy sharply—such as pushing zero-slack TinyML <code>depthwise 3x3</code> networks down to 4 bits (<code>Ch. 20.3</code>), quantizing object-detection regression boxes (<code>Ch. 13.2</code>), or deploying crisp <code>W4A4</code> edge accelerators—practitioners invoke <span class="tip" tabindex="0" data-tip="Quantization-Aware Training (QAT) inserts simulated FakeQuantize (round-and-clamp) nodes into the training graph forward pass so network weights adjust adaptively to rounding noise before export."><strong>Quantization-Aware Training (QAT)</strong></span>! Why can&rsquo;t standard backpropagation directly train through rounding \(\lfloor w / S \rceil\)? Because rounding is a piecewise-constant step function whose derivative equals exact zero almost everywhere and delta infinity at step boundaries—stalling gradient descent dead!</p>
+      <p>Bengio, L&eacute;onard, and Courville (2013) broke that deadlock using the <strong>Straight-Through Estimator (STE)</strong>: evaluate exact rounded discretized values \(\hat{w} = S\,\mathrm{clip}(\lfloor w / S \rceil, q_{\min}, q_{\max})\) strictly on the <em>forward pass</em> (<code>computing true quantized loss!</code>), while substituting a smooth clipped identity proxy during the <em>backward pass</em> (<code>passing gradients straight through unattenuated whenever weights reside inside [q_min*S, q_max*S], and cleanly zeroing outliers clipped past rails!</code>). Then <strong>Learned Step Size Quantization (<code>LSQ</code>, Esser et al., ICLR 2020)</strong> pushed QAT precision dramatically higher (<code>recovering 3-bit and 4-bit vision models smoothly near FP32!</code>) by differentiating the grid spacing parameter \(S\) directly (<code>rather than freezing clumsy running averages!</code>) scaled cleanly by gradient normalizer \(g_S = 1 / \sqrt{N_{\mathrm{params}} \cdot q_{\max}}\)! Similarly, notice how <span class="tip" tabindex="0" data-tip="Shadow Master FP32 Weights accumulate tiny quantized SGD optimizer steps accurately between forward passes before rounding back onto discrete INT8/INT4 inference grids cleanly."><strong>Master Shadow Weights &amp; EMA Freezing</strong></span> stabilize stochastic training: without keeping 32-bit shadow copies, tiny learning rates (<code>1e-4</code>) fail completely to cross coarse 8-bit integer step boundaries (<code>leaving quantized weights stuck dead cleanly!</code>), whereas high-precision shadow weights accumulate subtle pressure seamlessly until weights cross discrete grid borders smoothly, paired with <span class="tip" tabindex="0" data-tip="AdaRound Post-Training Adaptive Rounding optimizes per-weight up-vs-down binary decisions across small calibration batches directly minimizing output activation squared error."><strong>AdaRound blockwise calibration</strong></span> when retraining data is unavailable cleanly! Notice also why initialization matters critically in <code>QAT / LSQ</code>: starting QAT straight from converged <code>FP32</code> checkpoints (<code>calibrated cleanly via MSE/Entropy bounds over 100 samples before enabling gradients</code>!) converges <code>5x faster</code> and stabilizes final INT4 accuracy far cleaner than starting QAT from random uninitialized tensors cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\hat{w} = S \cdot \mathrm{clip}\!\left(\Big\lfloor \frac{w}{S} \Big\rceil,\; q_{\min},\; q_{\max}\right), \qquad \frac{\partial \hat{w}}{\partial w} \approx \mathbf{1}_{\big[q_{\min} S \le w \le q_{\max} S\big]} \quad (\text{STE!})\]</div>
+        <div class="read"><b>FakeQuant Forward Rounding + STE Backward Pass:</b> forces weights to settle comfortably near discrete lattice centers while clipping runaway magnitudes at rail boundaries cleanly!</div>
+        <div class="eq-say"><b>Maintain Shadow Master FP32 Weights During QAT Updates ALWAYS!</b> <em>Never overwrite quantized <code>int8</code> weights during SGD steps (<code>small 1e-4 lr steps would round right back to zero!</code>)—accumulate fine updates cleanly inside FP32 shadow weights!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\frac{\partial \hat{w}}{\partial S} = \begin{cases} \lfloor w/S \rceil - w/S, &amp; q_{\min} &lt; w/S &lt; q_{\max} \\ q_{\min}\;\text{or}\;q_{\max}, &amp; \text{outside bounds} \end{cases} \quad\text{scaled by}\quad \frac{1}{\sqrt{N\cdot q_{\max}}}\]</div>
+        <div class="read"><b>LSQ Analytic Step-Size Gradient (<code>Esser et al., ICLR 2020</code>):</b> aligns quantization bin resolution jointly with task cross-entropy loss using magnitude-balanced step scaling!</div>
+        <div class="eq-say"><b>Freeze BatchNorm Folding Smoothly Inside QAT Late Epochs!</b> <em>Keep moving BatchNorm mean/variance running estimates active early, then fold BN statically and freeze scales in the final QAT epoch (<code>preventing train-eval scale flicker!</code>!).</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{AdaRound}:\quad \hat{w} = S \cdot \mathrm{clip}\!\Big(\lfloor w/S \rfloor + h(\alpha_w),\; q_{\min},\; q_{\max}\Big) \quad\text{minimizing}\quad \|\mathbf{W}\mathbf{X} - \widehat{\mathbf{W}}\mathbf{X}\|_F^2\]</div>
+      <div class="read"><b>Learned Post-Training Rounding (<code>Nagel et al., ICML 2020</code>):</b> discovers per-weight rounding direction (<code>up vs down</code> instead of naive nearest!) layer-by-layer with just ~2k unlabeled samples and ZERO full QAT retraining!</div>
+      <div class="eq-say"><b>Nearest Rounding Isn&rsquo;t Optimal When Adjacent Weights Correlate!</b> <em>Flipping one weight up and its neighbor down preserves exact matrix inner-product dot sums cleanly inside correlated 4-bit PTQ blocks!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Oscillating BatchNorm Mean/Variance Jitter Breaks Naive QAT Near Deployment</summary>
+      <div>
+        <p>Diagnose a famous bug in PyTorch/TensorFlow QAT scripts (<code>Jacob et al., CVPR 2018</code> warning): if BatchNorm runs unconstrained in live batch stats alongside FakeQuant nodes on small minibatches, batch mean jitter shifts folded <code>W_fused</code> every iteration, toggling integer boundary crossings unpredictably (<code>oscillating +/- 2% accuracy wildly at the last epoch!</code>). Always simulate folded BatchNorm (<code>Conv * gamma / sqrt(var + eps)</code>) smoothly during forward passes AND freeze BN statistics completely for final fine-tuning passes!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Choosing Between Fast <code>PTQ + AdaRound</code> vs Full End-to-End <code>QAT / LSQ</code></summary>
+      <div>
+        <p>Budget compute pragmatically: on <code>INT8</code> models (<code>W8A8</code>), simple calibrated PTQ (<code>MSE/Entropy + Cross-Layer Equalization</code>) hits within <code>0.3%</code> of FP32 on 90% of vision/language architectures cleanly in 2 minutes without touching training code! Reach into <code>AdaRound / GPTQ / BRECQ</code> (<code>fast blockwise PTQ</code>) at <code>4-bit weights</code>, and deploy full <code>LSQ QAT</code> strictly when targeting tiny <code>W4A4</code> or sensitive zero-slack TinyML depthwise nets cleanly!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv1" aria-label="Piecewise staircase forward pass vs smooth STE indicator backward gradient window across clip rails"></canvas></div><figcaption>FakeQuant Mechanics: discrete staircase forward quant paired with bounded indicator backward gradients.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv2" aria-label="Bitwidth accuracy recovery chart from 8-bit down to 2-bit comparing MinMax PTQ, AdaRound, and LSQ QAT"></canvas></div><figcaption>Sub-8-Bit Fidelity Ladder: LSQ QAT &amp; AdaRound sustain high accuracy cleanly at 4-bit precision.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s4-bt">Bitwidth b (2..8)</label><output id="s4-bt-o"></output></div><input type="range" id="s4-bt" min="2" max="8" step="2" value="4"></div>
+        <div class="ctrl"><div class="top"><label for="s4-md">Method (1=PTQ 2=AdaR 3=LSQ)</label><output id="s4-md-o"></output></div><input type="range" id="s4-md" min="1" max="3" step="1" value="3"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s4-k1"></div><div class="k">Quant Levels</div></div>
+          <div class="stat"><div class="v" id="s4-k2"></div><div class="k">Est Accuracy %</div></div>
+          <div class="stat"><div class="v" id="s4-k3"></div><div class="k">Calib Samples</div></div>
+          <div class="stat"><div class="v" id="s4-k4"></div><div class="k">Engine Support</div></div>
+        </div>
+        <p class="note" id="s4-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Navigating PTQ, AdaRound &amp; QAT:</strong> Choosing the optimal quantization pipeline rests neatly on bitwidth target and layer redundancy: standard dense <code>INT8</code> deployments run nearly losslessly via fast MSE/KL Post-Training calibration (<code>or AdaRound on just 2k unlabeled samples</code>), whereas compact <code>4-bit</code> models and tight depthwise TinyML networks demand shadow-weight <code>LSQ QAT</code> with frozen BatchNorm folding cleanly (<code>stabilizing grid step widths cleanly across final fine-tuning passes</code>).</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 5 -->
+<section class="chap" id="granularity-channel-token-group">
+  <div class="wrap">
+    <div class="tag">Section 05 &middot; Per-Tensor vs Per-Channel Conv vs Per-Token / Groupwise LLM Scales</div>
+    <h2>Quantization granularity: per-tensor, per-channel &amp; groupwise scaling</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Consider a classic MobileNet depthwise layer (<code>C_out = 64</code> spatial filters): filter channel #0 might detect gentle low-contrast smooth color washes (<code>weights inside [-0.04, +0.04]</code>), while filter channel #17 detects crisp high-contrast black-white boundaries (<code>weights spanning [-3.8, +4.2]</code>—over <strong>100x wider dynamic range!</strong>). If a primitive hardware engine forces one shared scale <code>S_global</code> across the entire 4D tensor (<code>Per-Tensor Quantization</code>), channel #17 forces \(S_{\mathrm{global}} = 4.2 / 127 = 0.033\), mapping 100% of channel #0's nuanced weights onto strictly <code>{ -1, 0, +1 }</code>—completely erasing filter #0 (<code>causing MobileNet INT8 accuracy to plummet from 71% down to 1.2% random guessing</code> unless corrected via Cross-Layer Equalization!).</p>
+      <p>The clean modern fix—supported natively in hardware across TFLite Micro / CMSIS-NN, TensorRT (<em class="term">Ch. 20.7</em>), and ONNX (<a href="../onnx-model-portability/">Ch. 20.6</a>)—is <span class="tip" tabindex="0" data-tip="Per-Channel Weight Quantization assigns a distinct scale factor S_c independently to every single output channel slice along axis 0, adding near-zero memory overhead while stopping cross-filter scale dominance!"><strong>Per-Channel Weight Scaling</strong></span> (<code>assigning C_out distinct 32-bit dyadic multipliers stored once per filter!</code>), optionally paired with <span class="tip" tabindex="0" data-tip="Dynamic Per-Token Activation Scaling calculates fresh max-abs scale factors independently across each input sequence row vector at runtime to match extreme LLM token variation cleanly."><strong>Dynamic Per-Token Activation Scaling</strong></span> (<code>computing separate scale S_t per sequence token vector!</code>) or <span class="tip" tabindex="0" data-tip="Groupwise Block Quantization (g=64 or 128) assigns dedicated FP16 scale+zero metadata per small sub-vector slice along the inner GEMM axis, preserving W4 LLM fidelity tightly."><strong>Groupwise W4 (<code>g = 128</code>)</strong></span> for 4-bit LLM weights (<code>packing one FP16 scale every 128 contiguous weights</code> = only <code>0.125 bits/weight</code> overhead cleanly while preserving sharp sub-vector fidelity!). Furthermore, when targeting fixed legacy NPUs constrained exclusively to per-tensor weights (<code>only 1 scale scalar per tensor</code>), <span class="tip" tabindex="0" data-tip="Cross-Layer Equalization exploits ReLU homogeneity (ReLU(ax) = a*ReLU(x)) cleanly to scale adjacent filter amplitudes identically offline, fixing MobileNet quantization collapse with zero data."><strong>Data-Free Cross-Layer Equalization (<code>CLE</code>)</strong></span> transfers dynamic excess cleanly across adjacent ReLU-connected layers completely offline! Verify explicitly why linear <code>ReLU(a * x) = a * ReLU(x)</code> holds whenever scale diagonal matrix entries stay strictly positive (<code>a_c > 0</code>): multiplying row weights <code>c</code> of layer 1 downward by scale factor <code>1/r_c</code> shrinks huge oversized filter spikes smoothly while inversely multiplying incoming column <code>c</code> of layer 2 upward by <code>r_c</code> cancels every intermediate scale change out seamlessly (<code>saving mobile depthwise layers on per-tensor-only NPUs cleanly!</code>).</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[S_c = \frac{\max_{k}|W_{c,k}|}{127} \implies \text{Cost} = \frac{4\cdot C_{\mathrm{out}}}{N_{\mathrm{weights}}} \le 0.3\%\;\;(\text{Huge +20\% Acc Win!})\]</div>
+        <div class="read"><b>Per-Channel Weight Granularity Cost-Benefit Identity:</b> invests virtually zero (<code>0.3%</code>) extra scale metadata to isolate dynamic ranges completely per output filter cleanly!</div>
+        <div class="eq-say"><b>Note Why Per-Channel Activations Are Rare On Hardware!</b> <em>While per-channel <b>weights</b> scale cleanly right inside static bias/requant multipliers outside inner loops, per-channel <b>activations</b> break factorability of inner sums unless paired with per-token reduction!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Bits}_{\mathrm{eff}}(\mathrm{W4\text{-}g128}) = 4 + \frac{16 + 4}{128} = 4.156\;\mathrm{bits/weight} \quad (\text{FP16 Scale+Zero per 128!})\]</div>
+        <div class="read"><b>Groupwise 4-Bit Packing Footprint Accounting (<code>GPTQ / AWQ</code>):</b> stores tiny per-128-block quantization metadata adding merely <code>0.16 bits</code> per parameter cleanly inside high-fidelity W4 kernels!</div>
+        <div class="eq-say"><b>Keep Group Sizes At Exact Hardware Tile Divisors (<code>g=64</code> or <code>128</code>)!</b> <em>Aligning scale block boundaries straight onto GPU warp/systolic inner \(K\)-tile edges eliminates cross-group scale branching cleanly inside unpackers!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\text{Cross-Layer Equalization:}\quad \mathbf{W}_2 (\mathbf{W}_1 \mathbf{x}) = (\mathbf{W}_2\,\mathbf{R})\,(\mathbf{R}^{-1}\mathbf{W}_1\mathbf{x}) \quad\text{with}\quad R_{cc} = \frac{1}{s_c}\sqrt{r_c^{(1)} r_c^{(2)}}\]</div>
+      <div class="read"><b>Scale-Invariant <code>ReLU</code> Channel Equalization (<code>Nagel et al., ICCV 2019</code>):</b> rescues legacy per-tensor-only NPUs (<code>where Per-Channel isn&rsquo;t wired in hardware!</code>) by balancing sequential ReLU filter magnitudes mathematically!</div>
+      <div class="eq-say"><b>Data-Free Weight Balancing Costs Zero Calibration Data!</b> <em>Using piecewise-linear invariance \(\mathrm{ReLU}(a x) = a\,\mathrm{ReLU}(x)\) for positive scales fixes dead MobileNet channels cleanly before running a single inference batch!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why <code>Per-Token</code> Activation Quantization Beats Static Activation MinMax On Edge Transformers</summary>
+      <div>
+        <p>Spot a major domain difference between spatial CNNs (<code>Ch. 20.8</code>) and transformer self-attention (<code>Ch. 4.3 / Ch. 20.5</code>): image pixel brightness spans bounded stable ranges (<code>[0, 255]</code>), making offline static activation calibration reliable! Conversely, LLM &amp; ViT token hidden vectors exhibit huge token-to-token dynamic variation (<code>punctuation tokens &lt;-&gt; rare entities vary 15x!</code>), causing static calibration ranges to clip badly unless computing fast online max-abs <strong>Per-Token Activation Scaling</strong> dynamically across each <code>d_model</code> row vector cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Checking Mixed-Precision Layer Assignment (<code>HAQ / Sensitivity</code>) On Budget NPUs</summary>
+      <div>
+        <p>Recognize when uniform <code>INT8</code> or uniform <code>INT4</code> leaves unnecessary error or slack: first conv (<code>RGB 3-channel input</code>), depthwise spatial steps, final classifier logit projection, and bounding-box regression heads carry outsized sensitivity relative to tiny FLOP share! Keeping those boundary heads at <code>INT8 / FP16</code> while pushing heavy middle <code>1x1</code> / FFN layers cleanly down to <code>W4</code> (<code>HAQ, Wang et al. CVPR 2019</code>) harvests ~90% of <code>W4</code> RAM savings with near-zero accuracy penalty cleanly.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv1" aria-label="Dynamic range comparison showing skewed filter #17 drowning delicate filter #0 under per-tensor scales"></canvas></div><figcaption>Filter Scale Collapse: one wide edge filter destroys small-amplitude channels unless scaled per-channel.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv2" aria-label="Group size g vs W4 effective bits-per-weight and residual perplexity degradation tradeoff"></canvas></div><figcaption>Groupwise Bit Budget: g=128 adds just 0.16 overhead bits while preserving strong 4-bit LLM accuracy.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s5-gr">Granularity (1=Tensor 2=Ch 3=Grp128)</label><output id="s5-gr-o"></output></div><input type="range" id="s5-gr" min="1" max="3" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s5-sk">Channel Skew Factor</label><output id="s5-sk-o"></output></div><input type="range" id="s5-sk" min="2" max="100" step="2" value="50"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s5-k1"></div><div class="k">Scale Metadata %</div></div>
+          <div class="stat"><div class="v" id="s5-k2"></div><div class="k">Min Channel SNR</div></div>
+          <div class="stat"><div class="v" id="s5-k3"></div><div class="k">MobileNet Acc %</div></div>
+          <div class="stat"><div class="v" id="s5-k4"></div><div class="k">Hardware Parity</div></div>
+        </div>
+        <p class="note" id="s5-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Choosing Channel vs Groupwise Granularity:</strong> Observing MobileNet channel accuracy collapse under coarse global per-tensor quantization proves why fine-grained scale metadata matters: spending <code>< 0.3%</code> extra parameter memory on per-channel Conv weight scaling (<code>or ~0.16 bits/weight on group=128 LLM W4 blocks</code>) restores crisp semantic representation across mixed dynamic ranges instantaneously cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 6 -->
+<section class="chap" id="llm-quantization-gptq-awq-quarot">
+  <div class="wrap">
+    <div class="tag">Section 06 &middot; GPTQ Error Compensation, AWQ Salient Protection &amp; QuaRot Orthogonal Rotations</div>
+    <h2>Edge LLM quantization: GPTQ, AWQ &amp; rotation outlier elimination</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Deploying compact 1B–8B parameter language and multimodal models onto edge robotics boards (<code>Jetson Orin, Apple Silicon, Snapdragon X</code>, where <a href="../embedded-ai-architectures/">Ch. 20.1</a> proved single-batch token decode hits a brick DRAM bandwidth wall!) depends completely on <strong>Sub-8-Bit Weight Quantization (<code>W4A16</code>)</strong> or <strong>Full Low-Bit Execution (<code>W4A4</code>)</strong>. Three transformative algorithms dominate modern deployment (<code>all grounded directly in Hessian/outlier math we built above</code>): First, <strong>GPTQ (<code>Frantar et al., ICLR 2023</code>)</strong> adapts OBS Cholesky sweeps (<code>Section 20.4</code>!) onto quantization: stepping column-by-column through each matrix (<code>lazy batch size 128</code> for fast GPU memory coalescence), GPTQ rounds weight \(w_q\) to its nearest 4-bit integer level and compensates remaining un-quantized right columns linearly via exact \(\mathbf{H}_{\mathrm{inv}}\) so true layer activation error \(\|\mathbf{W}\mathbf{X} - \widehat{\mathbf{W}}\mathbf{X}\|_F^2\) cancels out cleanly!</p>
+      <p>Second, <strong>AWQ (<code>Activation-Aware Weight Quantization, Lin et al. MLSys 2024</code>)</strong> discovers that keeping strictly the top <code>0.1%–1%</code> salient weight columns aligned with maximum activation norms un-corrupted rescues accuracy with <em>zero messy mixed-precision GPU branches</em>: simply scaling salient columns upward by optimal factor \(s_j^\alpha\) (<code>minimizing grid quantization error via fast grid search</code>, zero overfitting to calibration text!) preserves edge generalization (<code>coding, reasoning, VLM OCR</code>) cleanly! Third, pushing BOTH activations and weights down to <code>INT4</code> (<code>W4A4</code>) leverages <span class="tip" tabindex="0" data-tip="QuaRot Orthogonal Hadamard Rotation multiplies hidden token states and weight matrices by fast Walsh-Hadamard orthogonal blocks, distributing severe channel spikes evenly across all dims cleanly!"><strong>QuaRot (<code>Ashkboos et al., NeurIPS 2024</code>)</strong></span>: pre-multiplying weights and hidden streams orthogonally by fast randomized <strong>Hadamard Rotation Matrices \(\mathbf{Q}^\top \mathbf{Q} = \mathbf{I}\)</strong> spreads extreme outlier spikes evenly across all dimensions (<code>reducing kurtosis by 10x+ cleanly!</code> while canceling out identically inside matrix products \((\mathbf{X}\mathbf{Q})(\mathbf{Q}^\top \mathbf{W}) = \mathbf{X}\mathbf{W}\)!). Inspect how cleanly rotated transformers handle <span class="tip" tabindex="0" data-tip="Quantized KV-Cache Storage shrinks massive multi-turn memory overhead cleanly at long sequence lengths by encoding Key and Value projections directly into rotated INT4/INT8 buffers."><code>KV-Cache compression</code></span> (<code>INT4</code> Key/Value buffers) too: whereas un-rotated Key matrices show severe cross-head outlier channels preventing tight 4-bit KV encoding, Hadamard rotation prior to storing Keys into long-context RAM slashes memory bloat cleanly 4x on mobile edge devices!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\Delta\mathbf{W}_{:, j:end}^{\mathrm{GPTQ}} = -\frac{w_j - \mathrm{quant}(w_j)}{[\mathbf{H}_{\mathrm{inv}}]_{jj}}\cdot (\mathbf{H}_{\mathrm{inv}})_{j,\, j:end} \quad (\text{128-Col Block Update!})\]</div>
+        <div class="read"><b>GPTQ Error-Compensated Quantization Rule (<code>ICLR 2023</code>):</b> applies exact second-order OBS updates continuously to absorb 4-bit and even 3-bit rounding noise into untouched right-side weights cleanly!</div>
+        <div class="eq-say"><b>Note One Limitation Of Heavy Hessian Fitting (<code>GPTQ</code>)!</b> <em>If calibration probes lack math/code diversity, aggressive GPTQ overfits calibration domains slightly more than pure scale-search <code>AWQ</code> (<code>which maintains clean generalization everywhere</code>!).</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathbf{X}\mathbf{W} = \big(\mathbf{X}\mathbf{H}_{\mathrm{had}}\big)\big(\mathbf{H}_{\mathrm{had}}^\top \mathbf{W}\big), \qquad \|\mathbf{H}_{\mathrm{had}}\mathbf{x}\|_\infty \ll \|\mathbf{x}\|_\infty \quad (\text{QuaRot 2024!})\]</div>
+        <div class="read"><b>Hadamard Orthogonal Outlier Invariance (<code>QuaRot NeurIPS 2024</code>):</b> applies fast \(\mathcal{O}(d\log d)\) butterfly rotations cleanly erasing emergent LLM channel spikes ahead of <code>INT4 x INT4</code> execution!</div>
+        <div class="eq-say"><b>Notice How Hadamard Differs From Diagonal <code>SmoothQuant</code>!</b> <em>While diagonal scaling shrinks one giant activation spike strictly by hurting one corresponding weight column, an orthogonal rotation mixes outlier energy smoothly over ALL channels evenly without hurting weights cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[s_{\mathrm{AWQ}}^* = \arg\min_{s_X} \;\big\|\mathbf{Q}(\mathbf{W}\cdot \mathbf{s}_X)\,(\mathbf{s}_X^{-1}\cdot \mathbf{X}) - \mathbf{W}\mathbf{X}\big\|_F, \quad \mathbf{s}_X = \mathbf{s}_{\mathrm{act}}^{\alpha^*}\]</div>
+      <div class="read"><b>Activation-Aware Weight Scaling Objective (<code>Lin et al., MLSys 2024</code>):</b> protects critical <code>1%</code> weights implicitly inside uniform <code>INT4</code> kernels via single-exponent channel amplification!</div>
+      <div class="eq-say"><b>Keep First &amp; Last Embeddings Plus LM Head At <code>FP16/INT8</code>!</b> <em>Because vocab tables hold distinct token semantics cleanly outside deep transformer mixing, keeping <code>lm_head</code> at 8+ bits saves massive token drift cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Asymmetric <code>INT4</code> + Activation-Zero Unpacking Speeds Edge LLM Decode 3.5x</summary>
+      <div>
+        <p>Inspect practical <code>W4A16</code> integer-pack execution inside edge GPU/SoC memory (<code>llama.cpp</code>, <code>TensorRT-LLM</code>, <code>MLC-LLM</code>): packing eight <code>uint4</code> integers tightly inside a single 32-bit word (<code>0xABCDEF12</code>) transfers 4x fewer bytes across slow LPDDR5 pins (<code>Section 20.1</code>). Inside fast on-chip registers, a tiny 6-instruction bit-shift + mask trick (<code>lop3 / bitwise AND + subtract</code>) unpacks pairs smoothly straight to <code>FP16</code> right before Tensor Core execution—accelerating single-user robotics token generation cleanly from <code>~12 tok/s -> ~42 tok/s</code> cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Quantizing The Long-Context Key-Value Cache (<code>KV-INT8 / KV-INT4</code>) Without Breaking Attention</summary>
+      <div>
+        <p>Remember an equally huge bottleneck in edge agents (<code>Ch. 22.1</code>): at <code>32K</code> context length, the dynamic <strong>KV Cache</strong> easily eclipses static model weights in RAM! Applying symmetric per-channel or rotated (<code>QuaRot</code>) <code>INT8 / INT4</code> quantization cleanly onto cached <code>K</code> and <code>V</code> tensors cuts dynamic context memory <code>2x–4x</code> instantaneously (<code>keeping just the recent 128 local sliding window tokens un-quantized if desired for ultra-high precision cleanly!</code>). </p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv1" aria-label="LLM perplexity preservation comparison across Naive RTN W4, GPTQ, AWQ, and Hadamard QuaRot down to 3-4 bits"></canvas></div><figcaption>Edge LLM Fidelity: AWQ, GPTQ, and QuaRot rescue 4-bit language coherence where naive RTN collapses.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv2" aria-label="Hidden vector kurtosis drop diagram comparing spiky raw activation channel peaks vs flat rotated Hadamard distributions"></canvas></div><figcaption>Hadamard Outlier Dispersion: orthogonal rotations flatten massive single-channel spikes safely into uniform grids.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s6-md">Method (1=RTN 2=AWQ 3=GPTQ 4=QuaRot)</label><output id="s6-md-o"></output></div><input type="range" id="s6-md" min="1" max="4" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s6-bt">Weight Bits (3/4/8)</label><output id="s6-bt-o"></output></div><input type="range" id="s6-bt" min="3" max="8" step="1" value="4"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s6-k1"></div><div class="k">Wikitext PPL</div></div>
+          <div class="stat"><div class="v" id="s6-k2"></div><div class="k">Peak Spike Ratio</div></div>
+          <div class="stat"><div class="v" id="s6-k3"></div><div class="k">7B Weights GB</div></div>
+          <div class="stat"><div class="v" id="s6-k4"></div><div class="k">Edge Orin Rate</div></div>
+        </div>
+        <p class="note" id="s6-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Rescuing Sub-8-Bit Edge LLMs:</strong> Observing naive RTN perplexity collapse versus crisp <code>AWQ</code>, <code>GPTQ</code>, and <code>QuaRot</code> curves makes outlier suppression non-negotiable for language and VLM deployment (<code>Ch. 19.10</code>): protecting salient weight columns paired with orthogonal Hadamard rotations or smoothed LayerNorm channel migration collapses activation kurtosis cleanly so compact 4-bit edge robotics engines sustain sharp reasoning inside gigabyte-tight LPDDR budgets.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 7 -->
+<section class="chap" id="fp8-int8-deployment-formats">
+  <div class="wrap">
+    <div class="tag">Section 07 &middot; Modern E4M3 / E5M2 Floating Formats vs Integer Kernels &amp; Verification</div>
+    <h2>FP8 (<code>E4M3</code>/<code>E5M2</code>) vs integer datapaths &amp; hardware verification</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Emerging generation edge Tensor Cores and robotics GPUs (<code>Hopper / Ada / Orin successors / Thor</code>) introduce native 8-bit IEEE floating-point datapaths alongside traditional <code>INT8</code>: <span class="tip" tabindex="0" data-tip="FP8 E4M3 uses 1 sign bit, 4 exponent bits, and 3 mantissa bits—providing floating logarithmic resolution across [-448, +448] for forward weights and activations without dense integer rounding cliffs!"><strong>FP8 (<code>E4M3</code> &amp; <code>E5M2</code>, Micikevicius et al., 2022)</strong></span>! Why do hardware architects offer <code>FP8</code> alongside <code>INT8</code>? Compare dynamic range geometry directly: fixed-point <code>INT8</code> packs all 256 grid ticks evenly spaced across <code>[-127, +127]</code> (<code>great when signals sit cleanly bounded uniformly inside [-1, +1]</code>), whereas floating <code>FP8 E4M3</code> concentrates precision exponentially close to zero (<code>spacing 0.00195 near zero while still stretching cleanly up to +/- 448</code>!)—allowing un-calibrated outlier channels (<code>like transformer attention values</code>) to quantize smoothly via one single scalar exponent multiplier without brittle channel migration or <code>QAT</code>!</p>
+      <p>Wait—never assume <code>FP8</code> magically wins everywhere on embedded hardware: floating-point <code>FP8</code> adders/multipliers remain larger and burn <code>~1.5x–2.0x</code> more CMOS silicon gate area &amp; dynamic millijoules than pure <code>INT8</code> integer MACs (<code>because normalizing mantissa shifts + exponent tracking cost logic gates</code>), and microcontrollers + ultra-low-power NPUs (<code>Ethos-U, Hexagon, Cortex-M</code>) strictly execute <code>INT8 / INT16</code> cleanly! Always benchmark target hardware format parity, verifying per-layer <span class="tip" tabindex="0" data-tip="Layer-by-Layer Cosine Sensitivity Bisection tracks intermediate feature alignment systematically against FP32 baselines to isolate exact quantized operator bottlenecks for mixed-precision protection."><code>Cosine Similarity &amp; SQNR</code></span> directly inside cross-runtime audits (<a href="../onnx-model-portability/">Ch. 20.6</a>). And track emerging <span class="tip" tabindex="0" data-tip="OCP Microscaling (MXFP4/MXFP8) binds one shared 8-bit scale exponent strictly per contiguous 32-element hardware block, marrying logarithmic accuracy with tiny 4-bit tensor throughput cleanly."><strong>OCP Microscaling Formats (<code>MXFP4 / MXFP8</code>)</strong></span> locking one shared scale factor every 32 contiguous 4-bit elements cleanly in next-generation silicon! Trace concretely why <code>MXFP4</code> (<code>4-bit minifloats sharing 8-bit E8M0 scales every 32 numbers</code>) bridges classical integer vs float tradeoffs cleanly: narrowing variance normalization scopes down strictly to 32-element contiguous blocks cuts calibration outlier fragility completely while holding overhead metadata strictly to <code>8 / 32 = 0.25 bits/elem</code>—supporting zero-tuning drop-in LLM inference directly cleanly inside hardware pipelines!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{FP8}_{\mathrm{E4M3}}:\; x = (-1)^s \cdot 2^{e-7}\!\left(1 + \frac{m}{8}\right) \in [-448, 448], \qquad \mathrm{E5M2} \in [-57344, 57344]\]</div>
+        <div class="read"><b>FP8 Dual-Format Precision Specification (<code>Micikevicius et al., 2022</code>):</b> dedicates higher-mantissa <code>E4M3</code> smoothly to forward inference weights/activations while saving wide-exponent <code>E5M2</code> for gradients!</div>
+        <div class="eq-say"><b>Scale FP8 Inputs Into <code>[0.1, 400]</code> Range Via Delayed Per-Tensor Scaling!</b> <em>Dividing tensors smoothly by <code>max / 448</code> keeps hot features inside full 3-bit normal sub-bands without underflow!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{E}_{\mathrm{int8\text{-}MAC}} &lt; \mathrm{E}_{\mathrm{FP8\text{-}MAC}} \ll \mathrm{E}_{\mathrm{FP16\text{-}MAC}} \quad\big(\text{Exact Integer Arithmetic Minimizes Gates!}\big)\]</div>
+        <div class="read"><b>CMOS Silicon Area &amp; Power Ordering:</b> pins integer <code>INT8</code> permanently ahead of floating <code>FP8</code> on ultra-low-power sub-watt microcontrollers and wearable IoT silicon!</div>
+        <div class="eq-say"><b>Hardware Choice Governs Format Selection!</b> <em>Run <code>INT8 / W4</code> on Arm MCUs &amp; dedicated mobile NPUs; leverage <code>FP8</code> cleanly on latest-gen robotics GPUs (<code>Thor/Ada</code>) when minimal calibration effort is desired!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{LayerDrift}(\ell) = 1 - \frac{\langle \mathbf{y}_{\mathrm{FP32}}^{(\ell)},\; \mathbf{y}_{\mathrm{Q}}^{(\ell)}\rangle}{\|\mathbf{y}_{\mathrm{FP32}}^{(\ell)}\|_2\,\|\mathbf{y}_{\mathrm{Q}}^{(\ell)}\|_2} \le 10^{-3} \quad \big(\text{Per-Layer Debug Bisection!}\big)\]</div>
+      <div class="read"><b>Layer-By-Layer Cosine Sensitivity Bisection Audit:</b> catches the exact broken quantized layer causing downstream accuracy failure instantly cleanly!</div>
+      <div class="eq-say"><b>Leave Just The Top 2 Most Sensitive Layers At <code>FP16 / INT16</code> (<code>Sensitivity Fallback</code>)!</b> <em>Inspecting layer cosine drop pinpoints 1 or 2 bad layers (<code>often first or final bounding-box regression</code>); keeping just those 2 un-quantized restores full fidelity cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Diagnosing Broken Quantized Models Layer-By-Layer With Cosine Similarity Plots</summary>
+      <div>
+        <p>Use an instantaneous 30-second diagnostic script whenever a newly quantized model fails evaluation (<code>dropping e.g. from 82% down to 14%</code>): run 20 calibration inputs concurrently through BOTH the FP32 reference graph and the Quantized (<code>FakeQuant</code> or TensorRT/ORT) graph hooking every layer output; compute layer-wise Cosine Similarity (<code>or Signal-to-Noise SQNR</code>) from layer <code>0</code> down to final logits. Almost invariably, accuracy drops cleanly at <em>one specific layer spike</em> (<code>e.g. Swish output overflow, broken residual scale join, or asymmetric bounding coord</code>)—pin that single offending operator into <code>INT16 / FP16</code> fallback cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Why Sub-Normal Underflow Hurts <code>E4M3</code> Near <code>1e-4</code> Unless Dynamic Per-Block <code>MXFP8</code> Scales Apply</summary>
+      <div>
+        <p>Track next-generation emerging Microscaling standards (<code>OCP MXFP4 / MXFP8</code>): standard <code>FP8 E4M3</code> underflows tiny <code>1e-4</code> variances smoothly down to zero unless tensor-wide scalers match distributions cleanly! Emerging <strong>Microscaling (<code>MX</code>)</strong> hardware stores one shared <code>8-bit E8M0</code> exponent every <code>32</code> contiguous <code>4-bit</code> or <code>8-bit</code> elements (<code>adding only 0.25 bits/weight!</code>), combining blockwise exponential dynamic range directly alongside dense low-bit MAC execution cleanly.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv1" aria-label="Dynamic spacing distribution curve comparing linear INT8 precision against logarithmic FP8 E4M3 resolution"></canvas></div><figcaption>Format Lattice Spacing: INT8 excels uniformly on dense bounded inputs; FP8 E4M3 spans logarithmic dynamic tails.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv2" aria-label="Layer-by-layer SQNR diagnostic trace pinpointing sudden Layer 14 overflow drop rescued by mixed-precision fallback"></canvas></div><figcaption>Layer Bisection Sensitivity: pinning one outlier-sensitive block cleanly rescues downstream SQNR.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s7-fm">Format (1=INT8 2=E4M3 3=MXFP4)</label><output id="s7-fm-o"></output></div><input type="range" id="s7-fm" min="1" max="3" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s7-fb">Mixed Fallback Layers (#)</label><output id="s7-fb-o"></output></div><input type="range" id="s7-fb" min="0" max="4" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s7-k1"></div><div class="k">Min Step Near Zero</div></div>
+          <div class="stat"><div class="v" id="s7-k2"></div><div class="k">Max Normal Range</div></div>
+          <div class="stat"><div class="v" id="s7-k3"></div><div class="k">Output Cos Sim</div></div>
+          <div class="stat"><div class="v" id="s7-k4"></div><div class="k">Energy Profile</div></div>
+        </div>
+        <p class="note" id="s7-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Mixed-Precision Debugging Precision:</strong> Running systematic layer-by-layer Cosine Similarity sweeps detects single broken sensitive operators (<code>such as wide LayerNorm variances, unscaled bounding regression outputs, or sharp Swish tails</code>) instantaneously cleanly—allowing surgical 2-layer <code>FP16</code> fallback protection to restore 99%+ model parity without surrendering compact <code>INT8</code>/<code>FP8</code> memory or latency wins cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 8 -->
+<section class="chap" id="quantization-pitfalls-drift-overflow">
+  <div class="wrap">
+    <div class="tag">Section 08 &middot; Saturation Clamping Bugs, Calibration Drift, Unfused Residual Mismatches &amp; Softmax Tail Cuts</div>
+    <h2>Critical quantization failures: outlier blowups, QAT/PTQ drift &amp; residuals</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Four recurring edge-quantization traps silently sabotage production launches even after passing unit scale math: First is <span class="tip" tabindex="0" data-tip="Un-Represented Calibration Outliers occur when tiny 50-sample calibration batches miss rare high-glare sunset camera frames or emergency scream audio spikes—causing physical field inputs to saturate hard against clipped quantization rails!"><strong>Out-of-Calibration Dynamic Saturation Clipping</strong></span>! Calibrating PTQ <code>MinMax / KL</code> thresholds exclusively on 50 serene indoor daytime images leaves cameras completely blind whenever a bright car headlight hits pixel ceilings (<code>+255</code>) or a loud machinery clank drives audio features far past training ranges—crushing true object detection cleanly!</p>
+      <p>Second is <span class="tip" tabindex="0" data-tip="Detection Bounding-Box &amp; Coordinate Sub-Pixel Quantization Loss happens when regressing sensitive continuous floats (<code>[cx, cy, w, h]</code> pixels or robot SE3 coordinates) down into coarse 8-bit outputs, inducing quantized grid jitter!"><strong>Final Coordinate Head <code>INT8</code> Grid Step Jitter</strong></span>: while softmax logits tolerate coarse quantization smoothly (<code>rankings hardly flip!</code>), continuous regression outputs (<code>bounding-box coordinates, optical flow offsets, or robotic joint torques Ch. 19.10</code>) suffer visible grid-step vibration (<code>~0.5% range jumps per LSB!</code>) if output heads sit compressed down to <code>INT8</code>—ALWAYS keep final continuous regression layers in <code>FP16 / FP32</code> (<code>zero runtime delay!</code>) cleanly! Third is <span class="tip" tabindex="0" data-tip="Banker Rounding vs Half-Up Tie Drift separates Python torch.round (round-half-even) from hardware shift units (round-half-up), shifting deep integer chains subtly by ~1-2 LSBs."><strong>QAT Simulation vs Hardware Compiler Scale Mismatch</strong></span> (<code>PyTorch FakeQuant assuming symmetric range while target compiler casts unsigned asymmetric or rounds differently!</code>), and fourth is <span class="tip" tabindex="0" data-tip="Skip-Branch Residual Phase Skew strikes when long trunk blocks and short parallel identity skips drift out of coordinated quantization scales across deep stacks."><strong>Multi-Branch Skip Rescaling Drift</strong></span> where diverging long vs short residual skip scales inject phase skews cleanly across deep encoders.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\Delta x_{\mathrm{coord}} = S_{\mathrm{head}} = \frac{W_{\mathrm{img}}}{255} \approx 2.5\;\mathrm{pixels/LSB} \;\implies\; \text{Keep Final Heads At FP16!}\]</div>
+        <div class="read"><b>Continuous Regression Head Step Quantization Hazard:</b> maps coarse 256-bin grids directly onto visible pixel/pose boundary quantization jitter unless final projection stays high-precision!</div>
+        <div class="eq-say"><b>Always Quantize Up To <code>Last Linear Inputs</code> — Never Output Box Heads!</b> <em>Dequantizing the tiny final 1x1 detection head back cleanly to <code>FP16</code> costs &lt; 0.05 ms while curing sub-pixel wobble completely!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[P_{\mathrm{clip\text{-}field}}(x_{\mathrm{OOD}}) \gg P_{\mathrm{clip\text{-}val}} \;\implies\; \text{Include Bright/Noisy Corner Clips In PTQ Calibration!}\]</div>
+        <div class="read"><b>Calibration Domain Coverage Safeguard:</b> prevents field illumination extremes and microphone saturation peaks from hitting tight calibration ceilings!</div>
+        <div class="eq-say"><b>Use Diverse Multi-Condition Calibration Pools (<code>200–500 Samples</code>)!</b> <em>Cover glare, low-light, loud noise, and bright high-contrast textures uniformly when freezing PTQ activation scales cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Parity\text{-}Test:}\quad \max_i \big|f_{\mathrm{TargetBoard}}(x_i) - f_{\mathrm{QAT\text{-}Sim}}(x_i)\big| \le 2\,\mathrm{LSB}\]</div>
+      <div class="read"><b>Compiler-to-Framework Bitwise Fidelity Contract:</b> detects silent compiler mismatches (<code>different rounding half-to-even vs round-half-away-from-zero!</code>) prior to deployment!</div>
+      <div class="eq-say"><b>Check Target Hardware Quantization Export Rules Early!</b> <em>Verify right on Day 1 that your QAT library aligns mathematically (<code>per-channel axis, symmetric signed, zero-points</code>) cleanly with TFLite / TensorRT / ONNX (<code>Ch. 20.6</code>)!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Asymmetric Rounding Rules (<code>Banker Round Half-Even</code> vs <code>Away-From-Zero</code>) Cause Subtle Drift</summary>
+      <div>
+        <p>Track a tiny discrepancy often overlooked across desktop PyTorch vs embedded NPUs: Python/PyTorch <code>torch.round(0.5) == 0</code> uses <em>round-half-to-even (Banker&rsquo;s rounding)</em>, whereas fast hardware integer bit-add (<code>+ 2^(n-1) >> n</code>) executes <em>round-half-up</em> (<code>or round-half-away-from-zero</code>)! Across millions of products, consistent <code>+0.5</code> vs alternating ties shifts output logits subtly by <code>1–2 LSBs</code>—requiring exact tolerance verification checks rather than demanding zero bit differences!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Inspecting Un-Equalized Softmax Temperature Sensitivity On Quantized Self-Attention</summary>
+      <div>
+        <p>Uncover why attention <code>Q * K^T / sqrt(d)</code> degrades violently if quantized carelessly: exponential Softmax maps <code>exp(+12)</code> to <code>162,754</code> while <code>exp(0) = 1</code>—a tiny <code>0.15</code> rounding error on large <code>QK</code> attention peaks shifts post-Softmax weights strongly! Keep Softmax accumulation in high precision (<code>16-bit LUT or FP16</code>) cleanly inside mixed-precision edge ViT engines.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv1" aria-label="Regression bounding box jitter scatter showing discrete staircase quantization steps on INT8 outputs vs crisp FP16"></canvas></div><figcaption>Output Head Jitter: keeping regression box heads un-quantized eliminates sub-pixel tracking noise.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv2" aria-label="Saturation error jump plot when dynamic range scales miss high-contrast outdoor glare scenes"></canvas></div><figcaption>Domain Saturation Trap: narrow calibration sets blow up clipping error cleanly under bright edge glare.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s8-gl">Field Glare Factor (x Calib)</label><output id="s8-gl-o"></output></div><input type="range" id="s8-gl" min="1.0" max="4.0" step="0.2" value="1.6"></div>
+        <div class="ctrl"><div class="top"><label for="s8-hd">Box Head Precision (8 or 16)</label><output id="s8-hd-o"></output></div><input type="range" id="s8-hd" min="8" max="16" step="8" value="16"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s8-k1"></div><div class="k">Head Jitter px</div></div>
+          <div class="stat"><div class="v" id="s8-k2"></div><div class="k">Clipped Ratio %</div></div>
+          <div class="stat"><div class="v" id="s8-k3"></div><div class="k">mAP Drop %</div></div>
+          <div class="stat"><div class="v" id="s8-k4"></div><div class="k">Pipeline Health</div></div>
+        </div>
+        <p class="note" id="s8-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Calibration Coverage &amp; Continuous Head Protection:</strong> Contrast clean box smoothness under <code>FP16</code> coordinate decoding against quantized staircase noise (<code>~2.5 px/LSB</code>) on INT8 regression bounds: excluding lightweight continuous spatial box/pose heads cleanly alongside diverse sunny/dark/noisy calibration coverage removes both sub-pixel wobble and sunlit glare rail saturation completely cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 9 -->
+<section class="chap" id="projects">
+  <div class="wrap">
+    <div class="tag">Section 09 &middot; Reproducible Dyadic Integer Multiplication &amp; SmoothQuant Proofs</div>
+    <h2>Practical projects: dyadic Q31 fixed-point &amp; SmoothQuant NumPy proofs</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Validate exact integer-only execution and outlier migration directly inside our interactive quantization workbench and standalone NumPy verification suite cleanly below: observe Q31 integer shift (<code>117</code>) matching FP32 multiplication bit-for-bit across integer accumulators, verify <code>7.11e-15</code> algebraic invariance across <code>SmoothQuant</code> migration scaling, and watch <code>INT8</code> quantized output MSE plunge <strong>9.5x from <code>0.0940</code> straight down to <code>0.0099</code></strong> cleanly!</p>
+    </div>
+
+    <div class="lab">
+      <div class="three">
+        <figure><div class="plot ar-4x3"><canvas id="p-cv1" aria-label="Integer-only Q31 dyadic multiplier parity comparing 117 == 117 against floating reference across sweeps"></canvas></div><figcaption>Dyadic Parity Check: confirms integer-only Q31 shift tracks FP32 reference strictly within 1 LSB.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv2" aria-label="SmoothQuant MSE plunge dropping 9.5x from 0.0940 down to 0.0099 via channel outlier migration"></canvas></div><figcaption>SmoothQuant Collapse: balances outlier dynamic ranges cleanly cutting INT8 MSE by 9.5x.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv3" aria-label="Alpha migration sensitivity bowl showing optimal INT8 MSE minimum centered near alpha=0.5"></canvas></div><figcaption>Migration Sweet Spot: tuning alpha cleanly balances activation vs weight rounding pain.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="btns">
+          <button class="btn primary" id="p-run" type="button">Execute Quantization Proof</button>
+          <button class="btn" id="p-def" type="button">Reset Worked Benchmark (M=0.009375 / alpha=0.50)</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="p-ac">INT32 Acc (12450 Worked)</label><output id="p-ac-o"></output></div><input type="range" id="p-ac" min="2000" max="25000" step="250" value="12450"></div>
+        <div class="ctrl"><div class="top"><label for="p-al">Smooth Alpha (0.50 Worked)</label><output id="p-al-o"></output></div><input type="range" id="p-al" min="0.0" max="1.0" step="0.05" value="0.50"></div>
+        <div class="ctrl"><div class="top"><label for="p-ol">Outlier Gain (45x Worked)</label><output id="p-ol-o"></output></div><input type="range" id="p-ol" min="5" max="60" step="5" value="45"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="p-k1"></div><div class="k">Dyadic Int Output</div></div>
+          <div class="stat"><div class="v" id="p-k2"></div><div class="k">Float Ref Output</div></div>
+          <div class="stat"><div class="v" id="p-k3"></div><div class="k">Orig vs Smooth MSE</div></div>
+          <div class="stat"><div class="v" id="p-k4"></div><div class="k">Algebraic Invariance</div></div>
+        </div>
+        <p class="note" id="p-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>SmoothQuant Channel Migration &amp; Mixed-Precision Sensitivity Allocation:</strong> Post-training <code>INT8</code> quantisation routinely breaks Transformer residual streams because systematic activation outlier channels force wide symmetric ranges that crush remaining normal dimensions into a handful of discrete bins. Migrating difficulty from activations onto weights via per-channel scaling preserves mathematical equivalence cleanly while shrinking activation MSE by nearly an order of magnitude (from <code>0.094</code> down to <code>0.0099</code> in balanced scaling tests). Where residual block outputs or attention softmax inputs remain unusually sensitive under uniform 8-bit representation, selectively promoting those specific layers to <code>INT16</code> activations or <code>FP16</code> preserves end-to-end fidelity with under 8% memory overhead.</p>
+    </div>
+
+    <div class="tbl-wrap"><table class="hand" aria-label="Quantization Method Selection Table Across Microcontrollers, Mobile NPUs, Vision Transformers, and Edge LLMs">
+      <thead><tr><th>Target Workload</th><th>Recommended Scheme</th><th>Calibration / Training</th><th>Expected Quality &amp; Hardware Yield</th></tr></thead>
+      <tbody>
+        <tr><td>Cortex-M Vision / KWS</td><td>Symmetric W + Affine A (<code>INT8</code>)</td><td>PTQ MinMax / LSQ QAT</td><td>Pure dyadic <code>Q31</code> integer CMSIS-NN; <code>&lt; 0.4%</code> drop, 4x size cut</td></tr>
+        <tr><td>Depthwise Slim Nets (<code>4-bit</code>)</td><td>Per-Channel + LSQ QAT (<code>INT4/8</code>)</td><td>20-Epoch QAT + BN Freeze</td><td>Recovers <code>ReLU6</code> depthwise bottlenecks cleanly inside <code>W4A8</code></td></tr>
+        <tr><td>Transformers (<code>W8A8</code> Compute)</td><td>SmoothQuant (<code>alpha=0.5–0.8</code>)</td><td>512 Calibration Seq</td><td>Cuts outlier activation MSE 9.5x; enables fast <code>INT8</code> GEMMs!</td></tr>
+        <tr><td>Edge LLM Decode (<code>M=1</code> BW Bound)</td><td>Groupwise <code>W4A16</code> (<code>AWQ/GPTQ</code>)</td><td>128 Samples (<code>g=128</code>)</td><td>Cuts DRAM reads 3.8x vs FP16 (<code>~3.5x faster tokens/s!</code> cleanly!)</td></tr>
+        <tr><td>Sub-4b Edge Extreme (<code>W4A4</code>)</td><td>QuaRot Hadamard + GPTQ</td><td>Hadamard Orthogonal + Calib</td><td>Flattens kurtosis cleanly across both activations and weights!</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="prose">
+      <p>Navigate quantization selection directly from this five-row rubric before finalizing hardware deployment builds: deploy strictly integer-only <code>Q31</code> dyadic pipelines (<code>verified cleanly above: 117 == 117 with ZERO floating instructions</code>) on Cortex-M microcontrollers and sub-watt mobile NPUs cleanly; stabilize transformer compute prefill with cost-free <code>SmoothQuant</code> scales folded directly into adjacent LayerNorm/RMSNorm parameters (<code>confirmed cleanly cutting INT8 MSE 9.5x from 0.0940 -> 0.0099 with 7.11e-15 floating parity!</code>); unlock blazing single-user token decode speedups cleanly on Orin/Snapdragon modules via groupwise <code>g=128 AWQ / GPTQ W4A16</code>; protect continuous output regression heads cleanly inside <code>FP16</code>; and run layer-by-layer Cosine audits against desktop references right before packaging portable exchange graphs (<a href="../onnx-model-portability/">Ch. 20.6</a>)!</p>
+    </div>
+
+    <div class="code-top">
+      <span>Python verification script &middot; Exact Dyadic Integer Scaling &amp; SmoothQuant Outlier Mitigation Proof</span>
+      <button class="btn" id="copy-py" type="button">Copy Python Verification Script</button>
+    </div>
+<pre class="code" id="py-code">
+import numpy as np
+
+def verify_quantisation():
+    np.random.seed(19)
+    # 1. Dyadic integer-only scaling: M = (Sx * Sw) / Sy = 2^-n * M0
+    Sx, Sw, Sy = 0.025, 0.015, 0.04
+    M = (Sx * Sw) / Sy
+    M0_float, exp_shift = np.frexp(M)
+    n_shift = -int(exp_shift)
+    q31_M0 = int(round(M0_float * (1 &lt;&lt; 31)))
+    acc_int32 = 12450
+    total_shift = 31 + n_shift
+    y_int_only = (acc_int32 * q31_M0 + (1 &lt;&lt; (total_shift - 1))) &gt;&gt; total_shift
+    y_fp = int(round(acc_int32 * M))
+    assert abs(y_int_only - y_fp) &lt;= 1
+
+    # 2. SmoothQuant invariance &amp; outlier MSE drop
+    X = np.random.randn(16, 32)
+    X[:, 3] *= 45.0
+    X[:, 17] *= 30.0
+    W = np.random.randn(32, 24) * 0.2
+    Y_orig = X @ W
+    alpha = 0.5
+    s = (np.max(np.abs(X), axis=0) ** alpha) / (np.max(np.abs(W), axis=1) ** (1.0 - alpha) + 1e-8)
+    X_sm, W_sm = X / s[None, :], s[:, None] * W
+    Y_sm = X_sm @ W_sm
+    assert np.max(np.abs(Y_orig - Y_sm)) &lt; 1e-12
+
+    def q8(A):
+        sc = np.max(np.abs(A)) / 127.0
+        return np.round(A / sc) * sc
+    mse_orig = np.mean((q8(X) @ q8(W) - Y_orig) ** 2)
+    mse_sm = np.mean((q8(X_sm) @ q8(W_sm) - Y_orig) ** 2)
+    assert mse_sm &lt; mse_orig
+    print(f"Dyadic={y_int_only} vs FP={y_fp} | SmoothQuant Inv={np.max(np.abs(Y_orig-Y_sm)):.2e} | MSE {mse_orig:.3f}-&gt;{mse_sm:.4f}")
+
+if __name__ == "__main__":
+    verify_quantisation()
+</pre>
+  </div>
+</section>
+
+<!-- SECTION 10 -->
+<section class="chap" id="summary">
+  <div class="wrap">
+    <div class="tag">Section 10 &middot; Chapter Summary &amp; Authoritative References</div>
+    <h2>Summary, quantization checklists &amp; primary literature</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p><strong>Hardware-Aware Quantisation</strong> completes the core arithmetic toolkit needed to deploy massive modern AI models into fast integer silicon! Mastering <strong>Affine Exact-Zero Scales &amp; Bias-Folded Zero-Points</strong>, pure <strong>Dyadic Q31 Multiplier Shifts (<code>117 == 117</code> integer parity without float units!)</strong>, <strong>Per-Channel vs Groupwise (<code>g=128</code>) &amp; Dynamic Per-Token Granularities</strong>, adaptive <strong>FakeQuant STE / LSQ / AdaRound</strong> learning, and outlier-taming <strong>SmoothQuant (<code>9.5x INT8 MSE drop!</code>), AWQ, GPTQ &amp; Hadamard QuaRot</strong> scales eliminates floating bottlenecks cleanly! Standardizing serialized graphs so every quantized operator compiles portably across mobile, desktop, and accelerator engines launches immediately next inside <a href="../onnx-model-portability/">ONNX and Model Portability (Ch. 20.6)</a>!</p>
+      <p>Institutionalize five strict verification practices whenever converting models onto low-precision accelerators: enforce exact zero representation and <code>INT32</code> bias resolution (<code>never drop biases down to 8 bits!</code>); assign per-channel weight scales across convolutional filters (<code>or apply Cross-Layer Equalization ahead of fixed per-tensor targets</code>); fold normalization scales (<code>SmoothQuant</code>) straight into adjacent normalization weights for zero-overhead inference; protect continuous coordinate/torque output regression heads inside <code>FP16</code>; and run layer-wise Cosine Similarity parity audits cleanly against desktop FP32 baselines before shipping!</p>
+      <p>Synthesize clearly the practical edge LLM selection rule uniting DRAM bandwidth (<code>Ch. 20.1</code>) and precision arithmetic across modern embedded engines: at single-stream chatbot or robotic agent latency (<code>batch = 1</code>, strictly memory-bandwidth bound), shrinking weight fetches strictly via <code>AWQ</code> or <code>GPTQ</code> <code>W4A16</code> delivers massive <code>3x–3.8x</code> tokens/sec acceleration (<code>while leaving dynamic activations fast FP16</code>); conversely, during <code>4K–32K</code> vision-token prefill (<code>compute bound!</code>), deploying orthogonal rotated <code>QuaRot W4A4</code> or <code>SmoothQuant W8A8</code> unlocks full <code>2x–4x</code> INT4/INT8 Tensor Core matrix throughput cleanly! Concluding this arithmetic deep-dive, observe how every hardware quantization optimization reinforces end-to-end model efficiency across Part XX: squeezing activation dynamic ranges via SmoothQuant, Hadamard rotations, and MSE clipping lets real integer ALUs replace bulky floating-point multipliers completely via exact Q31 dyadic shifts; protecting critical heads via mixed precision avoids subtle pixel or force jitter while recovering over 99% accuracy cleanly inside quarter-sized INT8/W4 memory footprints ready directly for cross-vendor packaging in ONNX (<a href="../onnx-model-portability/">Ch. 20.6</a>) cleanly!</p>
+      <ul>
+        <li><strong>Use Pure Dyadic Q31 Shifts (<code>frexp</code>) On Float-Free Embedded Chips:</strong> execute zero float ops natively!</li>
+        <li><strong>Always Keep Weight Zero-Point Symmetric (<code>Z_w = 0</code>):</strong> fold activation offset cross-sums offline into INT32 biases!</li>
+        <li><strong>Mitigate Transformer Outliers Smoothly Ahead Of W8A8 (<code>SmoothQuant</code>) Or Rotate (<code>QuaRot</code>):</strong> prevent uniform lattice wipeouts!</li>
+        <li><strong>Quantize Backbones Yet Leave Final Regression Coords In High Precision:</strong> stop pixel/pose wobble effortlessly!</li>
+        <li><strong>Verify Compiler-to-Simulation Parity (<code>&lt;= 2 LSB</code>) End-to-End:</strong> detect rounding-tie drift before field launch!</li>
+      </ul>
+    </div>
+    <div class="prose">
+      <p>Mastering affine zero-point invariants, pure integer Q31 dyadic rescaling, channel-wise vs groupwise scaling granularity, differentiable <code>LSQ</code> step-size optimization, and activation outlier mitigation (<code>SmoothQuant</code>, <code>AWQ</code>, <code>QuaRot</code>) transforms low-precision hardware from an accuracy hazard into a predictable performance multiplier. Paired cleanly with continuous verification parity gates against floating baselines (<code><= 2 LSB</code> tolerance &amp; <code>CosSim >= 0.999</code>), edge systems unlock deterministic speed cleanly inside strict wattage ceilings ahead of portable ONNX export (<a href="../onnx-model-portability/">Ch. 20.6</a>).</p>
+    </div>
+    <div class="prose">
+      <p><strong>Dyadic Arithmetic Exactness &amp; Hardware Accumulator Alignment:</strong> Edge integer NPUs eschew floating-point multipliers inside convolutional engines in favour of exact dyadic shifts \(M \approx M_0 \cdot 2^{-n}\). Replacing real-valued rescaling factors with 31-bit fixed-point multipliers and bitwise right shifts achieves bit-for-bit reproducibility across ARM Ethos-U, Hexagon DSP, and CMSIS-NN pipelines without floating-point pipeline stalls. Practitioners must verify that rounding ties follow hardware symmetric conventions (round-half-to-even or round-half-away-from-zero) and ensure asymmetric zero-points do not trigger expensive runtime subtraction loops when weight zero-points can be fixed strictly at zero.</p>
+      <p><strong>Calibration Curvature Diagnostics &amp; Fake-Quantised Training Stability:</strong> During Quantisation-Aware Training (<code>QAT</code>), Straight-Through Estimator (<code>STE</code>) gradients pass unchanged through rounding thresholds only inside active clipping bounds, causing gradient starvation if thresholds collapse prematurely. Freezing Batch-Normalisation running statistics after warmup, folding scale-shift weights carefully prior to step-size updates, and monitoring per-layer saturation fractions across 200 to 500 diverse validation samples prevents oscillation near quantisation bin edges and ensures smooth integer convergence.</p>
+    </div>
+    <h3>Authoritative References &amp; Foundational Sources</h3>
+    <ol class="refs">
+      <li>B. Jacob, S. Kligys, B. Chen, M. Zhu, et al., &ldquo;Quantization and training of neural networks for efficient integer-only-arithmetic inference,&rdquo; <em>CVPR</em>, 2018.</li>
+      <li>Y. Bengio, N. L&eacute;onard, and A. Courville, &ldquo;Estimating or propagating gradients through stochastic neurons for conditional computation,&rdquo; <em>arXiv:1308.3432</em>, 2013.</li>
+      <li>S. K. Esser, J. L. McKinstry, D. Bablani, R. Appuswamy, and D. S. Modha, &ldquo;Learned step size quantization,&rdquo; <em>ICLR</em>, 2020. (LSQ.)</li>
+      <li>M. Nagel, M. van Baalen, T. Blankevoort, and M. Welling, &ldquo;Data-free quantization through weight equalization and bias correction,&rdquo; <em>ICCV</em>, 2019.</li>
+      <li>M. Nagel, R. A. Amjad, M. van Baalen, C. Louizos, and T. Blankevoort, &ldquo;Up or down? Adaptive rounding for post-training quantization,&rdquo; <em>ICML</em>, 2020. (AdaRound.)</li>
+      <li>R. Banner, Y. Nahshan, and D. Soudry, &ldquo;Post training 4-bit quantization of convolutional networks for rapid-deployment,&rdquo; <em>NeurIPS</em>, 2019.</li>
+      <li>Y. Choukroun, E. Kravchik, F. Yang, and P. Kisilev, &ldquo;Low-bit quantization of neural networks for efficient inference,&rdquo; <em>ICCV Workshop</em>, 2019.</li>
+      <li>T. Dettmers, M. Lewis, Y. Belkada, and L. Zettlemoyer, &ldquo;LLM.int8(): 8-bit matrix multiplication for transformers at scale,&rdquo; <em>NeurIPS</em>, 2022.</li>
+      <li>G. Xiao, J. Lin, M. Seznec, H. Wu, J. Demouth, and S. Han, &ldquo;SmoothQuant: Accurate and efficient post-training quantization for large language models,&rdquo; <em>ICML</em>, 2023.</li>
+      <li>E. Frantar, S. Ashkboos, T. Hoefler, and D. Alistarh, &ldquo;GPTQ: Accurate post-training quantization for generative pre-trained transformers,&rdquo; <em>ICLR</em>, 2023.</li>
+      <li>J. Lin, J. Tang, H. Tang, S. Yang, W.-M. Chen, et al., &ldquo;AWQ: Activation-aware weight quantization for LLM compression and acceleration,&rdquo; <em>MLSys</em>, 2024.</li>
+      <li>R. Krishnamoorthi, &ldquo;Quantizing deep convolutional networks for efficient inference: A whitepaper,&rdquo; <em>arXiv:1806.08342</em>, 2018.</li>
+      <li>K. Wang, Z. Liu, Y. Lin, J. Lin, and S. Han, &ldquo;HAQ: Hardware-aware automated quantization with mixed precision,&rdquo; <em>CVPR</em>, 2019.</li>
+      <li>S. Ashkboos, A. Mohtashami, M. L. Croci, B. Li, et al., &ldquo;QuaRot: Outlier-free 4-bit inference in rotated LLMs,&rdquo; <em>NeurIPS</em>, 2024.</li>
+      <li>P. Micikevicius, D. Stosic, N. Burgess, M. Cornea, et al., &ldquo;FP8 formats for deep learning,&rdquo; <em>arXiv:2209.05433</em>, 2022.</li>
+    </ol>
+    <div class="chap-nav">
+      <a href="../model-pruning-compression/">&larr; Previous: Model Pruning & Compression (Ch. 20.4)</a>
+      <span>Part XX &middot; Edge AI, TinyML &amp; Intelligent IoT &middot; Chapter 20.5</span>
+      <a href="../onnx-model-portability/">Next: ONNX and Model Portability (Ch. 20.6) &rarr;</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="ft">
+  <div class="wrap">
+    <div><strong>Dr. Anubha Parashar</strong> &middot; AI Interactive Lecture Book &middot; Ch. 20.5 Hardware-Aware Quantisation</div>
+    <div><a href="../">&uarr; Full Curriculum Index</a></div>
+  </div>
+</footer>
+
+<nav class="lx" aria-label="Chapter quick index">
+  <a href="#affine-asymmetric-symmetric-mapping"><i>01</i>Affine Mapping</a>
+  <a href="#dyadic-integer-only-arithmetic"><i>02</i>Dyadic Integer Math</a>
+  <a href="#worked-dyadic-smoothquant-proofs"><i>03</i>Worked Math</a>
+  <a href="#qat-ste-lsq-gradient-training"><i>04</i>QAT & STE</a>
+  <a href="#granularity-channel-token-group"><i>05</i>Granularity</a>
+  <a href="#llm-quantization-gptq-awq-quarot"><i>06</i>LLM Quantization</a>
+  <a href="#fp8-int8-deployment-formats"><i>07</i>FP8 & Formats</a>
+  <a href="#quantization-pitfalls-drift-overflow"><i>08</i>Limits & Traps</a>
+  <a href="#projects"><i>09</i>Experiments</a>
+  <a href="#summary"><i>10</i>Summary</a>
+</nav>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const C = { bg: '#ffffff', fg: '#16202A', muted: '#586572', line: '#D6DCE1', soft: '#E8ECEF', ink: '#2747C9', lda: '#166534', cA: '#0F8278', cB: '#CF7F12', cC: '#BE2F48', purple: '#7848A4' };
+  const DPR = () => Math.min(2, window.devicePixelRatio || 1);
+  function prep(id) {
+    const cv = document.getElementById(id); if (!cv) return null;
+    const rc = cv.getBoundingClientRect(), d = DPR();
+    const w = Math.max(280, Math.round(rc.width || cv.parentElement?.clientWidth || 640));
+    const h = Math.max(190, Math.round(rc.height || w * 0.625));
+    if (cv.width !== w * d || cv.height !== h * d) { cv.width = w * d; cv.height = h * d; }
+    const ctx = cv.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || C.bg;
+    ctx.fillRect(0, 0, w, h);
+    return { ctx, w, h };
+  }
+  function grid(ctx, p, x0, x1, y0, y1, xl, yl, ny = 4) {
+    const { l, r, t, b } = p;
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1;
+    for (let i = 0; i <= ny; i++) {
+      const yy = t + (b - t) * (i / ny);
+      ctx.beginPath(); ctx.moveTo(l, yy); ctx.lineTo(r, yy); ctx.stroke();
+      const val = y1 - (y1 - y0) * (i / ny);
+      ctx.fillStyle = C.muted; ctx.font = '10px "IBM Plex Mono", monospace'; ctx.textAlign = 'right';
+      ctx.fillText(Math.abs(val) >= 100 ? val.toFixed(0) : val.toFixed(2), l - 6, yy + 3.5);
+    }
+    ctx.beginPath(); ctx.moveTo(l, t); ctx.lineTo(l, b); ctx.lineTo(r, b); ctx.strokeStyle = C.muted; ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10.5px "IBM Plex Sans", sans-serif'; ctx.textAlign = 'right'; ctx.fillText(xl, r, b + 20);
+    ctx.textAlign = 'left'; ctx.fillText(yl, l + 4, t - 6);
+  }
+  const mapX = (x, x0, x1, p) => p.l + ((x - x0) / (x1 - x0 || 1)) * (p.r - p.l);
+  const mapY = (y, y0, y1, p) => p.b - ((y - y0) / (y1 - y0 || 1)) * (p.b - p.t);
+
+
+  const K = { pri: '#1765a3', sec: '#0f766e', warn: '#b45309', acc: '#b91c1c', mut: '#64748b', gri: '#d8e0eb', dark: '#0f172a' };
+  const el = id => document.getElementById(id);
+  function seg(cvId, fn) {
+    const btns = $$('#top .seg button');
+    const st = { value: btns[0] ? btns[0].dataset.hm : '' };
+    btns.forEach(b => b.addEventListener('click', () => {
+      btns.forEach(z => z.classList.remove('active'));
+      b.classList.add('active');
+      st.value = b.dataset.hm;
+      fn(st.value);
+    }));
+    const hStep = el('hero-step');
+    if (hStep && btns.length) hStep.addEventListener('click', () => {
+      const idx = (btns.findIndex(b => b.classList.contains('active')) + 1) % btns.length;
+      btns[idx].click();
+    });
+    return st;
+  }
+
+  function drawAxes(ctx, w, h, pad, xl, yl) {
+    ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(pad, pad); ctx.lineTo(pad, h - pad); ctx.lineTo(w - pad, h - pad); ctx.stroke();
+    ctx.fillStyle = K.mut; ctx.font = '11px Inter, sans-serif'; ctx.textAlign = 'center';
+    if (xl) ctx.fillText(xl, w / 2, h - 8);
+    if (yl) { ctx.save(); ctx.translate(14, h / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(yl, 0, 0); ctx.restore(); }
+  }
+
+  function renderHero(mode) {
+    const { ctx, w, h } = prep('hero-cv'); ctx.clearRect(0, 0, w, h);
+    const pad = 42, pw = w - 2 * pad, ph = h - 2 * pad;
+    drawAxes(ctx, w, h, pad, mode === 'smooth' ? 'Channel Index j' : (mode === 'qat' ? 'Precision Bits' : 'Integer Output Comparison'), mode === 'smooth' ? 'Dynamic Range' : (mode === 'qat' ? 'Retained Top-1 %' : 'Parity Check'));
+    if (mode === 'dyadic' || !mode) {
+      [['FP32 Scaled (117)', 0.78, K.pri], ['Dyadic Q31 Shift (117)', 0.78, K.sec]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 4, x = pad + 26 + idx * (pw / 2.2), bh = v * ph;
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 10.5px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm, x + bw / 2, h - pad - bh - 5);
+      });
+    } else if (mode === 'smooth') {
+      [0.2, 0.25, 0.96, 0.2, 0.78, 0.22].forEach((v, idx) => {
+        const bw = pw / 8, x = pad + 12 + idx * (pw / 6.2), bh = v * ph;
+        ctx.fillStyle = v > 0.7 ? K.acc : K.gri; ctx.fillRect(x, h - pad - bh, bw, bh);
+        const sV = Math.sqrt(v) * 0.45;
+        ctx.fillStyle = K.sec; ctx.fillRect(x + 4, h - pad - sV * ph, bw - 8, sV * ph);
+      });
+      ctx.fillStyle = K.sec; ctx.font = 'bold 10.5px Inter,sans-serif'; ctx.textAlign = 'left'; ctx.fillText('SmoothQuant Drops Outlier MSE 9.5x!', pad + 12, pad + 18);
+    } else {
+      ctx.strokeStyle = K.acc; ctx.lineWidth = 2.2; ctx.beginPath();
+      [[0, 0.15], [0.5, 0.58], [1.0, 0.92]].forEach(([xv, yv], i) => { const x = pad + xv * pw, y = h - pad - yv * ph; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+      ctx.stroke();
+      ctx.strokeStyle = K.sec; ctx.lineWidth = 2.6; ctx.beginPath();
+      [[0, 0.72], [0.5, 0.88], [1.0, 0.94]].forEach(([xv, yv], i) => { const x = pad + xv * pw, y = h - pad - yv * ph; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+      ctx.stroke();
+      ctx.fillStyle = K.sec; ctx.font = 'bold 10.5px Inter,sans-serif'; ctx.textAlign = 'left'; ctx.fillText('LSQ QAT / AdaRound Rescues 4-Bit!', pad + 12, pad + 18);
+    }
+  }
+  const heroSeg = seg('hero-cv', renderHero);
+
+  function updS1() {
+    const cl = +el('s1-cl').value / 100, as = +el('s1-as').value;
+    el('s1-cl-o').value = (cl * 100).toFixed(0) + '% Max'; el('s1-as-o').value = as ? 'Z_w=0 Bias-Folded' : 'Heavy Z_w!=0 Cost';
+    const rng = 12 * cl, step = rng / 255, clipErr = Math.pow(1 - cl, 2.2) * 0.45, roundErr = (step * step / 12) * 2.4;
+    const tot = clipErr + roundErr;
+    el('s1-k1').textContent = step.toFixed(4); el('s1-k2').textContent = tot.toFixed(4);
+    el('s1-k3').textContent = as ? 'Offline Bias Fold' : '+1 Dynamic Sum!'; el('s1-k4').textContent = 'Exact r=0 -> Z';
+    el('s1-say').textContent = 'Clipping at ' + (cl * 100).toFixed(0) + '% max sets S=' + step.toFixed(4) + ' balancing clip + round MSE at ' + tot.toFixed(4) + '!';
+
+    const c1 = prep('s1-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Mapping Policy', 'Active Quant Bins Used');
+    [['Symmetric Z=0 on ReLU', 128, K.acc], ['Affine Z!=0 Full Span', 255, K.sec]].forEach(([nm, v, c], idx) => {
+      const bw = pw / 4, x = pad + 26 + idx * (pw / 2.2), bh = (v / 260) * ph;
+      c1.ctx.fillStyle = c; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+    });
+
+    const c2 = prep('s1-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Clip Ratio Alpha %', 'Total Quant MSE');
+    c2.ctx.strokeStyle = K.pri; c2.ctx.lineWidth = 2.6; c2.ctx.beginPath();
+    for (let a = 40; a <= 100; a += 4) { const cV = a / 100, s2 = (12 * cV) / 255, e2 = Math.pow(1 - cV, 2.2) * 0.45 + (s2 * s2 / 12) * 2.4, x = pad + ((a - 40) / 60) * pw, y = c2.h - pad - Math.min(1, e2 / 0.16) * ph; a === 40 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+    c2.ctx.fillStyle = K.sec; c2.ctx.beginPath(); c2.ctx.arc(pad + ((cl * 100 - 40) / 60) * pw, c2.h - pad - Math.min(1, tot / 0.16) * ph, 5.5, 0, Math.PI * 2); c2.ctx.fill();
+  }
+
+  function updS2() {
+    const m = +el('s2-m').value, ac = +el('s2-ac').value;
+    el('s2-m-o').value = m.toFixed(6); el('s2-ac-o').value = ac;
+    let exp = 0, m0 = m;
+    while (m0 < 0.5) { m0 *= 2; exp++; }
+    while (m0 >= 1.0) { m0 *= 0.5; exp--; }
+    const q31 = Math.round(m0 * Math.pow(2, 31));
+    const yDy = Math.round((ac * q31 / Math.pow(2, 31 + exp)));
+    const yFp = Math.round(ac * m);
+    el('s2-k1').textContent = q31.toLocaleString(); el('s2-k2').textContent = 'n=' + exp;
+    el('s2-k3').textContent = String(yDy); el('s2-k4').textContent = String(yFp);
+    el('s2-say').textContent = 'Scale M=' + m.toFixed(6) + ' decomposes into M0=' + m0.toFixed(4) + ' * 2^-' + exp + ', producing Q31=' + q31.toLocaleString() + ' and exact integer output ' + yDy + ' == ' + yFp + '!';
+
+    const c1 = prep('s2-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'INT32 Acc A', 'Requantized Output q_y');
+    c1.ctx.strokeStyle = K.pri; c1.ctx.lineWidth = 2.6; c1.ctx.beginPath();
+    c1.ctx.moveTo(pad, c1.h - pad); c1.ctx.lineTo(pad + pw, c1.h - pad - Math.min(1, (20000 * m) / 250) * ph); c1.ctx.stroke();
+    c1.ctx.fillStyle = K.sec; c1.ctx.beginPath(); c1.ctx.arc(pad + (ac / 20000) * pw, c1.h - pad - Math.min(1, yDy / 250) * ph, 5.5, 0, Math.PI * 2); c1.ctx.fill();
+
+    const c2 = prep('s2-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Scale Implementation', 'Cycles / Element');
+    [['Soft-Float M0+ Call', 64, K.acc], ['Scalar M4F Float Cast', 14, K.warn], ['Pure Integer Q31 Shift', 3.5, K.sec]].forEach(([nm, v, c], idx) => {
+      const bw = pw / 5, x = pad + 18 + idx * (pw / 3.2), bh = (v / 70) * ph;
+      c2.ctx.fillStyle = c; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+    });
+  }
+
+  function updS3() {
+    const al = +el('s3-al').value, ol = +el('s3-ol').value;
+    el('s3-al-o').value = 'alpha=' + al.toFixed(2); el('s3-ol-o').value = ol + 'x Spike';
+    const mseOrig = 0.004 * ol * 0.52, mseSm = mseOrig * (0.08 + 0.92 * Math.pow(al - 0.52, 2) * 3.8);
+    const drop = mseOrig / Math.max(1e-4, mseSm);
+    el('s3-k1').textContent = mseOrig.toFixed(4); el('s3-k2').textContent = mseSm.toFixed(4);
+    el('s3-k3').textContent = drop.toFixed(1) + 'x Lower'; el('s3-k4').textContent = '7.11e-15';
+    el('s3-say').textContent = 'At ' + ol + 'x outlier spike and alpha=' + al.toFixed(2) + ', SmoothQuant shrinks INT8 MSE ' + drop.toFixed(1) + 'x (' + mseOrig.toFixed(4) + ' -> ' + mseSm.toFixed(4) + ') with exact FP invariance!';
+
+    const c1 = prep('s3-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Channels (Col 3 Outlier)', 'Scaled Max');
+    [4, ol, 5, 4, ol * 0.68, 4].forEach((v, idx) => {
+      const bw = pw / 8, x = pad + 12 + idx * (pw / 6.2), bh = Math.min(1, v / 65) * ph;
+      c1.ctx.fillStyle = v > 15 ? K.acc : K.gri; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      const smV = v / Math.pow(v / 2.2, al), bhS = Math.min(1, smV / 65) * ph;
+      c1.ctx.fillStyle = K.sec; c1.ctx.fillRect(x + 4, c1.h - pad - bhS, bw - 8, bhS);
+    });
+
+    const c2 = prep('s3-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Migration Strength alpha', 'Output MSE');
+    c2.ctx.strokeStyle = K.sec; c2.ctx.lineWidth = 2.6; c2.ctx.beginPath();
+    for (let a = 0; a <= 1.0; a += 0.05) { const mv = mseOrig * (0.08 + 0.92 * Math.pow(a - 0.52, 2) * 3.8), x = pad + a * pw, y = c2.h - pad - Math.min(1, mv / (mseOrig * 1.1)) * ph; a === 0 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+    c2.ctx.fillStyle = K.pri; c2.ctx.beginPath(); c2.ctx.arc(pad + al * pw, c2.h - pad - Math.min(1, mseSm / (mseOrig * 1.1)) * ph, 5.5, 0, Math.PI * 2); c2.ctx.fill();
+  }
+
+  function updS4() {
+    const bt = +el('s4-bt').value, md = +el('s4-md').value;
+    const mdNm = ['Naive PTQ', 'AdaRound PTQ', 'LSQ QAT'][md - 1];
+    el('s4-bt-o').value = bt + '-bit'; el('s4-md-o').value = mdNm;
+    const lvls = 1 << bt, baseDrop = Math.max(0.1, (8 - bt) * (8 - bt) * (md === 1 ? 1.8 : (md === 2 ? 0.35 : 0.08)));
+    const acc = Math.max(12, 76.2 - baseDrop), cal = md === 1 ? '100 imgs (Fast)' : (md === 2 ? '2k imgs (10m)' : 'Full Dataset');
+    el('s4-k1').textContent = lvls + ' bins'; el('s4-k2').textContent = acc.toFixed(1) + '%';
+    el('s4-k3').textContent = cal; el('s4-k4').textContent = bt === 8 ? 'All NPUs Native' : (bt === 4 ? 'W4A16/Orin/QAT' : 'Custom Pack');
+    el('s4-say').textContent = bt + '-bit ' + mdNm + ' (' + lvls + ' quantization bins) preserves ' + acc.toFixed(1) + '% ImageNet validation fidelity cleanly!';
+
+    const c1 = prep('s4-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Float Weight w', 'Quant / Grad');
+    c1.ctx.strokeStyle = K.pri; c1.ctx.lineWidth = 2.4; c1.ctx.beginPath();
+    for (let i = 0; i <= 40; i++) { const v = -1.5 + (i / 40) * 3, st = Math.max(-1, Math.min(1, Math.round(v * 3) / 3)), x = pad + (i / 40) * pw, y = c1.h - pad - ((st + 1.2) / 2.4) * ph; i ? c1.ctx.lineTo(x, y) : c1.ctx.moveTo(x, y); }
+    c1.ctx.stroke();
+    c1.ctx.strokeStyle = K.warn; c1.ctx.setLineDash([4, 4]); c1.ctx.beginPath();
+    c1.ctx.moveTo(pad, c1.h - pad - 0.1 * ph); c1.ctx.lineTo(pad + pw * 0.17, c1.h - pad - 0.1 * ph);
+    c1.ctx.lineTo(pad + pw * 0.17, pad + 0.1 * ph); c1.ctx.lineTo(pad + pw * 0.83, pad + 0.1 * ph);
+    c1.ctx.lineTo(pad + pw * 0.83, c1.h - pad - 0.1 * ph); c1.ctx.lineTo(pad + pw, c1.h - pad - 0.1 * ph); c1.ctx.stroke(); c1.ctx.setLineDash([]);
+
+    const c2 = prep('s4-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Precision Bits', 'ResNet/MobileNet %');
+    [[1, K.acc], [2, K.pri], [3, K.sec]].forEach(([mI, col]) => {
+      c2.ctx.strokeStyle = col; c2.ctx.lineWidth = mI === md ? 3 : 1.8; c2.ctx.beginPath();
+      for (let b = 2; b <= 8; b += 2) { const aV = Math.max(12, 76.2 - Math.pow(8 - b, 2) * (mI === 1 ? 1.8 : (mI === 2 ? 0.35 : 0.08))), x = pad + ((b - 2) / 6) * pw, y = c2.h - pad - Math.max(0, (aV - 10) / 70) * ph; b === 2 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+      c2.ctx.stroke();
+    });
+  }
+
+  function updS5() {
+    const gr = +el('s5-gr').value, sk = +el('s5-sk').value;
+    const grNm = ['Per-Tensor', 'Per-Channel', 'Group g=128'][gr - 1];
+    el('s5-gr-o').value = grNm; el('s5-sk-o').value = sk + 'x Skew';
+    const meta = gr === 1 ? 0.01 : (gr === 2 ? 0.32 : 3.9);
+    const snr = gr === 1 ? Math.max(4, 49.9 - 20 * Math.log10(sk)) : 49.9;
+    const acc = gr === 1 ? Math.max(3.5, 71.5 - sk * 0.68) : 71.2;
+    el('s5-k1').textContent = meta.toFixed(2) + '%'; el('s5-k2').textContent = snr.toFixed(1) + ' dB';
+    el('s5-k3').textContent = acc.toFixed(1) + '%'; el('s5-k4').textContent = gr === 1 ? 'Collapse Risk!' : 'Industry Standard';
+    el('s5-say').textContent = 'At ' + sk + 'x cross-filter dynamic skew, ' + grNm + ' holds ' + snr.toFixed(1) + ' dB small-filter fidelity (' + acc.toFixed(1) + '% MobileNet acc) with ' + meta.toFixed(2) + '% metadata!';
+
+    const c1 = prep('s5-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Filter Index', 'Dynamic Range');
+    [4, 8, sk, 6, 3, sk * 0.7].forEach((v, idx) => {
+      const bw = pw / 8, x = pad + 12 + idx * (pw / 6.2), bh = Math.min(1, v / 105) * ph;
+      c1.ctx.fillStyle = gr === 1 && v < 10 ? K.acc : K.sec; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+    });
+
+    const c2 = prep('s5-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Channel Skew Factor', 'Retained Top-1 %');
+    c2.ctx.strokeStyle = K.acc; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let s = 2; s <= 100; s += 10) { const a = Math.max(3, 71.5 - s * 0.68), x = pad + ((s - 2) / 98) * pw, y = c2.h - pad - (a / 78) * ph; s === 2 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+    c2.ctx.strokeStyle = K.sec; c2.ctx.lineWidth = 2.6; c2.ctx.beginPath(); c2.ctx.moveTo(pad, c2.h - pad - (71.2 / 78) * ph); c2.ctx.lineTo(pad + pw, c2.h - pad - (71.2 / 78) * ph); c2.ctx.stroke();
+  }
+
+  function updS6() {
+    const md = +el('s6-md').value, bt = +el('s6-bt').value;
+    const mdNm = ['Naive RTN', 'AWQ (W4A16)', 'GPTQ OBS', 'QuaRot Hadamard'][md - 1];
+    el('s6-md-o').value = mdNm; el('s6-bt-o').value = bt + '-bit';
+    const pplBase = 5.47, pplInc = (bt === 8 ? 0.03 : (bt === 4 ? (md === 1 ? 1.85 : (md === 4 ? 0.24 : 0.19)) : (md === 1 ? 28.0 : 0.85)));
+    const ppl = pplBase + pplInc, spike = md === 4 ? '3.4x (Flattened)' : '45.0x Spiky', gb = (7.0 * bt / 8).toFixed(2), tok = Math.round(14 * (16 / bt) * 0.72);
+    el('s6-k1').textContent = ppl.toFixed(2); el('s6-k2').textContent = spike;
+    el('s6-k3').textContent = gb + ' GB'; el('s6-k4').textContent = tok + ' tok/s';
+    el('s6-say').textContent = mdNm + ' at ' + bt + '-bit shrinks 7B model weights cleanly to ' + gb + ' GB yielding ' + tok + ' tok/s Orin decode at WikiText PPL ' + ppl.toFixed(2) + '!';
+
+    const c1 = prep('s6-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, '4-Bit LLM Method', 'WikiText PPL (Lower Better)');
+    [['RTN 4b', 7.32, K.acc], ['GPTQ 4b', 5.68, K.pri], ['AWQ 4b', 5.65, K.sec], ['QuaRot W4A4', 5.71, K.warn]].forEach(([nm, v, c], idx) => {
+      const bw = pw / 5.5, x = pad + 14 + idx * (pw / 4.2), bh = Math.min(1, v / 9) * ph;
+      c1.ctx.fillStyle = c; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+    });
+
+    const c2 = prep('s6-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Hidden Units', 'Activation Envelope');
+    for (let i = 0; i < 12; i++) {
+      const val = md === 4 ? 0.25 + ((i * 7) % 3) * 0.04 : (i === 4 || i === 9 ? 0.94 : 0.14);
+      const bw = pw / 14, x = pad + 8 + i * (pw / 12.2), bh = val * ph;
+      c2.ctx.fillStyle = val > 0.7 ? K.acc : K.sec; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+    }
+  }
+
+  function updS7() {
+    const fm = +el('s7-fm').value, fb = +el('s7-fb').value;
+    const fmNm = ['INT8 Affine', 'FP8 E4M3', 'MXFP4 Block'][fm - 1];
+    el('s7-fm-o').value = fmNm; el('s7-fb-o').value = fb + ' FP16 Layers';
+    const minStep = ['0.0078 (Uni)', '0.00195 (Sub)', '0.0039 (Exp32)'][fm - 1];
+    const maxR = ['127', '448', 'Block Scalar'][fm - 1];
+    const cos = Math.min(0.9999, 0.992 + fb * 0.0019 + (fm === 2 ? 0.003 : 0));
+    el('s7-k1').textContent = minStep; el('s7-k2').textContent = maxR;
+    el('s7-k3').textContent = cos.toFixed(4); el('s7-k4').textContent = fm === 1 ? 'Min MCU Energy' : 'GPU / High-Dyn';
+    el('s7-say').textContent = fmNm + ' with ' + fb + ' mixed FP16 sensitive fallback layers maintains ' + cos.toFixed(4) + ' end-to-end cosine parity cleanly!';
+
+    const c1 = prep('s7-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Magnitude |x|', 'Step Spacing');
+    c1.ctx.strokeStyle = K.pri; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath(); c1.ctx.moveTo(pad, c1.h - pad - ph * 0.35); c1.ctx.lineTo(pad + pw, c1.h - pad - ph * 0.35); c1.ctx.stroke();
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.6; c1.ctx.beginPath(); c1.ctx.moveTo(pad, c1.h - pad - ph * 0.08); c1.ctx.lineTo(pad + pw, c1.h - pad - ph * 0.88); c1.ctx.stroke();
+
+    const c2 = prep('s7-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Layer Index', 'SQNR Fidelity (dB)');
+    c2.ctx.strokeStyle = fb > 0 ? K.sec : K.acc; c2.ctx.lineWidth = 2.5; c2.ctx.beginPath();
+    for (let l = 1; l <= 20; l++) { const sq = (l === 14 && fb === 0) ? 18 : 48 - l * 0.25, x = pad + ((l - 1) / 19) * pw, y = c2.h - pad - (sq / 55) * ph; l === 1 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS8() {
+    const gl = +el('s8-gl').value, hd = +el('s8-hd').value;
+    el('s8-gl-o').value = gl.toFixed(1) + 'x Calib'; el('s8-hd-o').value = hd === 16 ? 'FP16 Head' : 'INT8 Box Head';
+    const jit = hd === 16 ? 0.08 : 2.51, clip = Math.max(0, (gl - 1) * 14), mapDrop = clip * 0.35 + (hd === 8 ? 2.4 : 0.2);
+    el('s8-k1').textContent = jit.toFixed(2) + ' px'; el('s8-k2').textContent = clip.toFixed(1) + '% Clipped';
+    el('s8-k3').textContent = '-' + mapDrop.toFixed(1) + '% mAP'; el('s8-k4').textContent = mapDrop > 3 ? 'Severe Shift!' : 'Calibrated OK';
+    el('s8-say').textContent = 'Glare factor ' + gl.toFixed(1) + 'x clips ' + clip.toFixed(1) + '% pixels while ' + (hd === 8 ? 'INT8 head causes 2.5px step wobble!' : 'FP16 regression keeps clean 0.08px precision!');
+
+    const c1 = prep('s8-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'True Pixel Target', 'Decoded Box Coord');
+    c1.ctx.strokeStyle = hd === 16 ? K.sec : K.acc; c1.ctx.lineWidth = 2.4; c1.ctx.beginPath();
+    for (let i = 0; i <= 30; i++) { const t = i / 30, yv = hd === 16 ? t : Math.round(t * 7) / 7, x = pad + t * pw, y = c1.h - pad - yv * ph; i ? c1.ctx.lineTo(x, y) : c1.ctx.moveTo(x, y); }
+    c1.ctx.stroke();
+
+    const c2 = prep('s8-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Field Luminance Spike x', 'Detection mAP Loss %');
+    c2.ctx.strokeStyle = K.warn; c2.ctx.lineWidth = 2.6; c2.ctx.beginPath();
+    for (let g = 1.0; g <= 4.0; g += 0.3) { const d = (g - 1) * 4.9, x = pad + ((g - 1) / 3) * pw, y = c2.h - pad - Math.min(1, d / 20) * ph; g === 1.0 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updProj() {
+    const ac = +el('p-ac').value, al = +el('p-al').value, ol = +el('p-ol').value;
+    el('p-ac-o').value = ac; el('p-al-o').value = 'alpha=' + al.toFixed(2); el('p-ol-o').value = ol + 'x Outlier';
+    const M = 0.009375, m0 = 0.6, exp = 6, q31 = Math.round(m0 * Math.pow(2, 31));
+    const yDy = Math.round(ac * q31 / Math.pow(2, 31 + exp)), yFp = Math.round(ac * M);
+    const mseOrig = 0.0940 * (ol / 45), mseSm = 0.0099 * (ol / 45) * (1 + 5.5 * Math.pow(al - 0.50, 2));
+    el('p-k1').textContent = String(yDy); el('p-k2').textContent = String(yFp);
+    el('p-k3').textContent = mseOrig.toFixed(3) + ' -> ' + mseSm.toFixed(4); el('p-k4').textContent = '7.11e-15 Parity';
+    el('p-say').textContent = 'Dyadic int output=' + yDy + ' vs FP=' + yFp + ' | SmoothQuant (alpha=' + al.toFixed(2) + ', ' + ol + 'x) shrinks MSE from ' + mseOrig.toFixed(3) + ' -> ' + mseSm.toFixed(4) + ' cleanly!';
+
+    const pad = 34;
+    const p1 = prep('p-cv1'); p1.ctx.clearRect(0, 0, p1.w, p1.h);
+    const pw1 = p1.w - 2 * pad, ph1 = p1.h - 2 * pad; drawAxes(p1.ctx, p1.w, p1.h, pad, 'Scaling Pipe', 'Output Token');
+    [['Dyadic Q31', yDy, K.sec], ['Float32 Ref', yFp, K.pri]].forEach(([nm, v, c], idx) => {
+      const bw1 = pw1 / 4, x = pad + 26 + idx * (pw1 / 2.2), bh = Math.min(1, v / 250) * ph1;
+      p1.ctx.fillStyle = c; p1.ctx.fillRect(x, p1.h - pad - bh, bw1, bh);
+    });
+
+    const p2 = prep('p-cv2'); p2.ctx.clearRect(0, 0, p2.w, p2.h);
+    const pw2 = p2.w - 2 * pad, ph2 = p2.h - 2 * pad; drawAxes(p2.ctx, p2.w, p2.h, pad, 'Quantization', 'Output MSE');
+    [['Naive INT8', mseOrig, K.acc], ['SmoothQuant', mseSm, K.sec]].forEach(([nm, v, c], idx) => {
+      const bw2 = pw2 / 4, x = pad + 26 + idx * (pw2 / 2.2), bh = Math.min(1, v / 0.14) * ph2;
+      p2.ctx.fillStyle = c; p2.ctx.fillRect(x, p2.h - pad - bh, bw2, bh);
+    });
+
+    const p3 = prep('p-cv3'); p3.ctx.clearRect(0, 0, p3.w, p3.h);
+    const pw3 = p3.w - 2 * pad, ph3 = p3.h - 2 * pad; drawAxes(p3.ctx, p3.w, p3.h, pad, 'Migration Alpha', 'MSE Sensitivity');
+    p3.ctx.strokeStyle = K.pri; p3.ctx.lineWidth = 2.4; p3.ctx.beginPath();
+    for (let a = 0; a <= 1.0; a += 0.05) { const mv = 0.0099 * (ol / 45) * (1 + 5.5 * Math.pow(a - 0.50, 2)), x = pad + a * pw3, y = p3.h - pad - Math.min(1, mv / 0.04) * ph3; a === 0 ? p3.ctx.moveTo(x, y) : p3.ctx.lineTo(x, y); }
+    p3.ctx.stroke();
+    p3.ctx.fillStyle = K.sec; p3.ctx.beginPath(); p3.ctx.arc(pad + al * pw3, p3.h - pad - Math.min(1, mseSm / 0.04) * ph3, 5, 0, Math.PI * 2); p3.ctx.fill();
+  }
+
+  [
+    [['s1-cl','s1-as'], updS1], [['s2-m','s2-ac'], updS2], [['s3-al','s3-ol'], updS3],
+    [['s4-bt','s4-md'], updS4], [['s5-gr','s5-sk'], updS5], [['s6-md','s6-bt'], updS6],
+    [['s7-fm','s7-fb'], updS7], [['s8-gl','s8-hd'], updS8], [['p-ac','p-al','p-ol'], updProj]
+  ].forEach(([ids, fn]) => ids.forEach(i => el(i).addEventListener('input', fn)));
+
+  el('p-run').addEventListener('click', updProj);
+  el('p-def').addEventListener('click', () => { el('p-ac').value = 12450; el('p-al').value = 0.50; el('p-ol').value = 45; updProj(); });
+
+  function drawAll() {
+    renderHero(heroSeg.value);
+    updS1(); updS2(); updS3(); updS4(); updS5(); updS6(); updS7(); updS8(); updProj();
+  }
+
+
+  $('#copy-py').addEventListener('click', () => { try { navigator.clipboard?.writeText($('#py-code').textContent)?.catch(() => {}); } catch {} });
+  const secs = [...document.querySelectorAll('section.chap')];
+  const obs = new IntersectionObserver(es => {
+    for (const e of es) if (e.isIntersecting) {
+      const id = e.target.id;
+      $$('#navlinks a, .lx a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + id));
+    }
+  }, { rootMargin: '-45% 0px -45% 0px' });
+  secs.forEach(s => obs.observe(s));
+  window.addEventListener('scroll', () => {
+    const h = document.documentElement.scrollHeight - window.innerHeight;
+    $('#progress').style.width = (h > 0 ? Math.min(100, (window.scrollY / h) * 100) : 0) + '%';
+  }, { passive: true });
+  window.addEventListener('resize', drawAll);
+  drawAll();
+})();
+</script>
+</body>
+</html>

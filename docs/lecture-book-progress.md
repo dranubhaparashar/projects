@@ -330,12 +330,12 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 
 | Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
 |---|---|---|---|---|---|---|---|
-| 20.1 | Embedded AI Architectures | embedded-ai-architectures | pending | pending | pending | pending | planned |
-| 20.2 | Machine Learning on Microcontrollers | ml-on-microcontrollers | pending | pending | pending | pending | planned |
-| 20.3 | TinyML | tinyml | pending | pending | pending | pending | planned |
-| 20.4 | Model Pruning and Compression | model-pruning-compression | pending | pending | pending | pending | planned |
-| 20.5 | Hardware-Aware Quantisation | hardware-aware-quantisation | pending | pending | pending | pending | planned |
-| 20.6 | ONNX and Model Portability | onnx-model-portability | pending | pending | pending | pending | planned |
+| 20.1 | Embedded AI Architectures | embedded-ai-architectures | done | `135KB, 8512w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 20.2 | Machine Learning on Microcontrollers | ml-on-microcontrollers | done | `139KB, 8736w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 20.3 | TinyML | tinyml | done | `138KB, 8635w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 20.4 | Model Pruning and Compression | model-pruning-compression | done | `139KB, 8625w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 20.5 | Hardware-Aware Quantisation | hardware-aware-quantisation | done | `140KB, 8558w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 20.6 | ONNX and Model Portability | onnx-model-portability | done | `141KB, 8508w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 20.7 | TensorRT and Hardware Acceleration | tensorrt-hardware-acceleration | pending | pending | pending | pending | planned |
 | 20.8 | Edge Computer Vision | edge-computer-vision | pending | pending | pending | pending | planned |
 | 20.9 | Distributed Edge Intelligence | distributed-edge-intelligence | pending | pending | pending | pending | planned |

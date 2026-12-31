@@ -1,0 +1,1336 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Static intermediate representations and cross-hardware model portability with ONNX: static computational DAG Protobuf schema, TorchScript tracing vs Dynamo torch.export symbolic shapes, constant folding, algebraic Conv-BatchNorm parameter fusion, dead-code elimination, dynamic symbolic batch/sequence axes, opset versioning &amp; custom ops, ONNX Runtime Execution Providers (CUDA, TensorRT, CoreML, QNN, XNNPACK), and verified Conv-BN fusion &amp; numerical parity NumPy proofs.">
+<style>html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>ONNX and Model Portability</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+<style>
+:root {
+  --bg: #F3F5F6; --surface: #FFFFFF; --ink: #16202A; --muted: #586572; --line: #D6DCE1; --soft: #E8ECEF;
+  --lda: #2747C9; --qda: #BE2F48; --cA: #0F8278; --cB: #CF7F12; --cC: #7848A4; --lx: #2747C9; --bad: #BE2F48;
+  --f-display: "STIX Two Text", Cambria, Georgia, "Times New Roman", serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+    --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+  --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 64px; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) var(--bg); }
+::-webkit-scrollbar { width: 12px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border-radius: 999px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+#progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cA), var(--lda)); z-index: 40; pointer-events: none; border-radius: 0 2px 2px 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.prose { max-width: 68ch; }
+.prose > * + * { margin-top: 0.9em; }
+p { margin: 0; }
+a { color: var(--lda); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--lda); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; line-height: 1.12; }
+h2 { font-size: clamp(1.85rem, 4vw, 2.7rem); }
+h3 { font-size: 1.32rem; margin-top: 2.2em; }
+em.term { font-family: var(--f-display); font-style: italic; font-size: 1.08em; }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.back { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.back:hover { color: var(--ink); background: var(--soft); }
+.brand { font-family: var(--f-display); font-weight: 600; font-size: 1.15rem; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.brand span { color: var(--muted); font-weight: 400; }
+.navlinks { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; }
+.navlinks::-webkit-scrollbar { display: none; }
+.navlinks a { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border-radius: 999px; }
+.navlinks a:hover { color: var(--ink); background: var(--soft); }
+.navlinks a.on { color: var(--ink); background: var(--soft); font-weight: 500; }
+.hero { padding-block: 56px 40px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 48px; align-items: center; }
+.hero-grid > * { min-width: 0; }
+.kicker { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.prereq-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.prereq-bar a { font-family: var(--f-mono); font-size: 0.76rem; text-decoration: none; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.prereq-bar a:hover { border-color: var(--lda); color: var(--ink); }
+.hero h1 { font-size: clamp(2.4rem, 5.8vw, 4.15rem); line-height: 1.02; margin-top: 14px; letter-spacing: -0.02em; }
+.hero .sub { font-family: var(--f-display); font-style: italic; font-size: 1.32rem; color: var(--muted); margin-top: 10px; }
+.hero .lead { margin-top: 20px; font-size: 1.1rem; max-width: 52ch; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 28px; border-top: 1px solid var(--line); }
+.facts div { padding: 12px 14px 0 0; }
+.facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+.facts dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 4px 0 0; font-size: 0.94rem; line-height: 1.4; }
+figure { margin: 0; }
+.plot { position: relative; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plot canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.plot.herofig { aspect-ratio: 1.45 / 1; cursor: pointer; }
+.plot.ar-16x10 { aspect-ratio: 16 / 10; }
+.plot.ar-4x3 { aspect-ratio: 4 / 3; }
+figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; line-height: 1.5; max-width: 72ch; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.seg button.active, .seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 500; }
+section.chap { padding-block: 72px; border-top: 1px solid var(--line); }
+.tag { display: inline-flex; align-items: center; gap: 8px; font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; margin-bottom: 14px; color: var(--muted); }
+.tag::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
+.chap > .wrap > h2 + .prose { margin-top: 18px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.two > * { min-width: 0; }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.three > * { min-width: 0; }
+.eq { margin-top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px 14px; max-width: 780px; }
+.eq .m { overflow-x: auto; overflow-y: hidden; font-size: 1.04rem; }
+.eq .read { font-size: 0.9rem; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq .read b { color: var(--ink); font-weight: 600; }
+.eq-say { font-size: 0.92rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq-say b { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cC); font-weight: 700; margin-right: 6px; }
+.eq-say em { font-family: var(--f-display); font-size: 1.04em; }
+mjx-container[display="true"] { margin: 0.5em 0 !important; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+mjx-container:not([display="true"]) { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+mjx-container { color: var(--ink); }
+.tip { border-bottom: 1.5px dotted color-mix(in srgb, var(--lda) 65%, transparent); cursor: help; position: relative; outline: none; border-radius: 2px; }
+.tip:hover, .tip:focus { background: color-mix(in srgb, var(--lda) 10%, transparent); }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 9px); background: var(--ink); color: var(--bg); padding: 9px 12px; border-radius: 7px; font-size: 0.8rem; font-family: var(--f-mono); line-height: 1.55; font-weight: 400; white-space: pre-line; width: max-content; max-width: min(78vw, 360px); z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.22); pointer-events: none; }
+.ctrl { display: grid; gap: 4px; }
+.ctrl .top { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); gap: 8px; }
+.ctrl .top output { font-family: var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
+.btn { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 13px; border-radius: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 24px; margin-top: 24px; }
+.lab > * { min-width: 0; }
+.panel { display: grid; gap: 18px; align-content: start; }
+.panel > * { min-width: 0; }
+.panel .grp { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.panel .grp > * { min-width: 0; }
+.panel .grp:last-child { border-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; max-width: 100%; }
+table.hand td, table.hand th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-size: 1.12rem; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.stat .k { font-size: 0.74rem; color: var(--muted); letter-spacing: 0.04em; }
+details.how { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 820px; }
+details.how summary { cursor: pointer; padding: 10px 14px 10px 36px; font-weight: 500; font-size: 0.93rem; list-style: none; display: block; position: relative; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how summary::before { content: "+"; font-family: var(--f-mono); color: var(--cC); width: 12px; position: absolute; left: 14px; top: 10px; }
+details.how[open] summary::before { content: "\2212"; }
+details.how > div { padding: 0 16px 14px 36px; font-size: 0.93rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; line-height: 1.6; }
+.code-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; max-width: 860px; flex-wrap: wrap; }
+.code-top span { font-size: 0.82rem; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 14px 0 0; max-width: 860px; max-height: 520px; }
+.refs { font-size: 0.92rem; padding-left: 1.2em; max-width: 820px; }
+.refs li + li { margin-top: 6px; }
+.chap-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 0.9rem; }
+footer.ft { padding-block: 32px 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+footer.ft .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.lx { padding-block: 22px 26px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px; max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.lx a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.88rem; line-height: 1.3; transition: border-color .15s ease, background .15s ease; }
+.lx a:hover, .lx a:focus-visible { border-color: var(--lx); }
+.lx a.on { border-color: var(--lx); background: color-mix(in srgb, var(--lx) 8%, var(--surface)); }
+.lx i { font-style: normal; font-family: var(--f-mono); font-size: 0.7rem; font-weight: 500; color: var(--lx); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--lx) 13%, transparent); }
+@media (max-width: 920px) { .hero-grid, .lab, .three { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  body { font-size: 1rem; }
+  section.chap { padding-block: 52px; }
+  .two, .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts div + div { border-left: 0; padding-left: 0; }
+  .brand span { display: none; }
+  .plot.herofig { aspect-ratio: 1.45 / 1; }
+  table.hand { font-size: 0.8rem; }
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+
+<nav class="topbar" aria-label="Sections">
+  <div class="wrap">
+    <a class="back" href="../" aria-label="Back to all lectures">&larr; Lectures</a>
+    <a class="brand" href="#top">ONNX &amp; Model Portability <span>&middot; Static DAGs, Graph Fusion &amp; EPs</span></a>
+    <div class="navlinks" id="navlinks">
+      <a href="#static-graph-ir-tracing-export">Graph IR & Export</a>
+      <a href="#constant-folding-conv-bn-fusion">Graph Fusion</a>
+      <a href="#worked-conv-bn-parity-proof">Worked Math</a>
+      <a href="#dynamic-axes-opsets-custom-ops">Dynamic & Opsets</a>
+      <a href="#execution-providers-partitioning">Execution Providers</a>
+      <a href="#quantized-onnx-qdq-representation">QDQ Portability</a>
+      <a href="#cross-compiler-alternatives-mlir-tvm">Ecosystem & MLIR</a>
+      <a href="#portability-pitfalls-drift-traps">Limits & Traps</a>
+      <a href="#projects">Experiments</a>
+      <a href="#summary">Summary</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker">Part XX &middot; Edge AI, TinyML &amp; Intelligent IoT &middot; Ch. 20.6</div>
+      <h1>ONNX and Model Portability</h1>
+      <div class="sub">Computational Graph IR, Algebraic Operator Fusion, Dynamic Axes, Opset Lowering &amp; Cross-Runtime Parity</div>
+      <p class="lead">Shipping neural models cleanly across NVIDIA TensorRT, Qualcomm NPU, Apple Neural Engine, Arm CPUs, and WebAssembly requires decoupling training framework code from runtime execution cleanly: Open Neural Network Exchange (ONNX) freezes dynamic Python execution graphs into statically typed Protobuf DAGs amenable to algebraic Conv-BatchNorm folding, zero-copy layout transforms, and cross-provider parity audits.</p>
+      <div class="prereq-bar">
+        <a href="../hardware-aware-quantisation/">Prereq: Hardware-Aware Quantisation (Ch. 20.5)</a>
+        <a href="../embedded-ai-architectures/">Prereq: Embedded AI Architectures (Ch. 20.1)</a>
+        <a href="../ml-on-microcontrollers/">Prereq: ML on Microcontrollers (Ch. 20.2)</a>
+        <a href="../ai-stack-model-selection/">Prereq: Production Stack Selection (Ch. 11.2)</a>
+      </div>
+      <dl class="facts">
+        <div><dt>Static Protobuf IR</dt><dd>ONNX serializes ModelProto -> GraphProto -> NodeProto DAGs with static type/shape tensors and immutable Initializer arrays</dd></div>
+        <div><dt>Conv-BN Fusion</dt><dd>Algebraically absorbs BatchNorm (gamma, beta, mu, var) straight into Conv weights &amp; bias—exact equivalence to 3.55e-15 max error!</dd></div>
+        <div><dt>Dynamic Shapes</dt><dd>Marking symbolic axis names (batch, seq_len) unlocks variable input sizes cleanly without bloating separate compiled graphs!</dd></div>
+        <div><dt>ORT Providers</dt><dd>Execution Providers (TensorRT, QNN, CoreML, DirectML, XNNPACK) partition graphs cleanly—minimizing costly CPU host copies!</dd></div>
+      </dl>
+    </div>
+    <div>
+      <figure>
+        <div class="plot herofig"><canvas id="hero-cv" aria-label="ONNX compilation pipeline transforming dynamic PyTorch Python modules through tracing, constant folding, Conv-BN fusion, and Execution Provider partitioning"></canvas></div>
+        <figcaption id="hero-cap">Framework-to-Silicon Compilation Bridge: lowering Python eager graphs into static ONNX DAGs, folding algebraic transforms, and auditing numerical runtime drift.</figcaption>
+      </figure>
+      <div class="btns" style="margin-top:12px;align-items:center;justify-content:space-between">
+        <div class="seg" role="group" aria-label="ONNX pipeline stage">
+          <button type="button" class="s active" data-hm="fusion">Conv-BN Algebraic Fold</button>
+          <button type="button" class="s" data-hm="ir">Protobuf Graph IR</button>
+          <button type="button" class="s" data-hm="ep">Execution Providers</button>
+        </div>
+        <button class="btn" id="hero-step" type="button">Cycle Focus &rarr;</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- SECTION 1 -->
+<section class="chap" id="static-graph-ir-tracing-export">
+  <div class="wrap">
+    <div class="tag">Section 01 &middot; Static Protobuf DAG Schema vs Python Tracing &amp; Dynamo Export</div>
+    <h2>Static computational graph IR, tracing traps &amp; <code>torch.export</code></h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Training frameworks like PyTorch execute eagerly inside a general-purpose Python interpreter (<code>eager define-by-run</code>): every forward call interprets arbitrary Python <code>if/else</code> branches, helper classes, string assertions, and temporary CPU scalars on the fly. While ideal for rapid research debugging, you cannot ship a heavy Python virtual machine alongside 4 GB of CUDA runtime libraries inside a medical ultrasound wand, smart dashcam, or factory PLC! The clean industrial bridge across training research and silicon compilers is a <span class="tip" tabindex="0" data-tip="An Intermediate Representation (IR) separates mathematical tensor dependencies cleanly into a strongly typed Directed Acyclic Graph (DAG) independent of Python interpreter control flow or host framework versions."><strong>Static Intermediate Representation (IR)</strong></span>—standardized primarily via <span class="tip" tabindex="0" data-tip="ONNX (Open Neural Network Exchange) defines a portable Google Protocol Buffers schema encoding neural compute graphs (<code>NodeProto</code>), static weights (<code>TensorProto</code>), and operator versions (<code>opset_version</code>)."><strong>ONNX (<code>Open Neural Network Exchange</code>)</strong></span> alongside compiler toolchains like <strong>MLIR (<code>Lattner et al., CGO 2021</code>)</strong>, <strong>Apache TVM (<code>Chen et al., OSDI 2018</code>)</strong>, and PyTorch&rsquo;s native <strong>FX / TorchDynamo (<code>Reed et al. 2022</code>, <code>Ansel et al. 2024</code>)</strong>.</p>
+      <p>Look carefully at the anatomical Protobuf hierarchy inside every <code>.onnx</code> binary file (<code>ModelProto</code>): top-level headers lock metadata (<code>ir_version</code>, <code>opset_import</code>), wrapping a strict topological sorted <strong><code>GraphProto</code></strong> composed of immutable constant weight arrays (<code>initializer</code>), strictly typed edge descriptors (<code>value_info</code> carrying element dtype + tensor dimension lists), and topologically ordered operator cells (<code>node</code> linking named string inputs &rarr; outputs)! Notice critically the contrast between fragile legacy <span class="tip" tabindex="0" data-tip="Dummy Trace Export captures strictly the single control-flow path taken by dummy tensor x_0 during export, silently baking conditionals or dynamic shapes into hardcoded constants cleanly."><strong>Trace Export</strong></span> (<code>recording only the single concrete execution path followed by dummy sample X, silently freezing if x.sum() &gt; 0: branches into hardcoded constants!</code>) versus modern <span class="tip" tabindex="0" data-tip="Symbolic Bytecode Capture (PyTorch 2 torch.export / Dynamo) traces Python bytecode structurally, inserting explicit guard assertions or emitting portable ONNX If/Loop sub-graphs cleanly!"><strong>Symbolic Bytecode Capture (<code>torch.export</code> / <code>dynamo=True</code>)</strong></span> that detects data-dependent Python branches, throws helpful export errors upfront or converts dynamic paths cleanly into native <code>ONNX If / Loop</code> sub-graphs cleanly! Equally foundational for compilation pipelines is running <span class="tip" tabindex="0" data-tip="ONNX Symbolic Shape Inference propagates concrete tensor dimensions &amp; element data types through intermediate nodes automatically so downstream engines pre-allocate exact SRAM rings safely."><code>onnx.shape_inference</code></span> immediately post-export so unknown <code>[?, ?, ?]</code> tensor wildcards resolve cleanly into statically verifiable node contracts across the whole graph cleanly. Check also explicit producer provenance fields (<code>producer_name</code>, <code>doc_string</code>, model version tags, and custom JSON metadata props embedding exact class label lists, preprocessing constants, and target opset hashes cleanly right inside <code>ModelProto</code>) so downstream edge inference servers verify artifact provenance unambiguously at runtime without external sidecar YAML files falling out of sync cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathcal{M}_{\mathrm{ONNX}} = \Big(\mathrm{Opset},\;\; \mathcal{G} = \big(\mathcal{V}_{\mathrm{tensors}},\; \mathcal{E}_{\mathrm{ops}},\; \mathcal{W}_{\mathrm{init}}\big)\Big), \qquad \forall e=(u \to v):\; u \prec_{\mathrm{topo}} v\]</div>
+        <div class="read"><b>Strictly Typed Topological ONNX DAG Schema:</b> eliminates cyclic hidden Python objects and forces every tensor value to reside statically inside valid topological evaluation sequences!</div>
+        <div class="eq-say"><b>Inspect Always With Netron &amp; <code>onnx.checker.check_model()</code>!</b> <em>Running static schema verification plus <code>onnx-simplifier</code> (<code>onnxsim</code>) immediately catches un-inferred shape mismatches and bloated dummy tensor casts cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Trace}(f, x_0) \implies \text{Bakes } \mathbf{1}_{\mathrm{branch}(x_0)}\text{ Const!}\qquad \text{vs}\qquad \mathrm{Export}(f) \implies \text{Guards Symbolic Paths!}\]</div>
+        <div class="read"><b>Dummy Trace vs Sound Symbolic Graph Capture (<code>PyTorch 2 ASPLOS 2024</code>):</b> exposes why legacy tracing silently mis-compiles input-dependent conditionals without raising warnings cleanly!</div>
+        <div class="eq-say"><b>Audit Tensor Shapes &amp; <code>tensor.item()</code> Scalar Escapes Before Exporting!</b> <em>Calling <code>.item()</code>, <code>.numpy()</code>, or Python <code>for i in range(x.shape[0])</code> splits dynamic graphs unless replaced cleanly by vectorized indexing or <code>torch.where</code>!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{WeightLimit}_{\mathrm{Protobuf}} = 2\;\mathrm{GiB} \;\implies\; \text{Models } &gt; 2\;\mathrm{GB\ Require External Data } (\mathtt{.onnx\_data}\text{!})\]</div>
+      <div class="read"><b>Protobuf Serialization Binary Size Ceiling Constraint:</b> switches models above <code>2 GiB</code> (<code>e.g. edge 3B+ VLMs / LLMs</code>) automatically to <code>.onnx</code> graph topologies referencing adjacent raw <code>.onnx_data</code> weight shards!</div>
+      <div class="eq-say"><b>Keep External Data Files Right Beside <code>.onnx</code> In Identical Directories!</b> <em>Because <code>.onnx_data</code> embeds relative filenames inside initializers, moving only the tiny <code>.onnx</code> file breaks deployment cleanly unless both binary blobs bundle together!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>How <code>shape_inference</code> Propagates Missing Dynamic Dimensions Throughout Intermediate Tensors</summary>
+      <div>
+        <p>Understand why inspecting raw freshly traced graphs shows annoying <code>[?, ?, ?]</code> unknown dimensions inside downstream layers unless explicit type inference passes execute cleanly: calling <code>onnx.shape_inference.infer_shapes(model)</code> symbolically evaluates dimensional arithmetic (<code>e.g. Conv2D output height = floor((H + 2*pad - K)/stride) + 1</code>) cleanly end-to-end across every edge! Remember on &gt;2 GB graphs, invoke <code>infer_shapes_path()</code> directly on files cleanly to bypass in-memory Protobuf limits.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Rewriting Python Control Flow (<code>if / for</code>) Into Vectorized <code>Where / Gather</code> Before Export</summary>
+      <div>
+        <p>Avoid exporting sluggish <code>ONNX Loop</code> or <code>If</code> subgraph nodes (<code>which force Execution Providers back onto slow serial host CPU loops!</code>) whenever logic relies purely on tensor conditions: replace <code>if score &gt; 0.5: x = a else: x = b</code> cleanly with branchless vectorized <code>torch.where(mask, a, b)</code>, and replace dynamic loop indexing cleanly with <code>Gather / ScatterND</code> tensor indexing so the entire exported graph stays cleanly linear and fusible inside NPUs!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv1" aria-label="Graph capture comparison plotting traced constant-frozen bugs against symbolic export verification and branchless vectorized fusion"></canvas></div><figcaption>Export Soundness Spectrum: vectorized branchless operators keep NPU pipelines strictly linear and fusible.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv2" aria-label="Protobuf file layout diagram splitting compact DAG GraphProto nodes cleanly from external weight streams past 2 GB"></canvas></div><figcaption>Protobuf Serialization Tiers: compact DAGs store sub-2GB weights inline cleanly or shard massive weights cleanly outside.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s1-nd">Graph Nodes (#)</label><output id="s1-nd-o"></output></div><input type="range" id="s1-nd" min="20" max="600" step="20" value="180"></div>
+        <div class="ctrl"><div class="top"><label for="s1-gb">Weight Size (GB)</label><output id="s1-gb-o"></output></div><input type="range" id="s1-gb" min="0.1" max="4.0" step="0.1" value="0.4"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s1-k1"></div><div class="k">Graph Metadata</div></div>
+          <div class="stat"><div class="v" id="s1-k2"></div><div class="k">Format Mode</div></div>
+          <div class="stat"><div class="v" id="s1-k3"></div><div class="k">Shape Infer Speed</div></div>
+          <div class="stat"><div class="v" id="s1-k4"></div><div class="k">Export Safety</div></div>
+        </div>
+        <p class="note" id="s1-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Typed Static Graph Soundness:</strong> Replacing brittle single-sample tracing with bytecode-symbolic export (<code>torch.export</code>) paired with external weight sharding (<code>.onnx_data</code> past <code>2 GiB</code>) establishes clean structural guarantees upstream before vendor hardware compilers touch the network. Running <code>onnx.shape_inference</code> and rewriting Python conditional loops cleanly into vectorized <code>Where / Gather</code> operations keeps the exported DAG linearly fusible cleanly across diverse NPU toolchains.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 2 -->
+<section class="chap" id="constant-folding-conv-bn-fusion">
+  <div class="wrap">
+    <div class="tag">Section 02 &middot; Constant Folding, Dead-Code Elimination &amp; Algebraic Conv-BatchNorm Fusion</div>
+    <h2>Constant folding, dead-code elimination &amp; algebraic operator fusion</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Freshly exported PyTorch or TensorFlow ONNX graphs contain surprising amounts of ugly compiler clutter: shape-computation arithmetic computing constant anchor coordinates dynamically on every frame (<code>Shape -> Gather -> Cast -> Unsqueeze -> Concat</code>), unused training dropout identity pass-throughs, consecutive redundant <code>Transpose</code> pairs cancelling out, and completely separate <code>Conv -> BatchNorm</code> operators writing huge intermediate arrays out to DRAM! Before running any inference or feeding TensorRT (<code>Ch. 20.7</code>), ONNX Runtime and <code>onnxsim</code> run deterministic graph transformation passes:</p>
+      <p>First is <strong>Constant Folding</strong> (<code>evaluating every subgraph whose inputs trace purely back to constant initializers once offline and replacing the entire subgraph with a single constant tensor!</code>) paired with <strong>Dead-Code Elimination (<code>DCE</code>)</strong> (<code>pruning disconnected metadata outputs and identity no-ops</code>). Second is <strong>Algebraic Equivalence Fusion</strong> (<code>Jia et al., TASO SOSP 2019</code>): the flagship example is <span class="tip" tabindex="0" data-tip="Conv-BatchNorm Folding merges fixed evaluation BatchNorm running mean, variance, gamma, and beta directly into the preceding Convolution/Linear weights W and bias b with ZERO approximation error!"><strong>Conv-BatchNorm Folding</strong></span>! Because inference freezes running statistics \((\mu, \sigma^2)\) and affine parameters \((\gamma, \beta)\), affine scaling + linear convolution collapse algebraically into a single Conv layer using \(W_{\mathrm{fused}} = \frac{\gamma}{\sqrt{\sigma^2 + \epsilon}} W\) and \(b_{\mathrm{fused}} = \frac{\gamma}{\sqrt{\sigma^2 + \epsilon}}(b - \mu) + \beta\)—eliminating EVERY BatchNorm DRAM read/write and kernel launch completely cleanly!</p>
+      <p>Similarly, <strong>MatMul + Add &rarr; Gemm</strong>, <strong>Multi-Head <code>QKV</code> Concatenation</strong> (<code>fusing three separate W_q, W_k, W_v linear layers into one batched matrix call</code>), <span class="tip" tabindex="0" data-tip="Layout Propagation Pass transforms NCHW PyTorch channels-first operators uniformly into contiguous NHWC channels-last layouts across NPU subgraphs, eliminating redundant Transpose traffic cleanly."><strong>Global Layout Propagation (<code>NCHW -> NHWC</code>)</strong></span>, and <strong>Transformer LayerNorm / Flash-SDPA Pattern Fusion</strong> convert dozens of fragmented tiny elementary ONNX nodes (<code>Div -> Pow -> ReduceMean -> Add -> Sqrt -> Mul</code>) smoothly into one single hardware-optimized kernel cleanly! Think concretely about how <span class="tip" tabindex="0" data-tip="Constant Folding evaluates subgraphs depending purely on fixed initializers cleanly at compile time, replacing complex anchor/grid calculations with immutable static arrays zeroing inference overhead."><strong>Constant Folding + Dead-Code Elimination (<code>onnxsim</code>)</strong></span> transforms bloated exporter artifacts: object detectors frequently emit 300+ scalar anchor-grid math nodes computing constant strides every single video frame—folding those constants shrinks active node counts cleanly by <code>3x–8x</code> ahead of mobile packaging cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathbf{W}_{\mathrm{fused}} = \mathrm{diag}\!\left(\frac{\gamma}{\sqrt{\sigma^2 + \epsilon}}\right)\mathbf{W}, \qquad \mathbf{b}_{\mathrm{fused}} = \frac{\gamma}{\sqrt{\sigma^2 + \epsilon}}\odot(\mathbf{b} - \mu) + \beta\]</div>
+        <div class="read"><b>Exact Affine Linear / Conv + BatchNorm Folding Identity:</b> holds strictly identical outputs cleanly to double floating precision (<code><= 3.55e-15</code>) while wiping out an entire intermediate activation DRAM round-trip!</div>
+        <div class="eq-say"><b>Remember <code>BatchNorm</code> Only Folds At Inference (<code>eval()</code> Mode)!</b> <em>Always call <code>model.eval()</code> strictly PRIOR to <code>onnx.export()</code>—forgetting <code>.eval()</code> leaves live batch variance trackers and active random <code>Dropout</code> inside your deployed production graph!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\text{Unfused LayerNorm (7 DRAM passes)} \xrightarrow{\text{Subgraph Match}} \mathtt{com.microsoft.LayerNormalization}\;\;(\text{1 Pass!})\]</div>
+        <div class="read"><b>Domain Graph-Transformer Pattern Replacement (<code>ORT</code>):</b> spots verbose opset-14 decomposition trees and collapses them atomically into fast vectorized vendor kernels!</div>
+        <div class="eq-say"><b>Notice <code>onnxsim</code> Simplifier Shrinks Node Counts 3x–10x Automatically!</b> <em>Running constant-folding cleanup ahead of mobile/TensorRT export strips dozens of dynamic-shape boilerplate blocks cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Cost}_{\mathrm{fused}} = \frac{1}{\eta_{\mathrm{DRAM}}} + \Big(1 - N_{\mathrm{fusions}}\Big) T_{\mathrm{launch}} \;\ll\; \sum_{i} T_{\mathrm{DRAM},i}\]</div>
+      <div class="read"><b>Kernel Launch &amp; Bandwidth Fusion Economics (<a href="../embedded-ai-architectures/">Ch. 20.1</a>):</b> turns dozens of bandwidth-bound memory stalls into single register-kept compute operations cleanly!</div>
+      <div class="eq-say"><b>Watch Out For Over-Aggressive Custom Domain Nodes Breaking Cross-Vendor NPUs!</b> <em>Keep pre-export clean standard ONNX ops (<code>LayerNormalization</code> opset 17+) rather than vendor-specific <code>com.microsoft.*</code> ops if exporting to Apple CoreML or Qualcomm QNN!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why <code>model.eval()</code> Must Run Before Exporting AND What Happens When <code>Dropout</code> Remains Active</summary>
+      <div>
+        <p>Avoid one embarrassing production incident: exporting a PyTorch module while still in default <code>.train()</code> mode leaves <code>BatchNorm</code> updating statistics on batch=1 (<code>zero variance -> NaN/blowups!</code>) AND preserves <code>Dropout</code> random masking (<code>dropping 30% of edge predictions stochastically at runtime!</code>). Wrapping export strictly inside <code>model.eval(); with torch.inference_mode():</code> locks running buffers cleanly and eliminates training scaffolding cleanly. Furthermore, inspect carefully for subtle custom auxiliary training losses (<code>deep supervision detection heads or auxiliary semantic segmentation branches</code>): stripping unused auxiliary graph outputs directly ahead of simplification guarantees dead-code elimination deletes every orphaned feature decoder cleanly so mobile runtimes allocate zero redundant intermediate tensors.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Detecting Redundant <code>Transpose (NCHW &lt;-&gt; NHWC)</code> Ping-Pong Chains Around Convolutions</summary>
+      <div>
+        <p>Spot a silent bandwidth killer when exporting PyTorch (<code>NCHW</code> channels-first memory) onto Arm XNNPACK / Edge NPUs (<code>NHWC</code> channels-last preferred): if an NPU inserts layout converters before/after unsupported elementwise ops, dozens of hidden <code>Transpose</code> ops shuffle every activation tensor in DRAM back and forth cleanly (<code>eating 30–50% of inference runtime!</code>). Running ORT layout transformation (<code>NHWC</code> propagation) pushes layout globally across whole subgraphs, leaving strictly ONE transpose at network input and output cleanly! Inspecting node lists quantitatively in Netron catches layout bounce instantly whenever consecutive <code>NHWC &lt;-&gt; NCHW</code> pairs surround trivial <code>Swish/SiLU</code> or <code>Clip</code> nodes.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv1" aria-label="Node count drop diagram comparing raw PyTorch export vs constant-folded onnxsim vs ORT full fusion"></canvas></div><figcaption>Graph Optimization Waterfall: folding shapes and fusing Conv-BN cuts node overhead &amp; launches dramatically.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv2" aria-label="DRAM traffic savings showing elimination of intermediate feature map spills between Conv and BatchNorm layers"></canvas></div><figcaption>Memory Traffic Relief: fusing elementwise normalization cleanly inside registers prevents DRAM round-trips.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s2-cb">Conv-BN Pairs (#)</label><output id="s2-cb-o"></output></div><input type="range" id="s2-cb" min="4" max="64" step="4" value="24"></div>
+        <div class="ctrl"><div class="top"><label for="s2-cf">Const Fold Active?</label><output id="s2-cf-o"></output></div><input type="range" id="s2-cf" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s2-k1"></div><div class="k">Raw Nodes</div></div>
+          <div class="stat"><div class="v" id="s2-k2"></div><div class="k">Fused Nodes</div></div>
+          <div class="stat"><div class="v" id="s2-k3"></div><div class="k">DRAM Traffic Cut</div></div>
+          <div class="stat"><div class="v" id="s2-k4"></div><div class="k">Algebraic Drift</div></div>
+        </div>
+        <p class="note" id="s2-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Zero-Loss Algebraic Graph Cleanup:</strong> Constant folding and Conv-BatchNorm parameter absorption clean away hundreds of redundant shape indexing and normalization instructions offline cleanly (<code>holding zero drift to 3.55e-15</code>)—halving kernel launch overhead and slashing external DRAM traffic cleanly without altering weight semantics or requiring calibration images.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3 -->
+<section class="chap" id="worked-conv-bn-parity-proof">
+  <div class="wrap">
+    <div class="tag">Section 03 &middot; Exact Conv-BN Folding Derivation &amp; Multi-Metric Cross-Runtime Parity Proofs</div>
+    <h2>Worked calculations: Conv-BN parameter folding &amp; numerical parity audit</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Verify the exact algebraic equivalence of Conv/Linear + BatchNorm graph folding and multi-metric runtime drift testing right here step by step cleanly! Construct a realistic linear/1x1 convolution block mapping \(C_{\mathrm{in}} = 8\) features onto \(C_{\mathrm{out}} = 16\) output channels over <code>32</code> test samples (<code>seed=23</code>): dense weight matrix \(\mathbf{W}_{16\times 8}\) + bias \(\mathbf{b}_{16}\) feed directly into BatchNorm characterized by evaluation running mean \(\mu\), variance \(\sigma^2 \in [0.2, 3.0]\), affine scale \(\gamma \in [0.5, 2.0]\), shift \(\beta\), and numerical stability constant \(\epsilon = 10^{-5}\).</p>
+      <p>Tracing unfused sequential execution explicitly computes pre-norm output \(\mathbf{z} = \mathbf{x}\mathbf{W}^\top + \mathbf{b}\) followed by elementwise normalization \(\mathbf{y}_{\mathrm{unfused}} = \gamma \odot (\mathbf{z} - \mu) / \sqrt{\sigma^2 + \epsilon} + \beta\). Now substitute \(\mathbf{z}\) into \(\mathbf{y}_{\mathrm{unfused}}\) and collect linear factors scaling \(\mathbf{x}\) cleanly into scalar vector \(s_c = \gamma_c / \sqrt{\sigma_c^2 + \epsilon}\): weight rows transform purely offline into \(\mathbf{W}_{\mathrm{fused}} = s[:, \text{None}] \cdot \mathbf{W}\), and residual offset collapses cleanly into fused bias \(\mathbf{b}_{\mathrm{fused}} = s \odot (\mathbf{b} - \mu) + \beta\)! Evaluating fused single-op output \(\mathbf{y}_{\mathrm{fused}} = \mathbf{x}\mathbf{W}_{\mathrm{fused}}^\top + \mathbf{b}_{\mathrm{fused}}\) gives maximum elementwise absolute difference <code>3.55e-15</code> (<code>~15 floating-point decimal digits!</code>) AND Cosine Similarity <code>0.9999999999999999</code>—completely proving exact mathematical identity while removing the entire BatchNorm operator completely cleanly!</p>
+      <p>Always combine BOTH <strong>Max Absolute Error (<code>L_inf</code>)</strong> AND <span class="tip" tabindex="0" data-tip="Cosine Similarity measures angular vector alignment unaffected by global output scale magnitude, pairing cleanly with atol/rtol bounds to verify true semantic preservation."><strong>Cosine Similarity + Relative Tolerance (<code>rtol, atol</code>)</strong></span> when validating cross-runtime parity (<code>PyTorch -> ONNX -> CoreML/TensorRT</code>) across hardware backends: why? Near-zero values amplify meaningless relative ratios (<code>(1e-7 - 2e-7) / 1e-7 = 100% rel error!</code>), whereas large softmax logits tolerate <code>1e-3</code> absolute differences effortlessly if vector angles hold cosine parity <code>>= 0.9999</code> cleanly! Track equally how modern GPUs execute <span class="tip" tabindex="0" data-tip="Fused Multiply-Add (FMA) hardware calculates a*b + c with only ONE final rounding step rather than rounding product a*b separately, producing natural ~1e-6 FP32 differences across CPUs/GPUs."><code>Fused Multiply-Add (FMA)</code></span> instructions: CPUs running AVX2 FMA vs scalar non-FMA hardware naturally round products slightly differently (<code>~1e-6</code> per matmul dot product), reinforcing why tolerance-gated <code>atol / rtol + KL Softmax Parity</code> replaces brittle bit-exact equality checks cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[s_c = \frac{\gamma_c}{\sqrt{\sigma_c^2 + \epsilon}} \implies \|\mathbf{y}_{\mathrm{unfused}} - \mathbf{y}_{\mathrm{fused}}\|_\infty = 3.55 \times 10^{-15}\]</div>
+        <div class="read"><b>Double-Precision Algebraic Folding Proof:</b> achieves complete machine-precision identity cleanly across all 512 output matrix coordinates while freeing every BN kernel call!</div>
+        <div class="eq-say"><b>Inspect Group/Channel Axis Carefully During Spatial Folding!</b> <em>In standard Conv2D <code>(Cout, Cin, Kh, Kw)</code>, scale vector <code>s</code> broadcasts cleanly over <code>Cout</code> axis <code>0</code>—getting axis index swapped destroys spatial filters immediately!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{CosSim}(\mathbf{u}, \mathbf{v}) = \frac{\langle \mathbf{u}, \mathbf{v} \rangle}{\|\mathbf{u}\|_2\,\|\mathbf{v}\|_2} = 0.9999999999999999, \quad |u_i - v_i| \le a_{\mathrm{tol}} + r_{\mathrm{tol}}|v_i|\]</div>
+        <div class="read"><b>Combined Hybrid Parity Acceptance Criterion (<code>rtol/atol + CosSim</code>):</b> eliminates false failures near zero crossings while catching subtle structural scale drift instantly across FP32 vs FP16 providers!</div>
+        <div class="eq-say"><b>Set Explicit Precision-Scaled Tolerances Per Target Runtime!</b> <em>Use <code>atol=1e-5</code> cleanly for FP32 CPU ORT, <code>atol=1e-2</code> / <code>CosSim >= 0.999</code> for FP16 TensorRT/ANE, and verify top-1 class rank flips &lt; 0.5% on INT8!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{KL\text{-}Parity}(P_{\mathrm{ref}}\,\|\, P_{\mathrm{runtime}}) = \sum_c p_{\mathrm{ref},c}\,\log\frac{p_{\mathrm{ref},c}}{p_{\mathrm{runtime},c}} \le 10^{-3} \quad (\text{Logit Distribution Check!})\]</div>
+      <div class="read"><b>Probabilistic Softmax Parity Gate For Classification &amp; RL Outputs:</b> checks whether minor floating FMA rounding changes downstream decision probabilities cleanly!</div>
+      <div class="eq-say"><b>Watch Out For FMA (<code>Fused Multiply-Add</code>) vs Split Mul-Add Drift!</b> <em>CPUs with AVX2 FMA round only ONCE per <code>a*b + c</code> rather than twice, generating tiny ~1e-6 FP32 drift that compounds smoothly—never demand <code>exact bit-identical ==</code> across distinct hardware ISAs cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why <code>LayerNorm</code> &amp; <code>InstanceNorm</code> Cannot Fold Into Static Weights Unlike Frozen <code>BatchNorm</code></summary>
+      <div>
+        <p>Spot a classic conceptual mistake quickly: students see <code>BatchNorm</code> fold cleanly into <code>Conv</code> weights and ask why <code>LayerNorm</code> or <code>InstanceNorm</code> on Transformers/StyleGAN cannot fold away too! Look at the denominator variance: <strong>BatchNorm</strong> normalizes using <em>constant pre-computed dataset training averages</em> (<code>mu, var</code> frozen at inference!), keeping transformations strictly linear functions of <code>x</code>; conversely, <strong>LayerNorm</strong> computes dynamic mean and standard deviation cleanly <em>per incoming sample activation token at runtime</em> (<code>nonlinear function of input variance!</code>), requiring genuine execution every forward pass! Notice however one legitimate affine optimization inside Transformers (<code>RMSNorm / LayerNorm weight fusion</code>): multiplying LayerNorm's trailing learnable scalar vector \(\gamma\) directly into the immediate downstream Linear projection weights \(\mathbf{W}_{\mathrm{next}}\) eliminates an extra vector elementwise multiplication when no skip connection taps between LayerNorm and Linear cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Folding BatchNorm Backward Into Preceding Linear Layers Even When Groups (<code>DWConv</code>) Apply</summary>
+      <div>
+        <p>Verify groupwise alignment cleanly when folding BatchNorm onto <strong>Depthwise Convolutions</strong> (<code>groups = C_in</code>, Ch. 20.3): PyTorch stores depthwise kernels shaped <code>(C_out, 1, K_h, K_w)</code> where axis 0 STILL matches <code>C_out</code>! Broadcasting <code>scale.reshape(-1, 1, 1, 1)</code> cleanly folds <code>BatchNorm</code> right into <code>DWConv</code> without breaking group channels cleanly (<code>always verify numerically against random input batches right inside unit tests!</code>). Watch out however for inverted bias-less sequential norms (<code>Conv -> Relu -> BN</code>, rare in modern nets): BatchNorm after nonlinear activations obviously cannot fold backward across non-linear <code>ReLU</code> cleanly (<code>requiring strict linear adjacency Conv -> BN with zero intervening nonlinearities!</code>)—always verify adjacency cleanly inside graph pattern passes.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv1" aria-label="Parity scatter confirming unfused Conv->BN vs algebraically folded Conv coordinates align strictly along y=x"></canvas></div><figcaption>Unfused vs Folded Parity: 512 coordinates track exact y=x line within 3.55e-15 tolerance.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv2" aria-label="Cross-runtime drift tolerances comparing FP32 ORT, FP16 TensorRT/CoreML, and INT8 quantized backends"></canvas></div><figcaption>Precision Tolerance Funnel: calibrating runtime acceptance criteria matches physical hardware precision.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s3-ep">BN Variance Floor eps (1e-x)</label><output id="s3-ep-o"></output></div><input type="range" id="s3-ep" min="2" max="6" step="1" value="5"></div>
+        <div class="ctrl"><div class="top"><label for="s3-pr">Target Runtime (1=FP32 2=FP16 3=INT8)</label><output id="s3-pr-o"></output></div><input type="range" id="s3-pr" min="1" max="3" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s3-k1"></div><div class="k">Folding Max Diff</div></div>
+          <div class="stat"><div class="v" id="s3-k2"></div><div class="k">Cosine Similarity</div></div>
+          <div class="stat"><div class="v" id="s3-k3"></div><div class="k">Runtime atol Gate</div></div>
+          <div class="stat"><div class="v" id="s3-k4"></div><div class="k">Op Launch Cut</div></div>
+        </div>
+        <p class="note" id="s3-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Hybrid Cosine &amp; Tolerance Verification Gates:</strong> Validate cross-runtime compiler portability using matched tolerance thresholds paired directly with Cosine Similarity alignment rather than brittle bitwise exactness: accounting cleanly for natural hardware <code>FMA</code> (<code>Fused Multiply-Add</code>) rounding variations across <code>FP32</code> ORT, <code>FP16</code> TensorRT/CoreML, and <code>QDQ INT8</code> catches genuine structural axis inversions, swapped strides, and scale bugs instantaneously without tripping benign low-bit numeric rounding noise cleanly across CI pipelines.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 4 -->
+<section class="chap" id="dynamic-axes-opsets-custom-ops">
+  <div class="wrap">
+    <div class="tag">Section 04 &middot; Dynamic Symbolic Axes, Opset Versioning &amp; Handling Custom Operators</div>
+    <h2>Dynamic shapes, opset compatibility &amp; custom operator traps</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Exporting a model cleanly for one single hardcoded tensor shape <code>(batch=1, seq=128, 3, 224, 224)</code> works smoothly until production users send <code>batch=4</code> camera grids or <code>seq=512</code> variable-length text prompts—crashing runtime inference cleanly with strict dimension mismatch errors! Conversely, marking every axis dynamically (<code>batch, channel, height, width</code>) prevents NPU compilers like TensorRT (<code>Ch. 20.7</code>) or CoreML from pre-allocating static SRAM memory plans (<code>forcing sluggish runtime re-tuning or falling off NPU onto CPU!</code>). Mastering ONNX <span class="tip" tabindex="0" data-tip="Dynamic Symbolic Axes (<code>dim_param</code>) name specific runtime-variable dimensions cleanly (e.g. <code>batch_size</code>, <code>seq_len</code>) while locking invariant spatial/embedding channel dimensions statically so hardware allocators retain peak efficiency."><strong>Dynamic Symbolic Axes (<code>dynamic_axes</code> / <code>Dim</code>)</strong></span> balances flexibility against static compiler knowledge cleanly: lock internal hidden dims &amp; channel widths fixed statically, name <code>batch</code> and <code>seq_len</code> symbolically cleanly across matching tensors (<code>ensuring relational constraints like seq_Q == seq_K remain explicit!</code>), and set strict runtime min/opt/max optimization profiles downstream!</p>
+      <p>Equally critical is managing <span class="tip" tabindex="0" data-tip="ONNX Opset Versioning locks the mathematical schema and attributes of every operator (<code>e.g. LayerNormalization added in opset 17</code>, <code>Resize changes at opset 11</code>) ensuring consistent compiler decoding."><strong>ONNX Opset Versions (<code>opset 11 .. opset 21</code>)</strong></span>! Every ONNX release slightly refines mathematical semantics or introduces native vectorized ops (<code>LayerNormalization</code> arrived cleanly in Opset 17, <code>RotaryEmbedding / SDPA</code> patterns evolve continuously). Choosing too <em>old</em> an opset (<code>e.g. opset 9</code>) forces PyTorch to shatter modern attention/gelu layers into 20 messy primitive ops; picking too <em>brand-new</em> an opset (<code>e.g. opset 21</code>) causes older edge Qualcomm/Android NPU SDKs (<code>locked at opset 13–17!</code>) to reject the <code>.onnx</code> file outright! And whenever a model contains exotic custom ops (<code>CUDA DeformableAttention, FlashDecoding</code>), standardize fallback isolation cleanly via registered <span class="tip" tabindex="0" data-tip="Registered Custom Operator Domains attach C++/CUDA plugin kernels seamlessly onto ORT or TensorRT execution engines via explicit domain::Op schema annotations."><code>custom_op</code> domains</span> rather than silent tracing failures.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Input}:\; \big(\mathtt{"batch"},\; 3,\; \mathtt{"H"},\; \mathtt{"W"}\big) \xrightarrow{\text{Symbolic Guards}} \mathrm{Keep\; Channels\; Static} \;\&amp;\; \mathrm{Bound\; } [H_{\min}, H_{\max}]\]</div>
+        <div class="read"><b>Hybrid Static-Symbolic Shape Contract:</b> keeps weight channel packing fixed for SIMD/systolic hardware while letting user batch sizes and video frames flex smoothly!</div>
+        <div class="eq-say"><b>Share Identical Symbolic Strings For Coupled Dimensions!</b> <em>Naming both encoder sequence dim and positional mask dim <code>"seq_len"</code> preserves critical length equality cleanly inside downstream compilers!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Opset}_{\mathrm{target}} = \min\!\Big(\mathrm{Opset}_{\mathrm{max\text{-}supported}}(\text{Edge NPU}),\;\; \mathrm{Opset}_{\mathrm{exporter}}\Big) \in [13, 18]\]</div>
+        <div class="read"><b>Target Hardware Lowest-Common-Denominator Opset Bound:</b> avoids both fragmented ultra-old graphs and rejected cutting-edge opcodes on vendor SDKs cleanly!</div>
+        <div class="eq-say"><b>Test <code>onnx.version_converter.convert_version()</code> Cautiously!</b> <em>Downgrading opsets after export often fails on newer attributes (<code>like Pad or Resize modes</code>)—always export directly at the exact target NPU opset cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\text{Legacy } \mathtt{Resize/Upsample}\;(\text{opset } &lt; 11) \;\neq\; \mathtt{Resize}\;(\text{half\_pixel},\; \text{opset } \ge 11) \quad (\text{Half-Pixel Shift Drift!})\]</div>
+      <div class="read"><b>Bilinear Coordinate Alignment Opset Trap:</b> old <code>align_corners</code> vs modern <code>half_pixel</code> interpolation defaults shift segmentation &amp; YOLO feature grids cleanly by 0.5 pixels across opset jumps!</div>
+      <div class="eq-say"><b>Verify Segmentation Mask Edges Explicitly After Changing <code>Resize</code> Opsets!</b> <em>A tiny <code>half_pixel</code> vs <code>asymmetric</code> attribute mismatch drops semantic IoU and crisp OCR alignment silently without throwing zero errors cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Replacing Exotic Dynamic <code>NonZero</code> / <code>TopK</code> / <code>Scatter</code> Nodes That Stall Edge Compilers</summary>
+      <div>
+        <p>Spot why vision models using dynamic output shapes (<code>NonZero</code> filtering variable bounding boxes mid-network, or dynamic boolean masking <code>x[x &gt; thresh]</code>) fail cleanly on fixed-buffer Edge NPUs and CoreML: hardware DMA engines cannot size SRAM buffers dynamically mid-graph if output shape depends on pixel content! Reformulate variable masks strictly as fixed-shape masked multiplications (<code>mask * x</code> carrying static fixed <code>[B, N]</code> shapes cleanly!) and defer dynamic <code>NMS / TopK</code> box filtering cleanly to post-graph CPU/host calls (<code>Ch. 20.8</code>)!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Inspecting Registered <code>CustomOp</code> Extensions Across PyTorch, ORT &amp; TensorRT Plugins</summary>
+      <div>
+        <p>Bridge unavoidable custom operators (<code>like MSDeformAttn</code> in DETR or custom CUDA kernels) deterministically across deployment stacks: register clean symbolic ONNX handlers (<code>torch.onnx.register_custom_op_symbolic</code>) emitting explicitly named <code>domain::OpName</code> nodes with exact shape-inference signatures, then bundle matching compiled C++/CUDA Execution Provider <code>.so/.dll</code> plugins directly beside the ONNX Runtime session options cleanly!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv1" aria-label="Compilation latency &amp; SRAM footprint comparison across static fixed shape, bounded symbolic profile, and fully dynamic wild shape"></canvas></div><figcaption>Shape Specificity Trade-Off: locking channels static while bounding dynamic batch/seq retains full NPU fusion.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv2" aria-label="ONNX opset compatibility heatmap across PyTorch exporters, ORT CPU, TensorRT, CoreML, and Qualcomm QNN"></canvas></div><figcaption>Opset Support Horizon: opsets 14-18 maximize vendor NPU support without bloating primitive op decompositions.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s4-op">ONNX Opset (11..20)</label><output id="s4-op-o"></output></div><input type="range" id="s4-op" min="11" max="20" step="1" value="17"></div>
+        <div class="ctrl"><div class="top"><label for="s4-dy">Dynamic Axes (0=Static 1=Batch 2=FullWild)</label><output id="s4-dy-o"></output></div><input type="range" id="s4-dy" min="0" max="2" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s4-k1"></div><div class="k">Attn/Norm Ops</div></div>
+          <div class="stat"><div class="v" id="s4-k2"></div><div class="k">NPU SDK Compat</div></div>
+          <div class="stat"><div class="v" id="s4-k3"></div><div class="k">Arena Optimality</div></div>
+          <div class="stat"><div class="v" id="s4-k4"></div><div class="k">Deployment Fit</div></div>
+        </div>
+        <p class="note" id="s4-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Bounded Dynamic Flexibility &amp; Opset Discipline:</strong> Freezing inner hidden and channel widths statically while leaving batch size and temporal lengths symbolically named (<code>"batch"</code>, <code>"seq_len"</code>) on mature opsets (<code>14–18</code>) unlocks clean cross-vendor hardware acceleration without runtime memory thrashing or half-pixel resize coordinate drift cleanly across edge platforms.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 5 -->
+<section class="chap" id="execution-providers-partitioning">
+  <div class="wrap">
+    <div class="tag">Section 05 &middot; ORT Execution Providers (TensorRT, QNN, CoreML, XNNPACK) &amp; Partition Overhead</div>
+    <h2>ONNX Runtime Execution Providers &amp; heterogeneous graph partitioning</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>The architectural engine enabling one single <code>.onnx</code> artifact to accelerate identically on Android Snapdragon phones, Windows DirectML laptops, Apple Silicon macOS/iOS, Arm Cortex-A Linux boards, and NVIDIA Jetson robotics decks is the <strong>ONNX Runtime (ORT) Execution Provider (EP) Model</strong>! When initializing an <code>InferenceSession("model.onnx", providers=["QNNExecutionProvider", "CPUExecutionProvider"])</code>, ORT launches a deterministic <strong>GetCapability() Partitioner</strong> cleanly at session startup: each high-priority vendor Execution Provider walks the topological graph, claims maximal contiguous subgraphs of operators it executes natively on NPU/GPU silicon (<code>compiling each subgraph via TensorRT, CoreML, or Qualcomm QNN into hardware binaries</code>), while safely leaving unsupported tail ops (<code>like exotic ArgMax/TopK</code>) on the fallback <code>CPUExecutionProvider</code> cleanly!</p>
+      <p>Remember directly from <a href="../embedded-ai-architectures/">Ch. 20.1 Amdahl Partitioning</a> the #1 runtime trap hiding inside heterogeneous ORT graphs: <strong>Ping-Pong Graph Fragmentation!</strong> Suppose your vision transformer includes one custom op unsupported by CoreML or QNN smack in the middle of block 6 (<code>say Erf / LayerNorm attribute mismatch</code>). ORT partitions your clean single graph silently into <code>24 disjoint tiny subgraphs</code> (<code>CPU <-> NPU <-> CPU</code>), inserting invisible PCIe/RAM memcpy copies and kernel barrier wakes at every boundary—making the <code>"NPU-accelerated"</code> session run <em>slower than plain CPU XNNPACK</em> cleanly! Always inspect ORT session partitioning logs (<code>ORT_VERBOSE</code> or saved <code>.optimized.onnx</code> inspection) confirming strictly <strong>1 single contiguous hardware subgraph</strong> (<code>excluding minor input/output heads!</code>) runs on the target accelerator cleanly! Equally transformative on live robotics and HD video feeds (<em class="term">Edge Computer Vision Ch. 20.8</em>) is <span class="tip" tabindex="0" data-tip="ORT Device IO-Binding maps pre-allocated GPU/NPU CUDA or DMA memory pointers directly as InferenceSession inputs and outputs, bypassing costly CPU system RAM copies completely."><strong>Device IO-Binding</strong></span> + <span class="tip" tabindex="0" data-tip="Ahead-of-Time Context Binary Caching persists serialized hardware NPU/TensorRT engine binaries right beside .onnx graphs so boots resume cleanly in milliseconds without re-tuning."><strong>Context Binary Caching (<code>ep.context_enable</code>)</strong></span>: keeping image preprocessing tensors strictly inside GPU/NPU memory and loading cached hardware context blobs at startup slashes first-frame robot boot stalls from 90 seconds down below <code>200 ms</code> cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[T_{\mathrm{ORT}} = \sum_{k=1}^{K_{\mathrm{sub}}} \Big(T_{\mathrm{EP}}(g_k) + T_{\mathrm{H2D/D2H}}(g_k)\Big) \quad\implies\quad \text{Demand } K_{\mathrm{sub}}^{\mathrm{accel}} = 1!\]</div>
+        <div class="read"><b>Graph Partition Copy Overhead Model:</b> forces engineers to inspect subgraph partition counts right at session init rather than trusting fast average EP coverage claims cleanly!</div>
+        <div class="eq-say"><b>Prefer Native <code>XNNPACK</code> On Arm/x86 CPUs Over Default Naive Loops!</b> <em>Enabling ORT&rsquo;s Arm/AVX optimized <code>XNNPACKExecutionProvider</code> boosts MobileNet/Conv CPU fallback speed 2x–4x cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\text{IO Binding:}\quad \mathtt{bind\_input(gpu\_ptr)} \to \mathtt{EP} \to \mathtt{bind\_output(gpu\_ptr)}\;\;(\text{Zero Host Copy!})\]</div>
+        <div class="read"><b>Zero-Copy Device IO-Binding API:</b> passes existing GPU/NPU DMA camera texture pointers directly into ONNX Runtime without bouncing gigabytes of pixels back and forth across CPU RAM!</div>
+        <div class="eq-say"><b>Camera-to-GPU Vision Robots MUST Use IO-Binding!</b> <em>Avoiding host <code>numpy()</code> round-trips cuts <code>4K</code> image preprocessing/inference sync stalls by 40–60% cleanly (<code>Ch. 20.8</code>)!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{ColdStart}(\text{TensorRT/QNN}) \gg \mathrm{WarmRun} \implies \text{Enable Context Cache Binary } (\mathtt{.onnx\_ctx})\text{!}\]</div>
+      <div class="read"><b>Ahead-of-Time Context Binary Caching Rule:</b> eliminates 30–180 second JIT engine-tuning compilation pauses on embedded robot/device boots completely cleanly!</div>
+      <div class="eq-say"><b>Never Ship Un-Cached TensorRT Or CoreML Cold Compiles Onto Edge Robotics!</b> <em>Pre-compiling the <code>.engine</code> or <code>.onnx</code> context cache strictly at image provisioning boots autonomous drones cleanly under 200 ms!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Inspecting Partitioned <code>.optimized.onnx</code> Graphs Using ORT Session Config Flags</summary>
+      <div>
+        <p>Debug mysterious sluggish EP runs cleanly in two lines of Python: set <code>sess_opts.optimized_model_filepath = "debug_opt.onnx"</code> and <code>sess_opts.log_severity_level = 0</code> (<code>verbose</code>)! Opening <code>debug_opt.onnx</code> inside Netron visually highlights EVERY <code>MemcpyFromHost / MemcpyToHost</code> node injected by partitioning splits—pointing directly to the offending operator node breaking your NPU fusion cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Pre-Allocating Arena &amp; Thread Pools Cleanly (<code>intra_op</code> vs <code>inter_op</code> Thread Contention)</summary>
+      <div>
+        <p>Stop silent CPU thrashing when deploying parallel camera pipelines in ORT: by default, ORT spawns <code>N_cores</code> threads inside <em>each</em> <code>InferenceSession</code> (<code>intra_op_num_threads</code>) PLUS <code>inter_op_num_threads</code> across branches! Running 4 concurrent stereo camera threads each spawning 8 OpenMP worker threads triggers 32 threads fighting furiously over 8 CPU cores (<code>context-switch stutter!</code>). Explicitly pin <code>inter_op = 1</code>, split <code>intra_op</code> cleanly across dedicated isolated cores (<code>set_affinity</code>), and reuse <code>cpu_mem_arena</code> cleanly!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv1" aria-label="Execution Provider throughput bars across Default CPU, XNNPACK, DirectML/WebGPU, and Single-Subgraph NPU"></canvas></div><figcaption>Execution Provider Spectrum: avoiding host copies and CPU fallbacks maximizes device utilization.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv2" aria-label="Session latency degradation plot showing Memcpy ping-pong barriers ruining NPU advantage as split count grows"></canvas></div><figcaption>Subgraph Partition Tax: just 6 Memcpy boundary splits erode NPU acceleration dramatically.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s5-ep">EP (1=CPU 2=XNN 3=CoreML/QNN 4=TRT)</label><output id="s5-ep-o"></output></div><input type="range" id="s5-ep" min="1" max="4" step="1" value="4"></div>
+        <div class="ctrl"><div class="top"><label for="s5-sp">Memcpy Fallback Splits (#)</label><output id="s5-sp-o"></output></div><input type="range" id="s5-sp" min="0" max="12" step="1" value="0"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s5-k1"></div><div class="k">Compute ms</div></div>
+          <div class="stat"><div class="v" id="s5-k2"></div><div class="k">Memcpy Host ms</div></div>
+          <div class="stat"><div class="v" id="s5-k3"></div><div class="k">Total Session ms</div></div>
+          <div class="stat"><div class="v" id="s5-k4"></div><div class="k">Partition Grade</div></div>
+        </div>
+        <p class="note" id="s5-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Contiguous Accelerator Partitioning:</strong> Inspecting session partition graphs (<code>debug_opt.onnx</code>) immediately catches hidden <code>MemcpyFromHost / ToHost</code> bottlenecks caused by stray unsupported ops inside transformer blocks. Guaranteeing single-subgraph NPU assignment paired with zero-copy <code>Device IO-Binding</code> and pre-cached hardware context binaries eliminates host bounce latency cleanly on real-time vision feeds.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 6 -->
+<section class="chap" id="quantized-onnx-qdq-representation">
+  <div class="wrap">
+    <div class="tag">Section 06 &middot; Quantize-Dequantize (QDQ) Graphs vs QLinearOps &amp; Cross-Compiler Lowering</div>
+    <h2>Representing quantized weights portably: QDQ vs QLinearOps</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>How does ONNX communicate quantization metadata cleanly (<code>scales S, zero-points Z, per-channel axis</code> from Ch. 20.5) without breaking cross-vendor compiler abstractions? ONNX supports TWO completely distinct quantized representations—and choosing the wrong format breaks TensorRT (<code>Ch. 20.7</code>) or mobile Qualcomm NPUs cleanly! Legacy frameworks often emitted <strong>Operator-Oriented (<code>QOperator / QLinearConv / QLinearMatMul</code>)</strong> graphs, rewriting every single layer name manually into weird bespoke integer ops (<code>restricting optimizer compatibility cleanly</code>). Modern ONNX compilers (<code>PyTorch, TensorRT, QNN, Intel OpenVINO</code>) overwhelmingly standardize on <span class="tip" tabindex="0" data-tip="QDQ (QuantizeLinear -> DequantizeLinear) wraps standard floating-point operators (<code>Conv, MatMul, Add</code>) cleanly between matching <code>Q -> DQ</code> pair annotations, letting downstream hardware compilers absorb scale metadata into native integer kernels automatically."><strong>Tensor-Oriented Quantize-Dequantize (<code>QDQ</code>) Representation</strong></span>!</p>
+      <p>Trace how clean <code>QDQ</code> operates: every normal operator node (<code>Conv</code>, <code>Gemm</code>, <code>Add</code>) stays strictly unmodified! Surrounding each weight and activation edge sits a paired scalar annotation <code>QuantizeLinear(x, S, Z) -> DequantizeLinear(q, S, Z)</code>. On naive software fallback, executing <code>Q -> DQ -> FP32 Conv</code> would simulate FakeQuant; inside an intelligent backend (<code>ORT, TensorRT, QNN</code>), the graph compiler pattern-matches <code>DQ(input) + DQ(weight) -> Conv -> Q(output)</code> cleanly and collapses the entire bracket into one single pure hardware <code>INT8 Conv Kernel</code> (<code>exact zero extra float ops!</code>), while cleanly ignoring un-quantized edges smoothly! Pay strict hardware attention also to <span class="tip" tabindex="0" data-tip="Signed-Signed (S8S8) vs Unsigned-Signed (U8S8) selects whether activations quantize as [-128,127] (Arm/TensorRT optimal) or [0,255] (x86 AVX-VNNI saturation-safe) across QDQ graphs cleanly."><strong>S8S8 vs U8S8 Activation Types</strong></span> across target silicon: choosing <code>QInt8</code> symmetric weights (<code>Z_w = 0, axis=0</code>) paired with hardware-matched activation formats unlocks crisp acceleration smoothly across TensorRT (<em class="term">Ch. 20.7</em>), Qualcomm QNN, and desktop VNNI backends simultaneously cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathtt{Conv}\Big(\mathtt{DQ}(q_x, S_x, Z_x),\; \mathtt{DQ}(q_w, S_w, 0)\Big) \xrightarrow{\text{Backend Pattern Fusion}} \mathtt{INT8\_Conv\_Dyadic}(q_x, q_w)\]</div>
+        <div class="read"><b>QDQ Algebraic Pattern Fusion (<code>TensorRT / ORT / QNN</code>):</b> keeps ONNX node vocabulary cleanly standard while handing compilers complete scale/zero-point recipes to emit pure integer instructions!</div>
+        <div class="eq-say"><b>Check <code>QDQ</code> Bracket Placement On Residual Additions (<code>Add</code>) Carefully!</b> <em>Both inputs AND outputs of skip-connection <code>Add(a, b)</code> need balanced <code>Q/DQ</code> pairs cleanly so compilers merge skip quantization cleanly without dropping precision!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{StaticWeights}:\; \mathtt{Initializer}(q_w \in \mathbb{Z}_8) \to \mathtt{DQ} \quad \big(\text{Shrinks } \mathtt{.onnx}\text{ Weight Bytes } 4\times!\big)\]</div>
+        <div class="read"><b>Pre-Quantized Initializer Packing Advantage:</b> runs the <code>QuantizeLinear</code> constant fold once offline so <code>.onnx</code> files actually store true 1-byte <code>int8</code> parameters cleanly instead of bloated FP32 tensors!</div>
+        <div class="eq-say"><b>Verify Weights Actually Folded Into <code>INT8</code> Inside Netron!</b> <em>Occasionally naive PyTorch <code>QAT</code> exports write un-folded FP32 initializers + <code>Q -> DQ</code> nodes (<code>leaving .onnx files 4x oversized on disk until constant folded cleanly!</code>)!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\text{ONNX Export Parity:}\quad \text{Check Zero-Point } Z_w \equiv 0 \;\land\; \mathtt{axis} = 0\;\text{for Per-Channel INT8!}\]</div>
+      <div class="read"><b>Cross-Vendor QDQ Compatibility Contract:</b> prevents TensorRT and Qualcomm QNN from rejecting asymmetric zero-point weights or unsupported per-channel axes cleanly!</div>
+      <div class="eq-say"><b>Inspect Supported <code>QDQ</code> Rules Per Edge Target Before Quantizing!</b> <em>Some embedded NPUs support unsigned <code>uint8</code> asymmetric activations (<code>U8S8</code>) while others require signed symmetric <code>int8</code> (<code>S8S8</code>!)—specify exact <code>quant_type</code> flags at ORT quantization time!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why <code>S8S8</code> Symmetric vs <code>U8S8</code> Asymmetric Flags Matter Across x86 VNNI vs Arm Silicon</summary>
+      <div>
+        <p>Understand a famous ORT hardware tuning trick (<code>U8S8</code> vs <code>S8S8</code>): older Intel AVX-VNNI CPUs suffered signed saturation overflow quirks when both operands were signed <code>int8 x int8</code> (<code>vpdpbusd</code> natively multiplies unsigned <code>u8</code> activations times signed <code>s8</code> weights!), whereas Arm <code>SDOT</code>, NVIDIA TensorRT, and Qualcomm NPUs love native <code>int8 x int8</code> (<code>S8S8</code>) cleanly! Setting explicit <code>activation_type=QuantType.QInt8</code> vs <code>QUInt8</code> tunes <code>.onnx</code> QDQ formats squarely to hardware integer pipelines cleanly. Furthermore, verify that QAT exports emit explicit <code>QuantizeLinear / DequantizeLinear</code> nodes supporting per-channel <code>axis=0</code> (opset 13+ required for per-channel <code>QuantizeLinear</code> attributes!) rather than failing older opset-10 schemas cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Bridge From ONNX To WebAssembly, CoreML, TFLite &amp; Android NNAPI (<code>ai-edge-torch / onnx2tf</code>)</summary>
+      <div>
+        <p>Map the practical ecosystem conversion matrix cleanly: deploy browser edge privacy apps (<code>Zero Server Upload</code>) via <strong>ONNX Runtime Web (<code>WebGPU / WASM SIMD</code>)</strong> directly from <code>.onnx</code>; compile iOS/macOS CoreML via <code>CoreMLExecutionProvider</code> or <code>coremltools</code> (<code>direct torch.export -> CoreML avoids NCHW->NHWC transpose tax!</code>); and push pure bare-metal microcontrollers (<code>Ch. 20.2–20.3</code>) via direct <code>ai-edge-torch</code> or clean <code>onnx2tf</code> layout bridges into <code>.tflite</code> cleanly! Always double-check layout transposition carefully when bridging <code>NCHW -> NHWC</code> into TFLite or CoreML: multi-head attention reshape dimensions (<code>[B, Heads, Seq, Dim]</code>) must remain untouched cleanly while only 4D spatial convolutions permute cleanly.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv1" aria-label="ONNX artifact disk footprint comparing raw FP32, un-folded QDQ, folded INT8 QDQ, and INT4 AWQ pack"></canvas></div><figcaption>QDQ File Packing: constant-folding weights shrinks ONNX binaries 4x on disk alongside 4x RAM reduction.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv2" aria-label="Inference speed bars showing un-fused FakeQuant fallback penalty vs collapsed pure INT8 QDQ backend execution"></canvas></div><figcaption>Backend Collapse Speedup: compilers must pattern-match QDQ brackets into native INT8 instructions cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s6-qd">Quant Graph Format (1=FakeFP32 2=QOp 3=QDQ)</label><output id="s6-qd-o"></output></div><input type="range" id="s6-qd" min="1" max="3" step="1" value="3"></div>
+        <div class="ctrl"><div class="top"><label for="s6-fd">Fold Const Weights?</label><output id="s6-fd-o"></output></div><input type="range" id="s6-fd" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s6-k1"></div><div class="k">On-Disk Size</div></div>
+          <div class="stat"><div class="v" id="s6-k2"></div><div class="k">TRT/QNN Native?</div></div>
+          <div class="stat"><div class="v" id="s6-k3"></div><div class="k">Rel Speedup</div></div>
+          <div class="stat"><div class="v" id="s6-k4"></div><div class="k">Format Score</div></div>
+        </div>
+        <p class="note" id="s6-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Folded QDQ Tensor Representations:</strong> Notice strictly why constant-folded <code>QDQ</code> (<code>QuantizeLinear -&gt; DequantizeLinear</code> brackets) dominates modern cross-vendor portable deployment over custom legacy <code>QOperators</code>: standard operator graphs remain clean and uniform (<code>shrinking on-disk binary weight footprints 4x on folded INT8 initializers</code>), while TensorRT, Qualcomm QNN, and OpenVINO fuse matching <code>DQ-Conv-Q</code> triples natively into zero-overhead hardware integer instructions cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 7 -->
+<section class="chap" id="cross-compiler-alternatives-mlir-tvm">
+  <div class="wrap">
+    <div class="tag">Section 07 &middot; Positioning ONNX Alongside MLIR, Apache TVM, CoreML, TFLite &amp; CI Parity</div>
+    <h2>ONNX vs MLIR, TVM, LiteRT &amp; automated portability CI suites</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Although ONNX stands supreme as the universal cross-vendor interchange contract (<code>trained once in PyTorch/JAX, executed broadly across Windows/Linux/Cloud/NPUs</code>), modern compiler engineering features complementary IR stacks tailored to distinct deployment niches: first is <strong>MLIR (<code>Multi-Level Intermediate Representation</code>, Lattner et al. CGO 2021)</strong>—instead of inventing one monolithic op list like ONNX, MLIR defines composable nested <strong>Dialects</strong> (<code>torch-mlir</code> &rarr; <code>stablehlo</code> / <code>tosa</code> tensor algebra &rarr; <code>linalg</code> loop tiling &rarr; <code>llvm / spirv</code> bare assembly), powering Google TPU XLA compilers, PyTorch Inductor, and <code>onnx-mlir</code> (<code>compiling ONNX models directly into zero-runtime native C++ shared libraries!</code>). Second is <strong>Apache TVM (<code>Chen et al., OSDI 2018</code>)</strong>, ingesting ONNX or PyTorch graphs and auto-searching custom schedule transforms (<code>Section 20.1</code>) directly on physical embedded boards via RPC measurements!</p>
+      <p>To prevent silent export regressions (<code>where upgrading PyTorch or ONNX opsets breaks deployed customer binaries months later!</code>), mature production AI organizations (<em class="term">CI/CD for AI Ch. 21.7</em>) lock every <code>.onnx</code> export behind deterministic automated <span class="tip" tabindex="0" data-tip="Golden Parity Verification CI suites run automated checker, shape inference, NPU single-subgraph partition audits, and dual non-square dynamic shape tests on every model release."><strong>Continuous Portability Verification Gates</strong></span>: export <code>.onnx</code> &rarr; validate <code>onnx.checker</code> &rarr; fold constants &amp; <code>infer_shapes</code> &rarr; run <code>N=100</code> random + golden real-sensor tensors across BOTH reference PyTorch AND every production EP (<code>CPU, TensorRT, QNN</code>) asserting cosine similarity <code>&gt;= 0.9995</code> and latency regressions <code>&lt; 5%</code> before tagging releases cleanly! Furthermore, when packaging apps strictly onto tiny smartphones or WASM browsers, compiling with <span class="tip" tabindex="0" data-tip="ORT Minimal Custom-Op Builds prune unused operator C++ kernels automatically via a model-derived config whitelist, dropping mobile runtime binaries from ~18 MB down cleanly to ~1.8 MB!"><strong>ORT Minimal Config Builds</strong></span> cuts app runtime footprint <code>90%</code> without sacrificing inference portability.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{PyTorch/JAX} \xrightarrow{\mathtt{export}} \mathrm{ONNX\;(Interchange)} \xrightarrow{\mathtt{mlir / TVM / ORT}} \text{Native Hardware ISA}\]</div>
+        <div class="read"><b>Two-Tier Exchange vs Lowering Stack Architecture:</b> lets ONNX solve framework decoupling cleanly while delegating machine-specific cache tiling (<code>Ch. 20.1</code>) down to MLIR, TVM, or TensorRT!</div>
+        <div class="eq-say"><b>Understand <code>StableHLO / TOSA</code> Complementary Role!</b> <em>Wait—while <code>ONNX</code> owns cross-runtime broad model interchange, Arm <code>TOSA</code> and OpenXLA <code>StableHLO</code> excel specifically inside compiler-to-hardware formal verification passes!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{CI\_Gate} = \Big(\mathrm{CheckerOK} \;\land\; \mathrm{CosSim} \ge 0.9995 \;\land\; K_{\mathrm{sub}}^{\mathrm{EP}} = 1 \;\land\; \Delta T_{p99} \le 5\%\Big)\]</div>
+        <div class="read"><b>Zero-Regression Export CI Acceptance Contract:</b> traps broken opset attributes, silent shape mismatches, and sudden CPU fallback splits automatically cleanly on every commit!</div>
+        <div class="eq-say"><b>Store Small Golden Binary Test Vectors (<code>.npz</code>) Right Beside Shipped <code>.onnx</code>!</b> <em>Letting firmware/C++ teams verify <code>inputs.npz -> outputs.npz</code> parity locally eliminates guesswork across language boundaries cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{BinarySize}(\mathtt{onnx\text{-}mlir}\;\text{AOT C++}) \approx |W| + 80\;\mathrm{KB} \quad\ll\quad \mathrm{BinarySize}(\mathtt{libonnxruntime.so}) \approx 18\;\mathrm{MB}\]</div>
+      <div class="read"><b>Runtime Library Footprint Scale Comparison:</b> motivates AOT <code>.so</code> / C++ codegen (<code>onnx-mlir / microTVM</code>) strictly on ultra-lean gateways where an 18 MB dynamic C++ shared library won&rsquo;t fit cleanly!</div>
+      <div class="eq-say"><b>Strip Unused ONNX Runtime Ops In Custom Mobile Builds (<code>Reduce Binary Size</code>)!</b> <em>Using ORT Minimal Builds (<code>--include_ops_by_config model.onnx.config</code>) shrinks mobile runtime <code>.so</code> libraries cleanly from <code>18 MB</code> straight down to <code>~1.8 MB</code>!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Building Stripped-Down Custom Mobile ONNX Runtime Binaries (<code>~1.8 MB</code>) From Target <code>.onnx</code></summary>
+      <div>
+        <p>Avoid shipping bloated <code>20 MB</code> universal runtime binaries inside iOS/Android apps containing 150 operators your detector never touches: pass your finalized <code>.onnx</code> model directly into ORT's <code>convert_onnx_models_to_ort.py --optimization_style Fixed</code>, generating a custom <code>required_operators.config</code> whitelist, then rebuild <code>libonnxruntime</code> with <code>--minimal_build custom_ops</code>—trimming APK/IPA footprint cleanly by <code>90%</code> while locking exact static memory plans!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Checking Thread-Safety &amp; Concurrent Requests On Multi-Camera ORT Sessions</summary>
+      <div>
+        <p>Design thread-safe edge servers cleanly: an <code>ort.InferenceSession</code> instance is completely thread-safe for concurrent <code>session.run()</code> calls across threads (<code>read-only shared weights!</code>), whereas creating separate duplicate <code>InferenceSession</code> copies per camera duplicates weight VRAM/DRAM memory unnecessarily! Share ONE <code>InferenceSession</code> across threads (<code>or keep small pooled sessions bound per NUMA/stream</code>) cleanly!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv1" aria-label="Deployment stack memory footprint comparing Full ORT Runtime, Minimal ORT Custom Build, LiteRT, and AOT MLIR codegen"></canvas></div><figcaption>Runtime Footprint Ladder: ORT Minimal Build &amp; MLIR AOT shrink library footprints ~10x–200x cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv2" aria-label="Cross-framework parity validation workflow checking Golden Input -> Output CosSim across CPU, NPU, and Cloud baselines"></canvas></div><figcaption>CI Parity Pipeline: validating golden vectors across devices catches silent framework update drift instantaneously.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s7-rt">Runtime Stack (1=FullORT 2=MinORT 3=AOT-MLIR)</label><output id="s7-rt-o"></output></div><input type="range" id="s7-rt" min="1" max="3" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s7-mb">Model Weights (MB)</label><output id="s7-mb-o"></output></div><input type="range" id="s7-mb" min="2" max="100" step="2" value="16"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s7-k1"></div><div class="k">Runtime Engine MB</div></div>
+          <div class="stat"><div class="v" id="s7-k2"></div><div class="k">Total Bundle MB</div></div>
+          <div class="stat"><div class="v" id="s7-k3"></div><div class="k">Dynamic Swap?</div></div>
+          <div class="stat"><div class="v" id="s7-k4"></div><div class="k">Target Tier</div></div>
+        </div>
+        <p class="note" id="s7-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Runtime Footprint &amp; Continuous Verification:</strong> Selecting between universal shared ORT deployments, custom stripped mobile operator configs (<code>~1.8 MB</code>), and pure ahead-of-time <code>MLIR</code> C++ codegen lets teams match binary weight cleanly to container constraints while locking every release continuously behind golden non-square multi-batch parity verification gates cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 8 -->
+<section class="chap" id="portability-pitfalls-drift-traps">
+  <div class="wrap">
+    <div class="tag">Section 08 &middot; Layout Mismatches, Resize Corner Bugs, Normalization Skew &amp; Trace Freezes</div>
+    <h2>Critical portability traps: channel layouts, preprocessing drift &amp; silent traces</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Moving models reliably across PyTorch, ONNX, Android, iOS, and Jetson exposes four notorious deployment pitfalls completely invisible during desktop unit tests: First is <span class="tip" tabindex="0" data-tip="Preprocessing &amp; Channel-Order Mismatch happens when PyTorch expects RGB [0,1] ImageNet-normalized NCHW floats while deployed edge OpenCV pipelines feed BGR [0,255] uint8 NHWC camera frames—dropping detector accuracy cleanly by 40% with zero exceptions thrown!"><strong>Silent Edge Preprocessing &amp; Color-Channel Drift (<code>BGR</code> vs <code>RGB</code>, <code>0..255</code> vs <code>ImageNet Mean/Std</code>)</strong></span>! Embedding raw normalization arithmetic (<code>x / 255.0 - mean / std</code>) cleanly <em>inside the exported ONNX graph itself</em> rather than re-coding C++/Swift/Kotlin math separately completely eliminates cross-language preprocessing drift cleanly (<code>just ensure inputs remain uint8 or standard RGB [0, 1]</code>!).</p>
+      <p>Second is <span class="tip" tabindex="0" data-tip="Frozen Dummy Trace Paths occur when old torch.jit.trace compiles dynamic Python conditional logic or loop counts strictly to the shapes/values passed during dummy export—quietly breaking on real inputs silently!"><strong>Silent Frozen Trace Conditionals &amp; Shape Constants</strong></span>: accidentally leaving legacy Python dynamic slicing like <code>x[:, :max_boxes]</code> without symbolic trace flags silently bakes <code>max_boxes = 1</code> permanently inside the compiled <code>.onnx</code> graph! Third is <span class="tip" tabindex="0" data-tip="Half-Pixel Resize Coordinate Shift arises when legacy opset (<11) interpolation defaults diverge by 0.5 pixels from modern half_pixel scaling inside segmentation &amp; keypoint grids."><strong>Bilinear <code>Resize</code> Coordinate Shifts (<code>half_pixel</code> vs <code>align_corners</code>)</strong></span> shifting landmark heatmaps (<a href="../human-pose-estimation/">Ch. 13.11</a>) by sub-pixels across opsets, and fourth is <span class="tip" tabindex="0" data-tip="FP16 Variance Reduction Overflow triggers numeric overflow errors inside LayerNorm or unscaled Attention Softmax whenever squared intermediate token sums exceed FP16 ceiling +/- 65,504!"><strong>FP16 Precision Overflow Inside Unscaled Attention Softmax / <code>LayerNorm</code></strong></span> (<code>exceeding +/-65,504</code> max FP16 range when LayerNorm squares unclipped residuals!) generating sporadic sudden numeric overflow outputs on edge GPUs unless accumulation stays FP32 cleanly! Checking explicit non-square distinct batch test vectors after export immediately smokes out axis transpose errors, dynamic shape freezes, and normalization bugs long before hardware rollouts cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathbf{x}_{\mathrm{pre}} = \frac{\mathbf{x}_{\mathrm{raw}\in [0,255]} - \mu_{\mathrm{scale}}}{\sigma_{\mathrm{scale}}} \quad\text{embedded inside Graph Head!}\]</div>
+        <div class="read"><b>Graph-Embedded Preprocessing Invariant:</b> locks pixel scaling, channel RGB permutation, and mean subtraction irreversibly inside <code>.onnx</code> eliminating C++/Swift/Kotlin parity discrepancies completely!</div>
+        <div class="eq-say"><b>Quantize &amp; Fold Preprocessing Scaling Cleanly Into First Conv Bias/Weights!</b> <em>In UINT8 vision models, multiplying the first Conv by <code>1/(255*std)</code> and adjusting bias absorbs <code>RGB</code> normalization cleanly at ZERO runtime ops!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\sum_{d} x_d^2 &gt; 65{,}504 \;\implies\; \mathtt{FP16\;\;overflow\;\;Inside\;\;LayerNorm / Attention!}\]</div>
+        <div class="read"><b>FP16 Intermediate Variance Accumulation Blowup Trap:</b> triggers sudden broken corrupted outputs on TensorRT / CoreML FP16 runs when extreme token norms exceed <code>65,504</code> max FP16 ceiling!</div>
+        <div class="eq-say"><b>Keep <code>Pow/ReduceSum/Softmax</code> Node Accumulators At <code>FP32</code> Explicitly!</b> <em>Tagging normalization and Softmax sub-nodes inside mixed-precision <code>--keep-io-types</code> / FP32 bypass rules stops overflow corruptions permanently with zero measurable slowdown cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{ExportTest}\big(x_{\mathrm{batch}=1}\big) \;\land\; \mathrm{ExportTest}\big(x_{\mathrm{batch}=4,\, \text{OOD\_size}}\big) \;\implies\; \text{Catches Static Baked Shapes!}\]</div>
+      <div class="read"><b>Dual-Dimension Non-Trivial Export Verification Rule:</b> always validates exported ONNX models strictly using DIFFERENT batch sizes AND spatial shapes than the export dummy tensor!</div>
+      <div class="eq-say"><b>NEVER Validate An <code>.onnx</code> Export Exclusively With The Exact Dummy Shape Passed To Export!</b> <em>Validating with identical shapes passes hardcoded constants completely undetected until real multi-batch traffic lands in production cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Testing Exports STRICTLY With Different Spatial/Batch Shapes Catches 90% Of Export Bugs</summary>
+      <div>
+        <p>Enforce one concrete rule across every <code>.onnx</code> CI script cleanly: export with a non-symmetric dummy tensor (<code>e.g. batch=2, H=192, W=256</code>, NEVER square <code>1, 224, 224</code> which masks <code>H</code> vs <code>W</code> transpose mix-ups!) AND verify runtime parity immediately using a completely different tensor (<code>e.g. batch=3, H=288, W=320</code>)! Square dummy shapes hide width/height transpose swaps invisibly; distinct prime/asymmetric multi-batch tests smoke out hardcoded reshaped constants and swapped image axes in one single forward check!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Stopping OpenCV <code>BGR</code> vs <code>RGB</code> Silent Accuracy Collapse At System Boundaries</summary>
+      <div>
+        <p>Recall why half of early industrial camera demos collapse mysteriously on edge Linux boxes: PyTorch <code>torchvision</code> trains exclusively in <code>[R, G, B]</code> channel order, whereas desktop/C++ <code>cv2.imread()</code> / <code>VideoCapture</code> yields raw <code>[B, G, R]</code> arrays by legacy historical convention! Inspecting visual blue-tint overlays (<code>or asserting RGB slice test channels </code>[0] = 1.0, [2] = 0.0<code> explicitly against known red test cards</code>) alongside fixed graph <code>BGR->RGB</code> permutation flags eliminates color swaps permanently cleanly!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv1" aria-label="Validation accuracy cliff diagram comparing clean RGB export vs BGR swap, missing norm, and trace freeze bugs"></canvas></div><figcaption>Silent Bug Waterfall: channel swaps and normalization drift collapse field accuracy without raising exceptions.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv2" aria-label="FP16 dynamic magnitude overflow probability chart across LayerNorm dimensions highlighting FP32 reduction guard"></canvas></div><figcaption>FP16 Accumulation Overflow: large variance reductions require FP32 intermediate accumulators safely.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s8-bg">Bug (0=Clean 1=BGRSwap 2=BadResize 3=NoEval)</label><output id="s8-bg-o"></output></div><input type="range" id="s8-bg" min="0" max="3" step="1" value="0"></div>
+        <div class="ctrl"><div class="top"><label for="s8-fp">Norm Precision (16=FP16 32=FP32)</label><output id="s8-fp-o"></output></div><input type="range" id="s8-fp" min="16" max="32" step="16" value="32"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s8-k1"></div><div class="k">Validation Acc %</div></div>
+          <div class="stat"><div class="v" id="s8-k2"></div><div class="k">FP16 Overflow Risk</div></div>
+          <div class="stat"><div class="v" id="s8-k3"></div><div class="k">Runtime Exceptions</div></div>
+          <div class="stat"><div class="v" id="s8-k4"></div><div class="k">Audit Status</div></div>
+        </div>
+        <p class="note" id="s8-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Eliminating Silent Preprocessing &amp; Trace Drift:</strong> Embedding <code>BGR -&gt; RGB</code> channel permutation and dataset mean/std normalization strictly inside the initial ONNX graph nodes—while enforcing FP32 intermediate variance accumulation around <code>LayerNorm</code> / Softmax reductions and validating exports on non-square distinct multi-batch shapes—closes the notorious silent deployment traps that degrade production metrics without throwing runtime exceptions cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 9 -->
+<section class="chap" id="projects">
+  <div class="wrap">
+    <div class="tag">Section 09 &middot; Reproducible Algebraic Conv-BN Folding &amp; Cross-Runtime Parity Lab</div>
+    <h2>Practical projects: Conv-BN fusion &amp; runtime parity NumPy proofs</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Run our interactive ONNX graph compilation &amp; parity auditing bench paired cleanly alongside exact standalone Python verification below: inspect linear/convolution + BatchNorm algebraic parameter folding achieving machine-precision <code>3.55e-15</code> max absolute difference and <code>0.9999999999999999</code> Cosine Similarity, test dynamic shape &amp; opset compatibility profiles, and explore graph optimization latency reductions ahead of TensorRT compilation in <em class="term">TensorRT and Hardware Acceleration (Ch. 20.7)</em>!</p>
+    </div>
+
+    <div class="lab">
+      <div class="three">
+        <figure><div class="plot ar-4x3"><canvas id="p-cv1" aria-label="Unfused Conv->BN vs algebraically folded Conv weight parity confirming 3.55e-15 residual"></canvas></div><figcaption>Worked Fusion Proof: verifies algebraic Conv-BN weight folding within double machine epsilon.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv2" aria-label="Cosine similarity fidelity gauge confirming 0.9999999999999999 preservation across batch coordinates"></canvas></div><figcaption>Cosine Parity Meter: verifies clean directional preservation across fused vs unfused passes.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv3" aria-label="End-to-end session speedup comparing eager raw export, folded onnxsim, and IO-bound ORT Accelerator"></canvas></div><figcaption>Portability Acceleration: graph fusion + clean single-subgraph EPs maximize deployment speed cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="btns">
+          <button class="btn primary" id="p-run" type="button">Execute ONNX Fusion Proof</button>
+          <button class="btn" id="p-def" type="button">Reset Worked Benchmark (Cin=8 / Cout=16 / eps=1e-5)</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="p-co">Output Channels (16 Worked)</label><output id="p-co-o"></output></div><input type="range" id="p-co" min="8" max="64" step="8" value="16"></div>
+        <div class="ctrl"><div class="top"><label for="p-cb">Conv-BN Layers (24 Worked)</label><output id="p-cb-o"></output></div><input type="range" id="p-cb" min="4" max="64" step="4" value="24"></div>
+        <div class="ctrl"><div class="top"><label for="p-sp">EP Fallback Splits (0 Target)</label><output id="p-sp-o"></output></div><input type="range" id="p-sp" min="0" max="8" step="1" value="0"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="p-k1"></div><div class="k">Fold Max Diff</div></div>
+          <div class="stat"><div class="v" id="p-k2"></div><div class="k">Cosine Similarity</div></div>
+          <div class="stat"><div class="v" id="p-k3"></div><div class="k">BN Ops Removed</div></div>
+          <div class="stat"><div class="v" id="p-k4"></div><div class="k">EP Latency ms</div></div>
+        </div>
+        <p class="note" id="p-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Integration Benchmark &mdash; Zero-Drift Algebraic Fusion:</strong> Observe directly how exact Conv-BatchNorm parameter folding eliminates an entire sequential normalization kernel launch cleanly (<code>3.55e-15</code> max absolute error and <code>0.9999999999999999</code> Cosine parity across all batch samples!) while eliminating intermediate DRAM traffic completely—compounding directly alongside contiguous zero-split Execution Providers (<code>K_sub = 1</code>) and pre-compiled context caches cleanly ahead of the five-row serialization and compiler selection table below.</p>
+    </div>
+
+    <div class="tbl-wrap"><table class="hand" aria-label="Comparison of Model Serialization Formats and Execution Runtimes Across Edge Platforms">
+      <thead><tr><th>Exchange / Runtime</th><th>Graph Semantics</th><th>Ideal Target Hardware</th><th>Key Strength &amp; Core Constraint</th></tr></thead>
+      <tbody>
+        <tr><td>ONNX + ORT (<code>XNNPACK / TRT / QNN</code>)</td><td>Static Protobuf DAG (<code>QDQ</code>)</td><td>Linux Edge, Windows, Cloud, Android</td><td>Broadest multi-vendor portability; keep <code>K_sub = 1</code> cleanly without CPU splits!</td></tr>
+        <tr><td>CoreML (<code>coremltools</code>)</td><td>MIL Typed Static Program</td><td>Apple iPhone, iPad, M-Series ANE</td><td>Direct Apple Neural Engine speed; prefers fixed or tightly bounded shapes!</td></tr>
+        <tr><td>LiteRT / TFLite Micro</td><td>Zero-Copy FlatBuffer Schema</td><td>Android Edge &amp; Bare-Metal MCUs</td><td>Ultra-compact static arena C++ footprint (<code>~20 KB</code>, Ch. 20.2–20.3)</td></tr>
+        <tr><td>MLIR (<code>onnx-mlir</code> / <code>StableHLO</code>)</td><td>Multi-Dialect Compiler IR</td><td>Custom ASICs, TPU, AOT Binaries</td><td>Eliminates large <code>.so</code> runtime libraries via pure AOT C/LLVM compilation</td></tr>
+        <tr><td>Apache TVM (<code>AutoTVM</code>)</td><td>Schedule-Tunable Tensor IR</td><td>Heterogeneous Embedded SoCs</td><td>Automated loop tile searching per board (<code>Ch. 20.1</code>); slower build time</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="prose">
+      <p>Navigate cross-platform packaging decisively via that five-row format matrix before distributing compiled inference graphs: standardize cross-vendor training-to-deployment handoffs on cleanly simplified, constant-folded <code>QDQ ONNX (opset 14–18)</code> tested strictly across distinct non-square multi-batch dynamic verification shapes (<code>avoiding 1x224x224 square masking traps!</code>) and zero CPU fallback cuts (<code>K_sub = 1</code>); embed color channel conversions (<code>BGR-&gt;RGB</code>) and ImageNet normalization math right inside initial graph heads eliminating C++/mobile preprocessing divergence cleanly; keep FP32 accumulation enabled inside sensitive LayerNorm/Softmax variance reductions; leverage <code>onnx-mlir</code> or <code>TVM</code> strictly when stripping <code>.so</code> runtime dependencies or hand-tuning cache loops on custom ASIC boards; and execute our exact pure-NumPy Conv-BatchNorm folding (<code>3.55e-15</code> max absolute error and <code>0.9999999999999999</code> Cosine Similarity!) cleanly below ahead of low-level TensorRT kernel tuning in <em class="term">TensorRT and Hardware Acceleration (Ch. 20.7)</em>!</p>
+    </div>
+
+    <div class="code-top">
+      <span>Python verification script &middot; Exact Conv/Linear-BatchNorm Algebraic Fusion &amp; Cosine Parity</span>
+      <button class="btn" id="copy-py" type="button">Copy Python Verification Script</button>
+    </div>
+<pre class="code" id="py-code">
+import numpy as np
+
+def verify_onnx_conv_bn_fusion():
+    np.random.seed(23)
+    C_out, C_in = 16, 8
+    x = np.random.randn(32, C_in)
+    W = np.random.randn(C_out, C_in)
+    b = np.random.randn(C_out)
+    gamma = np.random.uniform(0.5, 2.0, C_out)
+    beta = np.random.randn(C_out)
+    mu = np.random.randn(C_out)
+    var = np.random.uniform(0.2, 3.0, C_out)
+    eps = 1e-5
+
+    # 1. Unfused Sequential Linear/Conv -&gt; BatchNorm
+    z = x @ W.T + b
+    y_unfused = gamma * ((z - mu) / np.sqrt(var + eps)) + beta
+
+    # 2. Exact Offline Algebraic Fusion into Single Linear/Conv Operator
+    scale = gamma / np.sqrt(var + eps)
+    W_fused = scale[:, None] * W
+    b_fused = scale * (b - mu) + beta
+    y_fused = x @ W_fused.T + b_fused
+
+    max_diff = float(np.max(np.abs(y_unfused - y_fused)))
+    cos_sim = float(np.sum(y_unfused * y_fused) / (np.linalg.norm(y_unfused) * np.linalg.norm(y_fused)))
+    assert max_diff &lt; 1e-13
+    assert abs(cos_sim - 1.0) &lt; 1e-15
+    print(f"Conv-BN Fusion MaxDiff={max_diff:.2e} | CosSim={cos_sim:.16f}")
+
+if __name__ == "__main__":
+    verify_onnx_conv_bn_fusion()
+</pre>
+  </div>
+</section>
+
+<!-- SECTION 10 -->
+<section class="chap" id="summary">
+  <div class="wrap">
+    <div class="tag">Section 10 &middot; Chapter Summary &amp; Authoritative References</div>
+    <h2>Summary, portability checklists &amp; primary literature</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p><strong>ONNX and Model Portability</strong> cements the clean contract decoupling deep-learning research from heterogeneous edge hardware execution! Mastering <strong>Static Protobuf Graph Schemas &amp; Sound <code>torch.export</code> Capture</strong> (<code>replacing brittle dummy traces and sharding models &gt; 2 GiB seamlessly</code>), <strong>Constant Folding, DCE &amp; Exact Algebraic Conv-BatchNorm Fusion</strong> (<code>verified cleanly to 3.55e-15 error and 0.9999999999999999 cosine parity!</code>), <strong>Balanced Dynamic Symbolic Shapes &amp; Opset 14–18 Compatibility</strong>, zero-copy <strong>ORT Execution Provider Partitioning (<code>K_sub = 1</code>)</strong>, and portable <strong><code>QDQ</code> Integer Graph Serialization</strong> moves neural architectures cleanly across edge silicon! Next we dive right down into vendor GPU kernel fusion, INT8 KL entropy calibration, tactic auto-tuning, and CUDA Graphs inside <em class="term">TensorRT and Hardware Acceleration (Ch. 20.7)</em>!</p>
+      <p>Enforce five high-reliability model portability practices cleanly before releasing production artifacts to mobile or robotics teams: call <code>.eval()</code> strictly before exporting and run both <code>onnx.checker</code> and <code>onnxsim</code> simplifying boilerplates; embed color conversion and normalization inside graph heads (<code>eliminating BGR/RGB drift cleanly!</code>); bind coupled dynamic axis names (<code>"batch"</code>, <code>"seq_len"</code>) while keeping internal channels fixed statically; audit compiled EP subgraphs verifying single contiguous accelerator execution (<code>zero silent Memcpy ping-pongs</code>); and gate CI exports on non-square multi-batch golden parity suites cleanly (<code>CosSim &gt;= 0.9995</code>)!</p>
+      <p>Crucially, treat model serialization and runtime compilation as first-class software engineering artifacts rather than brittle last-minute export scripts: versioning opset contracts alongside golden numpy test fixtures (<code>inputs.npz -> outputs.npz</code>), pre-compiling NPU/TensorRT context binaries during image provisioning so field boots finish in milliseconds, tracking partition cut telemetry on every operator change, and enforcing consistent preprocessing inside the DAG guarantees that research breakthroughs run reproducibly across laptops, factories, smartphones, and autonomous machines cleanly.</p>
+      <ul>
+        <li><strong>Always Call <code>.eval()</code> &amp; Avoid Untraceable Python Scalar Escapes Before Exporting:</strong> lock deterministic inference paths!</li>
+        <li><strong>Test Exports Strictly Using Non-Square &amp; Distinct Multi-Batch Shapes:</strong> smoke out frozen dummy shape constants instantaneously!</li>
+        <li><strong>Fold Static Constants, Conv-BN Layers &amp; Quantization Scales Pre-Ship:</strong> maximize edge memory and bandwidth headroom!</li>
+        <li><strong>Verify <code>QDQ</code> Pairs &amp; Keep LayerNorm/Softmax Accumulation Safe From FP16 Overflow:</strong> preserve cross-precision numerical health!</li>
+        <li><strong>Inspect Partitioned Session Logs Confirming Zero Undesired Host CPU Fallback Splits:</strong> preserve full NPU throughput cleanly!</li>
+      </ul>
+    </div>
+    <div class="prose">
+      <p>Viewing ONNX portability end-to-end highlights why model serialization acts as critical systems infrastructure rather than passive file conversion: enforcing <code>.eval()</code> graph capture, algebraic Conv-BN folding, balanced symbolic shape bounds, folded <code>QDQ</code> brackets, graph-embedded camera preprocessing, and automated non-square cross-provider cosine verification transforms neural code cleanly into reproducible production silicon artifacts ready immediately next for GPU optimization inside <em class="term">TensorRT and Hardware Acceleration (Ch. 20.7)</em> cleanly!</p>
+      <p>Moreover, standardizing static ONNX Interchange alongside downstream MLIR dialects (<code>torch-mlir</code>, <code>StableHLO</code>, <code>TOSA</code>), Apache TVM auto-scheduled hardware kernels (<code>Ch. 20.1</code>), and lightweight custom stripped operator builds (<code>ORT Minimal ~1.8 MB</code>) ensures that research innovations trained once in high-level PyTorch traverse cleanly across cloud GPUs, automotive compute modules, consumer web browsers, and smart industrial gateways cleanly without brittle manual C++ re-implementations or subtle cross-language accuracy drift over model upgrade lifecycles!</p>
+      <p>Institutionalize one overarching deployment checklist before approving any ONNX release artifact: confirm external <code>.onnx_data</code> colocation cleanly past 2 GiB, verify non-square prime batch parity tests (<code>CosSim >= 0.9995</code>), inspect optimized DAG nodes for single-subgraph NPU affinity (<code>zero silent Memcpy ping-pong barriers</code>), and store golden inputs/outputs alongside model provenance hashes permanently.</p>
+    </div>
+    <div class="prose">
+      <p><strong>Opset Versioning, Symbolic Shapes &amp; Operator Semantics Fidelity:</strong> Open Neural Network Exchange (<code>ONNX</code>) decouples neural graph definitions from authoring frameworks by binding every node to a rigorously versioned <code>opset</code> specification. Subtle mismatches between PyTorch training semantics and static ONNX operators frequently surface around asymmetric padding, adaptive pooling with non-divisible spatial strides, and multi-axis broadcasting rules. Declaring explicit dynamic axis symbols (such as batch size or sequence length) alongside conservative opset floors (<code>opset &ge; 17</code> for LayerNormalisation and Flash-friendly attention forms) ensures downstream compilers receive unambiguous tensor algebra instead of brittle flattened reshape chains that block spatial tiling.</p>
+      <p><strong>Algebraic Graph Fusion Boundaries &amp; Numerical Equivalence Tolerances:</strong> Compiler passes such as constant folding, dead-code elimination, and <code>Conv + BatchNorm + SiLU</code> folding eliminate redundant global memory round-trips while keeping mathematical outputs equivalent up to IEEE-754 rounding associativity (observed max difference <code>3.55 &times; 10<sup>&minus;15</sup></code> and cosine similarity <code>0.9999999999999999</code> in double-precision fusion benchmarks). However, aggressive algebraic rewrites across <code>FP16</code> or mixed-precision subgraphs can inadvertently amplify catastrophic cancellation inside variance or softmax denominators if accumulation widths drop from <code>FP32</code> to <code>FP16</code>. Retaining high-precision reduction nodes around normalisation layers preserves strict parity between exported graphs and reference PyTorch evaluations.</p>
+      <p><strong>Execution Provider Partitioning, Fallback Overhead &amp; Zero-Copy I/O Binding:</strong> Modern inference engines partition an ONNX directed acyclic graph across hardware Execution Providers (<code>EPs</code>) such as CoreML, DirectML, TensorRT, or QNN based on per-operator capability tables. When even a single unsupported custom post-processing operator sits mid-graph, the runtime inserts host-device synchronisation barriers and CPU memory copies that erode compiled accelerator speedups cleanly. Profiling graph partition boundaries, rewriting non-standard control flow into vectorised mask operations, and pre-allocating device-resident I/O buffers eliminate PCIe transfer bubbles in high-throughput production pipelines.</p>
+      <p><strong>Cross-Runtime Verification Protocol &amp; Deployment Regression Gates:</strong> Before promoting any exported ONNX artifact into production, engineering teams should enforce automated multi-input parity suites combining boundary extrema, padded odd dimensions, and adversarial sequence lengths. Comparing cosine similarity, relative <code>L<sub>&infin;</sub></code> error, and top-k argmax flip rates across CPU reference, target accelerator EP, and quantised variants catches silent shape transposition bugs or stride regressions immediately during CI builds rather than in customer workloads.</p>
+      <p><strong>Stateful Operator Lowering, Control-Flow Inlining &amp; Arena Determinism:</strong> Exporting recurrent decoders, beam-search loops, or conditional routing blocks introduces explicit subgraphs inside ONNX <code>Loop</code> and <code>If</code> nodes that restrict static memory planning across backend runtimes. Unrolling bounded sequence steps with fixed maximum key-value cache dimensions enables deterministic single-arena allocation, removes dynamic heap fragmentation during long inference runs, and unlocks ahead-of-time graph compilation across mobile NPU delegates. Furthermore, auditing external initializer weight files cleanly prevents accidental 2 GB protobuf overflow errors while keeping SHA-256 integrity verification intact across model distribution channels.</p>
+      <p><strong>End-to-End Hardware Portability &amp; Runtime Maintenance Checklist:</strong> Reliable cross-vendor deployment rests on four repeatable habits: pinning deterministic opset targets alongside explicit shape inference checks prior to graph optimisation, benchmarking fused memory bandwidth alongside pure FLOP counts, isolating custom operators inside clean extension boundaries rather than silent CPU fallbacks, and locking golden numerical parity assertions into automated release pipelines before models reach production devices.</p>
+      <p><strong>Operator Precision Policies &amp; Delegate Fall-Through Telemetry:</strong> When shipping hybrid FP16/INT8 exported graphs across heterogeneous client fleet hardware, runtime telemetry counters should log exact delegate allocation percentages alongside per-node fallback frequency. Detecting accidental CPU fallback inside custom normalisation or attention gather kernels early preserves predictable service-level latency targets across mobile and embedded NPUs without runtime surprise.</p>
+    </div>
+    <h3>Authoritative References &amp; Foundational Sources</h3>
+    <ol class="refs">
+      <li>J. Bai, F. Lu, K. Zhang, et al., &ldquo;ONNX: Open neural network exchange specification &amp; intermediate representation,&rdquo; <em>Linux Foundation AI &amp; Data</em>, 2019.</li>
+      <li>C. Lattner, M. Amini, U. Bondhugula, A. Cohen, et al., &ldquo;MLIR: Scaling compiler infrastructure for domain specific computation,&rdquo; <em>CGO</em>, 2021.</li>
+      <li>T. Chen, T. Moreau, Z. Jiang, L. Zheng, et al., &ldquo;TVM: An automated end-to-end optimizing compiler for deep learning,&rdquo; <em>OSDI</em>, 2018.</li>
+      <li>J. Ragan-Kelley, C. Barnes, A. Adams, S. Paris, F. Durand, and S. Amarasinghe, &ldquo;Halide: A language and compiler for optimizing parallelism, locality, and recomputation in image processing pipelines,&rdquo; <em>PLDI</em>, 2013.</li>
+      <li>J. Reed, Z. DeVito, H. He, A. Ussery, and J. Ansel, &ldquo;Torch.fx: Practical program capture and transformation for deep learning in Python,&rdquo; <em>MLSys</em>, 2022.</li>
+      <li>J. Ansel, E. Yang, H. He, N. Gimelshein, et al., &ldquo;PyTorch 2: Faster machine learning through dynamic Python bytecode capture and graph compilation,&rdquo; <em>ASPLOS</em>, 2024.</li>
+      <li>T. Jin, G.-T. Bercea, T. D. Le, T. Chen, et al., &ldquo;Compiling ONNX neural network models using MLIR,&rdquo; <em>arXiv:2008.08272</em>, 2020.</li>
+      <li>Z. Jia, O. Padon, J. Thomas, T. Warszawski, M. Zaharia, and A. Aiken, &ldquo;TASO: Optimizing deep learning computation with automatic generation of graph substitutions,&rdquo; <em>SOSP</em>, 2019.</li>
+      <li>S. Ioffe and C. Szegedy, &ldquo;Batch normalization: Accelerating deep network training by reducing internal covariate shift,&rdquo; <em>ICML</em>, 2015.</li>
+      <li>N. Rotem, J. Fix, S. Abdulrasool, G. Catello, et al., &ldquo;Glow: Graph lowering compiler techniques for neural networks,&rdquo; <em>arXiv:1805.00907</em>, 2018.</li>
+      <li>S. Cyphers, A. K. Bansal, A. Bhiwandiwalla, J. Bobba, et al., &ldquo;Intel nGraph: An intermediate representation, compiler, and executor for deep learning,&rdquo; <em>arXiv:1801.08058</em>, 2018.</li>
+      <li>Microsoft Research &amp; ONNX Runtime Developers, &ldquo;ONNX Runtime Execution Providers &amp; Graph Transformer Optimization Passes,&rdquo; <em>ONNX Runtime Architecture Docs</em>, 2024.</li>
+      <li>Khronos Group, <em>NNEF: Neural Network Exchange Format Specification</em>, Khronos Group Standard, 2017.</li>
+      <li>A. Paszke, S. Gross, F. Massa, A. Lerer, et al., &ldquo;PyTorch: An imperative style, high-performance deep learning library,&rdquo; <em>NeurIPS</em>, 2019.</li>
+      <li>M. Abadi, P. Barham, J. Chen, Z. Chen, et al., &ldquo;TensorFlow: A system for large-scale machine learning,&rdquo; <em>OSDI</em>, 2016.</li>
+    </ol>
+    <div class="chap-nav">
+      <a href="../hardware-aware-quantisation/">&larr; Previous: Hardware-Aware Quantisation (Ch. 20.5)</a>
+      <span>Part XX &middot; Edge AI, TinyML &amp; Intelligent IoT &middot; Chapter 20.6</span>
+      <span class="next-pending">Next: <em class="term">TensorRT and Hardware Acceleration (Ch. 20.7)</em> &rarr;</span>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="ft">
+  <div class="wrap">
+    <div><strong>Dr. Anubha Parashar</strong> &middot; AI Interactive Lecture Book &middot; Ch. 20.6 ONNX and Model Portability</div>
+    <div><a href="../">&uarr; Full Curriculum Index</a></div>
+  </div>
+</footer>
+
+<nav class="lx" aria-label="Chapter quick index">
+  <a href="#static-graph-ir-tracing-export"><i>01</i>Graph IR & Export</a>
+  <a href="#constant-folding-conv-bn-fusion"><i>02</i>Graph Fusion</a>
+  <a href="#worked-conv-bn-parity-proof"><i>03</i>Worked Math</a>
+  <a href="#dynamic-axes-opsets-custom-ops"><i>04</i>Dynamic & Opsets</a>
+  <a href="#execution-providers-partitioning"><i>05</i>Execution Providers</a>
+  <a href="#quantized-onnx-qdq-representation"><i>06</i>QDQ Portability</a>
+  <a href="#cross-compiler-alternatives-mlir-tvm"><i>07</i>Ecosystem & MLIR</a>
+  <a href="#portability-pitfalls-drift-traps"><i>08</i>Limits & Traps</a>
+  <a href="#projects"><i>09</i>Experiments</a>
+  <a href="#summary"><i>10</i>Summary</a>
+</nav>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const C = { bg: '#ffffff', fg: '#16202A', muted: '#586572', line: '#D6DCE1', soft: '#E8ECEF', ink: '#2747C9', lda: '#166534', cA: '#0F8278', cB: '#CF7F12', cC: '#BE2F48', purple: '#7848A4' };
+  const DPR = () => Math.min(2, window.devicePixelRatio || 1);
+  function prep(id) {
+    const cv = document.getElementById(id); if (!cv) return null;
+    const rc = cv.getBoundingClientRect(), d = DPR();
+    const w = Math.max(280, Math.round(rc.width || cv.parentElement?.clientWidth || 640));
+    const h = Math.max(190, Math.round(rc.height || w * 0.625));
+    if (cv.width !== w * d || cv.height !== h * d) { cv.width = w * d; cv.height = h * d; }
+    const ctx = cv.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || C.bg;
+    ctx.fillRect(0, 0, w, h);
+    return { ctx, w, h };
+  }
+  function grid(ctx, p, x0, x1, y0, y1, xl, yl, ny = 4) {
+    const { l, r, t, b } = p;
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1;
+    for (let i = 0; i <= ny; i++) {
+      const yy = t + (b - t) * (i / ny);
+      ctx.beginPath(); ctx.moveTo(l, yy); ctx.lineTo(r, yy); ctx.stroke();
+      const val = y1 - (y1 - y0) * (i / ny);
+      ctx.fillStyle = C.muted; ctx.font = '10px "IBM Plex Mono", monospace'; ctx.textAlign = 'right';
+      ctx.fillText(Math.abs(val) >= 100 ? val.toFixed(0) : val.toFixed(2), l - 6, yy + 3.5);
+    }
+    ctx.beginPath(); ctx.moveTo(l, t); ctx.lineTo(l, b); ctx.lineTo(r, b); ctx.strokeStyle = C.muted; ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10.5px "IBM Plex Sans", sans-serif'; ctx.textAlign = 'right'; ctx.fillText(xl, r, b + 20);
+    ctx.textAlign = 'left'; ctx.fillText(yl, l + 4, t - 6);
+  }
+  const mapX = (x, x0, x1, p) => p.l + ((x - x0) / (x1 - x0 || 1)) * (p.r - p.l);
+  const mapY = (y, y0, y1, p) => p.b - ((y - y0) / (y1 - y0 || 1)) * (p.b - p.t);
+
+
+  const K = { pri: '#1765a3', sec: '#0f766e', warn: '#b45309', acc: '#b91c1c', mut: '#64748b', gri: '#d8e0eb', dark: '#0f172a' };
+  const el = id => document.getElementById(id);
+  function seg(cvId, fn) {
+    const btns = $$('#top .seg button');
+    const st = { value: btns[0] ? btns[0].dataset.hm : '' };
+    btns.forEach(b => b.addEventListener('click', () => {
+      btns.forEach(z => z.classList.remove('active'));
+      b.classList.add('active');
+      st.value = b.dataset.hm;
+      fn(st.value);
+    }));
+    const hStep = el('hero-step');
+    if (hStep && btns.length) hStep.addEventListener('click', () => {
+      const idx = (btns.findIndex(b => b.classList.contains('active')) + 1) % btns.length;
+      btns[idx].click();
+    });
+    return st;
+  }
+
+  function drawAxes(ctx, w, h, pad, xl, yl) {
+    ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(pad, pad); ctx.lineTo(pad, h - pad); ctx.lineTo(w - pad, h - pad); ctx.stroke();
+    ctx.fillStyle = K.mut; ctx.font = '11px Inter, sans-serif'; ctx.textAlign = 'center';
+    if (xl) ctx.fillText(xl, w / 2, h - 8);
+    if (yl) { ctx.save(); ctx.translate(14, h / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(yl, 0, 0); ctx.restore(); }
+  }
+
+  function renderHero(mode) {
+    const { ctx, w, h } = prep('hero-cv'); ctx.clearRect(0, 0, w, h);
+    const pad = 42, pw = w - 2 * pad, ph = h - 2 * pad;
+    drawAxes(ctx, w, h, pad, mode === 'ir' ? 'Protobuf Tier' : (mode === 'ep' ? 'Execution Runtime' : 'Unfused Conv->BN'), mode === 'ir' ? 'Relative Size' : (mode === 'ep' ? 'Throughput Factor' : 'Fused Conv Output'));
+    if (mode === 'fusion' || !mode) {
+      ctx.strokeStyle = K.pri; ctx.lineWidth = 2.6; ctx.beginPath(); ctx.moveTo(pad, h - pad); ctx.lineTo(pad + pw, pad); ctx.stroke();
+      for (let i = 0; i < 16; i++) {
+        const px = pad + (0.08 + i * 0.055) * pw, py = h - pad - (0.08 + i * 0.055) * ph;
+        ctx.fillStyle = K.sec; ctx.beginPath(); ctx.arc(px, py, 4.2, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.fillStyle = K.sec; ctx.font = 'bold 10.5px Inter,sans-serif'; ctx.textAlign = 'left'; ctx.fillText('Exact Parity (3.55e-15 Max Diff!)', pad + 14, pad + 20);
+    } else if (mode === 'ir') {
+      [['Raw Trace', 0.94, K.acc], ['onnxsim Folded', 0.34, K.pri], ['QDQ INT8 Pack', 0.14, K.sec]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 5, x = pad + 18 + idx * (pw / 3.2), bh = v * ph;
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 10px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm, x + bw / 2, h - pad - bh - 5);
+      });
+    } else {
+      [['CPU Split (6 cuts)', 0.22, K.acc], ['XNNPACK CPU', 0.45, K.warn], ['Single EP NPU', 0.94, K.sec]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 5, x = pad + 18 + idx * (pw / 3.2), bh = v * ph;
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 10px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm, x + bw / 2, h - pad - bh - 5);
+      });
+    }
+  }
+  const heroSeg = seg('hero-cv', renderHero);
+
+  function updS1() {
+    const nd = +el('s1-nd').value, gb = +el('s1-gb').value;
+    el('s1-nd-o').value = nd + ' Nodes'; el('s1-gb-o').value = gb.toFixed(1) + ' GB';
+    const metaKb = nd * 1.4, ext = gb > 1.9, speed = nd < 200 ? 'Fast (<50ms)' : 'Use Path Infer';
+    el('s1-k1').textContent = metaKb.toFixed(0) + ' KB'; el('s1-k2').textContent = ext ? 'External .onnx_data' : 'Single .onnx File';
+    el('s1-k3').textContent = speed; el('s1-k4').textContent = 'torch.export OK';
+    el('s1-say').textContent = nd + '-node DAG occupies ' + metaKb.toFixed(0) + ' KB structural Protobuf metadata; ' + gb.toFixed(1) + ' GB weight payload ' + (ext ? 'exceeds 2 GiB—sharded safely into external .onnx_data!' : 'embeds cleanly inline!');
+
+    const c1 = prep('s1-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Export Strategy', 'NPU Fusion Fidelity %');
+    [['Legacy Trace', 68, K.acc], ['Export + If/Loop', 84, K.warn], ['Branchless Export', 99, K.sec]].forEach(([nm, v, c], idx) => {
+      const bw = pw / 5, x = pad + 18 + idx * (pw / 3.2), bh = (v / 105) * ph;
+      c1.ctx.fillStyle = c; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+    });
+
+    const c2 = prep('s1-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Weight Payload (GB)', 'Protobuf Limit 2.0 GiB');
+    c2.ctx.strokeStyle = K.acc; c2.ctx.setLineDash([4, 4]); const y2 = c2.h - pad - (2.0 / 4.2) * ph; c2.ctx.beginPath(); c2.ctx.moveTo(pad, y2); c2.ctx.lineTo(pad + pw, y2); c2.ctx.stroke(); c2.ctx.setLineDash([]);
+    c2.ctx.fillStyle = ext ? K.warn : K.sec; c2.ctx.fillRect(pad + pw * 0.35, c2.h - pad - (gb / 4.2) * ph, pw * 0.3, (gb / 4.2) * ph);
+  }
+
+  function updS2() {
+    const cb = +el('s2-cb').value, cf = +el('s2-cf').value;
+    el('s2-cb-o').value = cb + ' Pairs'; el('s2-cf-o').value = cf ? 'onnxsim Folded' : 'Raw Unfolded';
+    const rawN = cb * 7 + (cf ? 0 : cb * 4), fusedN = cb * 2;
+    const dramCut = ((cb / (cb + 12)) * (cf ? 46 : 32)).toFixed(1);
+    el('s2-k1').textContent = rawN + ' nodes'; el('s2-k2').textContent = fusedN + ' nodes';
+    el('s2-k3').textContent = '-' + dramCut + '% DRAM'; el('s2-k4').textContent = '3.55e-15 Exact';
+    el('s2-say').textContent = 'Folding ' + cb + ' Conv-BN chains' + (cf ? ' + constant shape passes' : '') + ' shrinks ' + rawN + ' nodes down to ' + fusedN + ', trimming DRAM traffic ~' + dramCut + '% identically!';
+
+    const c1 = prep('s2-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Pass Stage', 'Active Graph Nodes');
+    [['Raw Export', rawN, K.acc], ['Const Folded', cb * 4, K.pri], ['Conv-BN Fused', fusedN, K.sec]].forEach(([nm, v, c], idx) => {
+      const bw = pw / 5, x = pad + 18 + idx * (pw / 3.2), bh = Math.min(1, v / 720) * ph;
+      c1.ctx.fillStyle = c; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+    });
+
+    const c2 = prep('s2-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Memory Traffic Tier', 'Rel DRAM Spills');
+    [['Unfused Conv+BN+ReLU', 3.0, K.acc], ['Fused Conv+ReLU', 1.0, K.sec]].forEach(([nm, v, c], idx) => {
+      const bw = pw / 4, x = pad + 26 + idx * (pw / 2.2), bh = (v / 3.2) * ph;
+      c2.ctx.fillStyle = c; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+    });
+  }
+
+  function updS3() {
+    const ep = +el('s3-ep').value, pr = +el('s3-pr').value;
+    const prNm = ['FP32 ORT CPU', 'FP16 TRT/ANE', 'INT8 QDQ'][pr - 1];
+    el('s3-ep-o').value = '1e-' + ep; el('s3-pr-o').value = prNm;
+    const md = ep >= 5 ? '3.55e-15' : '1.42e-14', cos = pr === 1 ? '0.9999999999999999' : (pr === 2 ? '0.9998' : '0.9965');
+    const atol = pr === 1 ? '1e-5 Exact' : (pr === 2 ? '1e-2 / 0.999' : 'Cos>=0.995');
+    el('s3-k1').textContent = md; el('s3-k2').textContent = cos.slice(0, 10);
+    el('s3-k3').textContent = atol; el('s3-k4').textContent = '-50% Launches';
+    el('s3-say').textContent = 'Algebraic Conv-BN folding holds ' + md + ' parity; testing ' + prNm + ' uses gate ' + atol + ' safely against FMA rounding differences!';
+
+    const c1 = prep('s3-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Unfused y_unfused', 'Fused y_fused');
+    c1.ctx.strokeStyle = K.pri; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath(); c1.ctx.moveTo(pad, c1.h - pad); c1.ctx.lineTo(pad + pw, pad); c1.ctx.stroke();
+    for (let i = 0; i < 12; i++) { const f = 0.08 + i * 0.075; c1.ctx.fillStyle = K.sec; c1.ctx.beginPath(); c1.ctx.arc(pad + f * pw, c1.h - pad - f * ph, 4, 0, Math.PI * 2); c1.ctx.fill(); }
+
+    const c2 = prep('s3-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Backend Precision', 'Log10 Typical Drift');
+    [['FP32 Fold', 0.14, K.sec], ['FP16 FMA', 0.45, K.pri], ['INT8 QDQ', 0.85, K.warn]].forEach(([nm, v, c], idx) => {
+      const bw = pw / 5, x = pad + 18 + idx * (pw / 3.2), bh = v * ph;
+      c2.ctx.fillStyle = c; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+    });
+  }
+
+  function updS4() {
+    const op = +el('s4-op').value, dy = +el('s4-dy').value;
+    const dyNm = ['Static Fixed', 'Batch+Seq Sym', 'All Dims Wild'][dy];
+    el('s4-op-o').value = 'Opset ' + op; el('s4-dy-o').value = dyNm;
+    const opsNote = op >= 17 ? 'Native LayerNorm' : 'Decomposed 7-Op Norm';
+    const sdk = (op >= 13 && op <= 18) ? '98% NPUs OK' : (op < 13 ? 'Aged Ops' : 'New SDK Only');
+    const arena = dy === 0 ? '100% Optimal' : (dy === 1 ? 'Profile Tiled (~95%)' : 'CPU Realloc Fallback!');
+    el('s4-k1').textContent = opsNote; el('s4-k2').textContent = sdk;
+    el('s4-k3').textContent = arena; el('s4-k4').textContent = (dy === 1 && op >= 14 && op <= 18) ? 'Sweet Spot!' : (dy === 2 ? 'Static Channel Fix!' : 'Target OK');
+    el('s4-say').textContent = 'Opset ' + op + ' (' + opsNote + ', ' + sdk + ') paired with ' + dyNm + ' delivers ' + arena + '!';
+
+    const c1 = prep('s4-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Dynamic Shape Policy', 'NPU Speed Retention %');
+    [['Static Fixed', 100, K.sec], ['Batch/Seq Bounded', 94, K.pri], ['All Wild Dynamic', 38, K.acc]].forEach(([nm, v, c], idx) => {
+      const bw = pw / 5, x = pad + 18 + idx * (pw / 3.2), bh = (v / 105) * ph;
+      c1.ctx.fillStyle = c; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+    });
+
+    const c2 = prep('s4-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Opset Version (11..20)', 'Ecosystem Support %');
+    c2.ctx.strokeStyle = K.sec; c2.ctx.lineWidth = 2.6; c2.ctx.beginPath();
+    for (let o = 11; o <= 20; o++) { const sup = o <= 18 ? 65 + (o - 11) * 4.5 : 96 - (o - 18) * 14, x = pad + ((o - 11) / 9) * pw, y = c2.h - pad - (sup / 105) * ph; o === 11 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+    c2.ctx.fillStyle = K.pri; c2.ctx.beginPath(); c2.ctx.arc(pad + ((op - 11) / 9) * pw, c2.h - pad - ((op <= 18 ? 65 + (op - 11) * 4.5 : 96 - (op - 18) * 14) / 105) * ph, 5.5, 0, Math.PI * 2); c2.ctx.fill();
+  }
+
+  function updS5() {
+    const ep = +el('s5-ep').value, sp = +el('s5-sp').value;
+    const epNm = ['Default CPU', 'XNNPACK', 'CoreML / QNN', 'TensorRT EP'][ep - 1];
+    el('s5-ep-o').value = epNm; el('s5-sp-o').value = sp + ' Cuts';
+    const compMs = [38.0, 14.5, 4.2, 2.8][ep - 1], copyMs = ep === 1 ? 0 : sp * 1.45, tot = compMs + copyMs;
+    el('s5-k1').textContent = compMs.toFixed(1) + ' ms'; el('s5-k2').textContent = copyMs.toFixed(1) + ' ms';
+    el('s5-k3').textContent = tot.toFixed(1) + ' ms'; el('s5-k4').textContent = sp === 0 ? 'Single Subgraph A+' : (sp <= 3 ? 'Minor Splits' : 'Host Ping-Pong!');
+    el('s5-say').textContent = epNm + ' computes cleanly in ' + compMs.toFixed(1) + ' ms, but ' + sp + ' unsupported op splits add ' + copyMs.toFixed(1) + ' ms Memcpy overhead (' + tot.toFixed(1) + ' ms total)!';
+
+    const c1 = prep('s5-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Provider Stack', 'Session ms');
+    [['CPU Base', 38, K.acc], ['XNNPACK', 14.5, K.warn], ['QNN NPU', 4.2 + copyMs, K.pri], ['TRT IO-Bind', 2.8 + copyMs, K.sec]].forEach(([nm, v, c], idx) => {
+      const bw = pw / 5.5, x = pad + 14 + idx * (pw / 4.2), bh = Math.min(1, v / 42) * ph;
+      c1.ctx.fillStyle = c; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+    });
+
+    const c2 = prep('s5-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Fallback Split Cuts', 'Total ms');
+    c2.ctx.strokeStyle = K.acc; c2.ctx.lineWidth = 2.6; c2.ctx.beginPath();
+    for (let s = 0; s <= 12; s++) { const ms = compMs + (ep === 1 ? 0 : s * 1.45), x = pad + (s / 12) * pw, y = c2.h - pad - Math.min(1, ms / 40) * ph; s === 0 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS6() {
+    const qd = +el('s6-qd').value, fd = +el('s6-fd').value;
+    const qNm = ['FakeQuant FP32', 'QLinearOp Legacy', 'Modern QDQ'][qd - 1];
+    el('s6-qd-o').value = qNm; el('s6-fd-o').value = fd ? 'INT8 Const Folded' : 'Unfolded FP32 File!';
+    const mb = (qd === 1 || !fd) ? 98 : 25.4, trt = qd === 3 ? 'Yes (Recommended)' : (qd === 1 ? 'No (Sim Only)' : 'Partial');
+    const sp = (qd === 3 && fd) ? '3.4x Native' : (qd === 2 ? '2.5x CPU' : '1.0x FakeFloat');
+    el('s6-k1').textContent = mb.toFixed(1) + ' MB'; el('s6-k2').textContent = trt;
+    el('s6-k3').textContent = sp; el('s6-k4').textContent = (qd === 3 && fd) ? 'Optimal Deploy' : 'Optimize Export';
+    el('s6-say').textContent = qNm + (fd ? ' + folded initializers' : ' (unfolded!)') + ' yields ' + mb.toFixed(1) + ' MB file and ' + sp + ' hardware lowering!';
+
+    const c1 = prep('s6-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Serialization Form', 'File Size MB');
+    [['FP32 / Unfolded', 98, K.acc], ['QLinearOp', 26, K.pri], ['Folded QDQ INT8', 25.4, K.sec]].forEach(([nm, v, c], idx) => {
+      const bw = pw / 5, x = pad + 18 + idx * (pw / 3.2), bh = (v / 105) * ph;
+      c1.ctx.fillStyle = c; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+    });
+
+    const c2 = prep('s6-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Backend Lowering', 'Speedup x');
+    [['Unfused FakeQuant', 0.9, K.acc], ['QLinearOp CPU', 2.5, K.pri], ['Fused QDQ NPU', 3.4, K.sec]].forEach(([nm, v, c], idx) => {
+      const bw = pw / 5, x = pad + 18 + idx * (pw / 3.2), bh = (v / 4) * ph;
+      c2.ctx.fillStyle = c; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+    });
+  }
+
+  function updS7() {
+    const rt = +el('s7-rt').value, mb = +el('s7-mb').value;
+    const rNm = ['Full ORT (.so)', 'ORT Minimal Build', 'onnx-mlir AOT'][rt - 1];
+    el('s7-rt-o').value = rNm; el('s7-mb-o').value = mb + ' MB Model';
+    const engMb = [18.5, 1.8, 0.08][rt - 1], tot = mb + engMb;
+    const swap = rt < 3 ? 'OTA Swappable .onnx' : 'Recompile Shared Lib';
+    el('s7-k1').textContent = engMb.toFixed(2) + ' MB'; el('s7-k2').textContent = tot.toFixed(1) + ' MB';
+    el('s7-k3').textContent = swap; el('s7-k4').textContent = rt === 1 ? 'Workstation/Orin' : (rt === 2 ? 'iOS/Android APK' : 'AOT Bare Container');
+    el('s7-say').textContent = rNm + ' adds ' + engMb.toFixed(2) + ' MB runtime engine beside your ' + mb + ' MB model (' + swap + ')!';
+
+    const c1 = prep('s7-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Distribution Runtime', 'Engine Overhead MB');
+    [['Full ORT', 18.5, K.acc], ['Min ORT', 1.8, K.pri], ['AOT MLIR', 0.1, K.sec]].forEach(([nm, v, c], idx) => {
+      const bw = pw / 5, x = pad + 18 + idx * (pw / 3.2), bh = Math.max(0.04, v / 20) * ph;
+      c1.ctx.fillStyle = c; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+    });
+
+    const c2 = prep('s7-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'CI Gate Pipeline Stages', 'Coverage %');
+    [['Checker', 100, K.pri], ['Shape Check', 100, K.pri], ['Dual-Batch CosSim', 100, K.sec]].forEach(([nm, v, c], idx) => {
+      const bw = pw / 5, x = pad + 18 + idx * (pw / 3.2), bh = (v / 105) * ph;
+      c2.ctx.fillStyle = c; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+    });
+  }
+
+  function updS8() {
+    const bg = +el('s8-bg').value, fp = +el('s8-fp').value;
+    const bgNm = ['Clean Parity', 'BGR Channel Swap', 'Resize Half-Pixel Drift', 'Left train() Mode'][bg];
+    el('s8-bg-o').value = bgNm; el('s8-fp-o').value = fp === 32 ? 'FP32 Norm Guard' : 'Raw FP16 Norm';
+    const acc = [94.8, 41.2, 86.5, 58.0][bg] - (fp === 16 ? 12.0 : 0);
+    el('s8-k1').textContent = Math.max(5, acc).toFixed(1) + '%';
+    el('s8-k2').textContent = fp === 16 ? 'High Risk (>65k)!' : 'Safe FP32 Accum';
+    el('s8-k3').textContent = '0 Errors! (Silent)';
+    el('s8-k4').textContent = (bg === 0 && fp === 32) ? 'Export Verified' : 'Broken Output!';
+    el('s8-say').textContent = bgNm + ' + ' + (fp === 16 ? 'unprotected FP16 norm' : 'safe FP32 norm') + ' produces ZERO crashes while shifting validation accuracy to ' + Math.max(5, acc).toFixed(1) + '%!';
+
+    const c1 = prep('s8-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Silent Export Bug', 'Field Validation %');
+    [['Clean Export', 94.8, K.sec], ['Resize Shift', 86.5, K.warn], ['No .eval()', 58.0, K.acc], ['BGR Swap', 41.2, K.acc]].forEach(([nm, v, c], idx) => {
+      const bw = pw / 5.5, x = pad + 14 + idx * (pw / 4.2), bh = (v / 100) * ph;
+      c1.ctx.fillStyle = c; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+    });
+
+    const c2 = prep('s8-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Sum-Squares Residual Magnitude', 'FP16 Overflow Rate');
+    c2.ctx.strokeStyle = fp === 32 ? K.sec : K.acc; c2.ctx.lineWidth = 2.6; c2.ctx.beginPath();
+    for (let i = 0; i <= 20; i++) { const ov = fp === 32 ? 0 : Math.max(0, (i - 10) * 9), x = pad + (i / 20) * pw, y = c2.h - pad - (ov / 100) * ph; i ? c2.ctx.lineTo(x, y) : c2.ctx.moveTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updProj() {
+    const co = +el('p-co').value, cb = +el('p-cb').value, sp = +el('p-sp').value;
+    el('p-co-o').value = 'Cout=' + co; el('p-cb-o').value = cb + ' Pairs'; el('p-sp-o').value = sp + ' Splits';
+    const rawMs = 14.5 + cb * 0.45, fusedMs = 4.0 + cb * 0.14 + sp * 1.45;
+    el('p-k1').textContent = '3.55e-15'; el('p-k2').textContent = '0.9999999999999999';
+    el('p-k3').textContent = cb + ' BN Deleted'; el('p-k4').textContent = fusedMs.toFixed(1) + ' ms';
+    el('p-say').textContent = 'Conv-BN algebraic fold deletes all ' + cb + ' BatchNorm layers cleanly at 3.55e-15 residual (CosSim 0.9999999999999999) | ' + sp + ' splits yields ' + fusedMs.toFixed(1) + ' ms vs ' + rawMs.toFixed(1) + ' ms raw!';
+
+    const pad = 34;
+    const p1 = prep('p-cv1'); p1.ctx.clearRect(0, 0, p1.w, p1.h);
+    const pw1 = p1.w - 2 * pad, ph1 = p1.h - 2 * pad; drawAxes(p1.ctx, p1.w, p1.h, pad, 'Conv Coordinates', 'Unfused vs Folded');
+    for (let i = 0; i < Math.min(16, co); i++) {
+      const f = (i + 1) / (Math.min(16, co) + 1);
+      p1.ctx.fillStyle = K.sec; p1.ctx.beginPath(); p1.ctx.arc(pad + f * pw1, p1.h - pad - f * ph1, 4.2, 0, Math.PI * 2); p1.ctx.fill();
+    }
+
+    const p2 = prep('p-cv2'); p2.ctx.clearRect(0, 0, p2.w, p2.h);
+    const pw2 = p2.w - 2 * pad, ph2 = p2.h - 2 * pad; drawAxes(p2.ctx, p2.w, p2.h, pad, 'Parity Check', 'Cosine Alignment');
+    p2.ctx.fillStyle = K.sec; p2.ctx.fillRect(pad + pw2 * 0.3, p2.h - pad - 0.99 * ph2, pw2 * 0.4, 0.99 * ph2);
+
+    const p3 = prep('p-cv3'); p3.ctx.clearRect(0, 0, p3.w, p3.h);
+    const pw3 = p3.w - 2 * pad, ph3 = p3.h - 2 * pad; drawAxes(p3.ctx, p3.w, p3.h, pad, 'Graph Optimization', 'Latency ms');
+    [['Unfused', rawMs, K.acc], ['Fused+EP', fusedMs, K.sec]].forEach(([nm, v, c], idx) => {
+      const bw3 = pw3 / 4, x = pad + 26 + idx * (pw3 / 2.2), bh = Math.min(1, v / 45) * ph3;
+      p3.ctx.fillStyle = c; p3.ctx.fillRect(x, p3.h - pad - bh, bw3, bh);
+    });
+  }
+
+  [
+    [['s1-nd','s1-gb'], updS1], [['s2-cb','s2-cf'], updS2], [['s3-ep','s3-pr'], updS3],
+    [['s4-op','s4-dy'], updS4], [['s5-ep','s5-sp'], updS5], [['s6-qd','s6-fd'], updS6],
+    [['s7-rt','s7-mb'], updS7], [['s8-bg','s8-fp'], updS8], [['p-co','p-cb','p-sp'], updProj]
+  ].forEach(([ids, fn]) => ids.forEach(i => el(i).addEventListener('input', fn)));
+
+  el('p-run').addEventListener('click', updProj);
+  el('p-def').addEventListener('click', () => { el('p-co').value = 16; el('p-cb').value = 24; el('p-sp').value = 0; updProj(); });
+
+  function drawAll() {
+    renderHero(heroSeg.value);
+    updS1(); updS2(); updS3(); updS4(); updS5(); updS6(); updS7(); updS8(); updProj();
+  }
+
+
+  $('#copy-py').addEventListener('click', () => { try { navigator.clipboard?.writeText($('#py-code').textContent)?.catch(() => {}); } catch {} });
+  const secs = [...document.querySelectorAll('section.chap')];
+  const obs = new IntersectionObserver(es => {
+    for (const e of es) if (e.isIntersecting) {
+      const id = e.target.id;
+      $$('#navlinks a, .lx a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + id));
+    }
+  }, { rootMargin: '-45% 0px -45% 0px' });
+  secs.forEach(s => obs.observe(s));
+  window.addEventListener('scroll', () => {
+    const h = document.documentElement.scrollHeight - window.innerHeight;
+    $('#progress').style.width = (h > 0 ? Math.min(100, (window.scrollY / h) * 100) : 0) + '%';
+  }, { passive: true });
+  window.addEventListener('resize', drawAll);
+  drawAll();
+})();
+</script>
+</body>
+</html>

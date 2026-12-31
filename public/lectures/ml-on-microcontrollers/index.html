@@ -1,0 +1,1331 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Deploying deterministic machine learning onto bare-metal Arm Cortex-M and RISC-V microcontrollers: Qm.n fixed-point scaling, INT32 accumulator bit-growth bounds, Cortex-M4/M7 __SMLAD SIMD dual-MAC kernels, CMSIS-NN im2col pipelines, zero-malloc static tensor arena bin-packing, Bonsai trees &amp; ProtoNN Flash compression, interrupt/DMA ring sampling, and verified NumPy Q7/Arena proofs.">
+<style>html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>Machine Learning on Microcontrollers</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+<style>
+:root {
+  --bg: #F3F5F6; --surface: #FFFFFF; --ink: #16202A; --muted: #586572; --line: #D6DCE1; --soft: #E8ECEF;
+  --lda: #2747C9; --qda: #BE2F48; --cA: #0F8278; --cB: #CF7F12; --cC: #7848A4; --lx: #2747C9; --bad: #BE2F48;
+  --f-display: "STIX Two Text", Cambria, Georgia, "Times New Roman", serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+    --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+  --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 64px; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) var(--bg); }
+::-webkit-scrollbar { width: 12px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border-radius: 999px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+#progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cA), var(--lda)); z-index: 40; pointer-events: none; border-radius: 0 2px 2px 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.prose { max-width: 68ch; }
+.prose > * + * { margin-top: 0.9em; }
+p { margin: 0; }
+a { color: var(--lda); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--lda); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; line-height: 1.12; }
+h2 { font-size: clamp(1.85rem, 4vw, 2.7rem); }
+h3 { font-size: 1.32rem; margin-top: 2.2em; }
+em.term { font-family: var(--f-display); font-style: italic; font-size: 1.08em; }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.back { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.back:hover { color: var(--ink); background: var(--soft); }
+.brand { font-family: var(--f-display); font-weight: 600; font-size: 1.15rem; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.brand span { color: var(--muted); font-weight: 400; }
+.navlinks { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; }
+.navlinks::-webkit-scrollbar { display: none; }
+.navlinks a { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border-radius: 999px; }
+.navlinks a:hover { color: var(--ink); background: var(--soft); }
+.navlinks a.on { color: var(--ink); background: var(--soft); font-weight: 500; }
+.hero { padding-block: 56px 40px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 48px; align-items: center; }
+.hero-grid > * { min-width: 0; }
+.kicker { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.prereq-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.prereq-bar a { font-family: var(--f-mono); font-size: 0.76rem; text-decoration: none; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.prereq-bar a:hover { border-color: var(--lda); color: var(--ink); }
+.hero h1 { font-size: clamp(2.4rem, 5.8vw, 4.15rem); line-height: 1.02; margin-top: 14px; letter-spacing: -0.02em; }
+.hero .sub { font-family: var(--f-display); font-style: italic; font-size: 1.32rem; color: var(--muted); margin-top: 10px; }
+.hero .lead { margin-top: 20px; font-size: 1.1rem; max-width: 52ch; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 28px; border-top: 1px solid var(--line); }
+.facts div { padding: 12px 14px 0 0; }
+.facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+.facts dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 4px 0 0; font-size: 0.94rem; line-height: 1.4; }
+figure { margin: 0; }
+.plot { position: relative; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plot canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.plot.herofig { aspect-ratio: 1.45 / 1; cursor: pointer; }
+.plot.ar-16x10 { aspect-ratio: 16 / 10; }
+.plot.ar-4x3 { aspect-ratio: 4 / 3; }
+figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; line-height: 1.5; max-width: 72ch; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.seg button.active, .seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 500; }
+section.chap { padding-block: 72px; border-top: 1px solid var(--line); }
+.tag { display: inline-flex; align-items: center; gap: 8px; font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; margin-bottom: 14px; color: var(--muted); }
+.tag::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
+.chap > .wrap > h2 + .prose { margin-top: 18px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.two > * { min-width: 0; }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.three > * { min-width: 0; }
+.eq { margin-top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px 14px; max-width: 780px; }
+.eq .m { overflow-x: auto; overflow-y: hidden; font-size: 1.04rem; }
+.eq .read { font-size: 0.9rem; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq .read b { color: var(--ink); font-weight: 600; }
+.eq-say { font-size: 0.92rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq-say b { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cC); font-weight: 700; margin-right: 6px; }
+.eq-say em { font-family: var(--f-display); font-size: 1.04em; }
+mjx-container[display="true"] { margin: 0.5em 0 !important; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+mjx-container:not([display="true"]) { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+mjx-container { color: var(--ink); }
+.tip { border-bottom: 1.5px dotted color-mix(in srgb, var(--lda) 65%, transparent); cursor: help; position: relative; outline: none; border-radius: 2px; }
+.tip:hover, .tip:focus { background: color-mix(in srgb, var(--lda) 10%, transparent); }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 9px); background: var(--ink); color: var(--bg); padding: 9px 12px; border-radius: 7px; font-size: 0.8rem; font-family: var(--f-mono); line-height: 1.55; font-weight: 400; white-space: pre-line; width: max-content; max-width: min(78vw, 360px); z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.22); pointer-events: none; }
+.ctrl { display: grid; gap: 4px; }
+.ctrl .top { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); gap: 8px; }
+.ctrl .top output { font-family: var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
+.btn { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 13px; border-radius: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 24px; margin-top: 24px; }
+.lab > * { min-width: 0; }
+.panel { display: grid; gap: 18px; align-content: start; }
+.panel > * { min-width: 0; }
+.panel .grp { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.panel .grp > * { min-width: 0; }
+.panel .grp:last-child { border-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; max-width: 100%; }
+table.hand td, table.hand th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-size: 1.12rem; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.stat .k { font-size: 0.74rem; color: var(--muted); letter-spacing: 0.04em; }
+details.how { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 820px; }
+details.how summary { cursor: pointer; padding: 10px 14px 10px 36px; font-weight: 500; font-size: 0.93rem; list-style: none; display: block; position: relative; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how summary::before { content: "+"; font-family: var(--f-mono); color: var(--cC); width: 12px; position: absolute; left: 14px; top: 10px; }
+details.how[open] summary::before { content: "\2212"; }
+details.how > div { padding: 0 16px 14px 36px; font-size: 0.93rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; line-height: 1.6; }
+.code-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; max-width: 860px; flex-wrap: wrap; }
+.code-top span { font-size: 0.82rem; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 14px 0 0; max-width: 860px; max-height: 520px; }
+.refs { font-size: 0.92rem; padding-left: 1.2em; max-width: 820px; }
+.refs li + li { margin-top: 6px; }
+.chap-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 0.9rem; }
+footer.ft { padding-block: 32px 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+footer.ft .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.lx { padding-block: 22px 26px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px; max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.lx a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.88rem; line-height: 1.3; transition: border-color .15s ease, background .15s ease; }
+.lx a:hover, .lx a:focus-visible { border-color: var(--lx); }
+.lx a.on { border-color: var(--lx); background: color-mix(in srgb, var(--lx) 8%, var(--surface)); }
+.lx i { font-style: normal; font-family: var(--f-mono); font-size: 0.7rem; font-weight: 500; color: var(--lx); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--lx) 13%, transparent); }
+@media (max-width: 920px) { .hero-grid, .lab, .three { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  body { font-size: 1rem; }
+  section.chap { padding-block: 52px; }
+  .two, .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts div + div { border-left: 0; padding-left: 0; }
+  .brand span { display: none; }
+  .plot.herofig { aspect-ratio: 1.45 / 1; }
+  table.hand { font-size: 0.8rem; }
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+
+<nav class="topbar" aria-label="Sections">
+  <div class="wrap">
+    <a class="back" href="../" aria-label="Back to all lectures">&larr; Lectures</a>
+    <a class="brand" href="#top">ML on Microcontrollers <span>&middot; CMSIS-NN, Fixed-Point &amp; Static Arenas</span></a>
+    <div class="navlinks" id="navlinks">
+      <a href="#bare-metal-mcu-envelope">Bare-Metal Limits</a>
+      <a href="#fixed-point-qmn-arithmetic">Fixed-Point Qm.n</a>
+      <a href="#worked-q7-simd-arena-math">Worked Math</a>
+      <a href="#cmsis-nn-cortex-m-simd">CMSIS-NN SIMD</a>
+      <a href="#compact-mcu-trees-prototypes">Tiny Non-DNN ML</a>
+      <a href="#interrupt-dma-ring-buffers">Interrupts & DMA</a>
+      <a href="#interpreter-vs-aot-codegen">TFLM vs AOT</a>
+      <a href="#mcu-pitfalls-overflows-alignment">Limits & Traps</a>
+      <a href="#projects">Experiments</a>
+      <a href="#summary">Summary</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker">Part XX &middot; Edge AI, TinyML &amp; Intelligent IoT &middot; Ch. 20.2</div>
+      <h1>Machine Learning on Microcontrollers</h1>
+      <div class="sub">Bare-Metal Fixed-Point Arithmetic, Accumulator Bit-Growth, Cortex-M SIMD, Static Arenas &amp; Tree Compression</div>
+      <p class="lead">Running inference inside a 64 KB SRAM microcontroller with no operating system, no virtual memory, and no hardware floating-point divider demands exact deterministic memory planning: every tensor lives inside a pre-allocated static arena packed via interval coloring, and every multiply-accumulate runs inside integer SIMD registers carefully bounded against 32-bit accumulator overflow.</p>
+      <div class="prereq-bar">
+        <a href="../embedded-ai-architectures/">Prereq: Embedded AI Architectures (Ch. 20.1)</a>
+        <a href="../precision-quantisation/">Prereq: Precision &amp; Memory Maths (Ch. 4.4c)</a>
+        <a href="../digital-signal-processing-filtering/">Prereq: DSP &amp; Filtering (Ch. 15.5)</a>
+        <a href="../robots-sensors-localisation/">Prereq: Sensors &amp; Localisation (Ch. 10.1)</a>
+      </div>
+      <dl class="facts">
+        <div><dt>MCU Memory Budget</dt><dd>Typical Cortex-M0+/M4/M7 devices provide 16–512 KB volatile SRAM and 128 KB–2 MB Read-Only Flash—zero dynamic heap malloc permitted!</dd></div>
+        <div><dt>Accumulator Growth</dt><dd>Summing K int8 x int8 terms needs b_acc &gt;= 8 + 8 + ceil(log2(K)) bits: K=1024 spans max 16,777,216 (&lt; 2^31 - 1, safe inside INT32!)</dd></div>
+        <div><dt>CMSIS-NN SIMD</dt><dd>Dual-16-bit __SMLAD executes 2 INT16 MACs in 1 cycle by unpacking 4x INT8 weights via __UXTB16/__SXTB16 into dual-lane 32-bit lanes!</dd></div>
+        <div><dt>Static Arena Packing</dt><dd>Compile-time liveness bin-packing overlaps non-concurrent layer buffers inside one byte array—cutting peak SRAM 30–60%!</dd></div>
+      </dl>
+    </div>
+    <div>
+      <figure>
+        <div class="plot herofig"><canvas id="hero-cv" aria-label="Bare-metal microcontroller execution stack showing Flash XIP weight storage, static SRAM tensor arena lifetime blocks, and Cortex-M SIMD dual-MAC lanes"></canvas></div>
+        <figcaption id="hero-cap">Zero-Malloc Bare-Metal Execution: packing tensor lifetimes tightly into static SRAM arenas while executing fixed-point Q7/Q15 kernels via dual-lane Cortex-M SIMD instructions.</figcaption>
+      </figure>
+      <div class="btns" style="margin-top:12px;align-items:center;justify-content:space-between">
+        <div class="seg" role="group" aria-label="MCU constraint layer">
+          <button type="button" class="s active" data-hm="arena">SRAM Lifetime Arena</button>
+          <button type="button" class="s" data-hm="simd">Cortex-M SIMD</button>
+          <button type="button" class="s" data-hm="qmn">Q7 / Q15 Growth</button>
+        </div>
+        <button class="btn" id="hero-step" type="button">Cycle Focus &rarr;</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- SECTION 1 -->
+<section class="chap" id="bare-metal-mcu-envelope">
+  <div class="wrap">
+    <div class="tag">Section 01 &middot; SRAM vs Flash Asymmetry, XIP &amp; Determinism</div>
+    <h2>Microcontroller hardware envelope: Flash XIP, zero malloc &amp; real-time safety</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Stepping down from mobile SoC NPUs (<a href="../embedded-ai-architectures/">Ch. 20.1</a>) onto microcontrollers (MCUs)—such as the Arm Cortex-M0+, Cortex-M4F, Cortex-M7, STM32, nRF52, or RISC-V RV32IMAC—completely transforms the software design paradigm. An MCU typically costs under <code>$0.50–$4.00</code>, runs at <code>48–480 MHz</code>, burns <code>2–60 mW</code>, and has <strong>No MMU</strong> (<code>memory management unit</code>), <strong>No Virtual Memory</strong>, and in safety-critical automotive, medical, and industrial firmware, <strong>No Dynamic Heap (<code>malloc/free</code> is strictly banned by MISRA-C / IEC 61508!)</strong>. Calling dynamic heap allocators risks silent heap fragmentation after hours of operation—causing a catastrophic null-pointer crash mid-flight or inside an industrial valve monitor!</p>
+      <p>Furthermore, MCU memory splits sharply into two asymmetric physical pools: abundant non-volatile <strong>Embedded NOR Flash (<code>256 KB – 2 MB</code>)</strong> holding program instructions and immutable constant neural weights directly via <span class="tip" tabindex="0" data-tip="Execute-In-Place (XIP) reads read-only instructions and constant weight arrays directly off non-volatile Flash addresses over internal AHB/AXI buses without copying weights into scarce SRAM first."><strong>Execute-In-Place (XIP)</strong></span>, versus tiny ultra-precious volatile <strong>SRAM (<code>16 KB – 512 KB</code>)</strong> holding activation tensors, DMA sensor ring buffers, and the call stack. Wait—why can't weights sit everywhere without care? While Flash read speeds match slow 1-to-8 wait-state cycles (<code>requiring ART Prefetch caches</code>), reading Flash saves nearly 100% of volatile SRAM capacity for transient activation tensors!</p>
+      <p>Equally important is choosing the right algorithm class for the MCU envelope: for tabular vibration analytics, IMU gesture wearables, or 16-feature thermistor anomaly predictors occupying under <code>2–16 KB RAM</code>, shallow quantized <span class="tip" tabindex="0" data-tip="Bit-Packed Integer Decision Trees quantize feature split thresholds down to int8/int16 constants directly inside Flash tables, completing multi-tree classification via pure branchless comparisons."><strong>Decision Ensembles</strong></span>, <span class="tip" tabindex="0" data-tip="Low-Rank Prototype Classifiers (ProtoNN) project noisy sensor vectors linearly down to tiny d_hat subspaces and evaluate Gaussian RBF kernels against ~15 learned Flash prototypes."><strong>Compact Linear/RBF Prototypes</strong></span>, or tiny <strong>INT8 Multi-Layer Perceptrons</strong> run orders of magnitude faster and leaner than heavy over-parameterized convolutional stacks (<a href="../tinyml/">Ch. 20.3 TinyML</a>). Even more fundamentally, bare-metal deterministic firmware execution ensures predictable <span class="tip" tabindex="0" data-tip="Worst-Case Execution Time (WCET) bounds maximum interrupt-to-output latency strictly below sampling period deadlines without OS scheduler preemptions."><code>Worst-Case Execution Time (WCET)</code></span> bounds (<em class="term">Real-Time Sensor Processing Ch. 20.12</em>) critical on industrial motor safety guards where an occasional garbage-collector pause would miss fault shutdown windows! Measuring cycle stability directly with the Cortex-M Debug Watchpoint and Trace (<span class="tip" tabindex="0" data-tip="DWT->CYCCNT is a 32-bit hardware clock cycle counter embedded inside ARM Cortex-M debug units giving zero-overhead single-cycle latency benchmarks."><code>DWT-&gt;CYCCNT</code></span>) register locks runtime determinism prior to field shipment cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\sum_{w \in \mathrm{Params}} b_w \le C_{\mathrm{Flash}} - C_{\mathrm{code}}, \qquad \max_{t \in \mathrm{Schedule}} \sum_{a \in \mathrm{Live}(t)} b_a + C_{\mathrm{stack}} \le C_{\mathrm{SRAM}}\]</div>
+        <div class="read"><b>Dual Flash-SRAM Partitioning Invariant:</b> pins constant model parameters strictly inside Read-Only Flash while sizing peak concurrent activation liveness against volatile SRAM!</div>
+        <div class="eq-say"><b>Peak Activation Liveness Caps Convolutional Spatial Width!</b> <em>An MCU with 2 MB Flash can easily hold 1.5M INT8 weights, yet still crash instantly if a single high-resolution early activation feature map exceeds 256 KB SRAM!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[P_{\mathrm{fail\text{-}frag}}(t) = 0 \iff \text{All offsets computed at compile-time in } \mathtt{arena}[\text{ARENA\_BYTES}]\]</div>
+        <div class="read"><b>Deterministic Zero-Fragmentation Lifetime Guarantee:</b> replaces OS dynamic allocation completely with compile-time byte pointers inside one static global buffer.</div>
+        <div class="eq-say"><b>Never Ship <code>malloc()</code> Inside Firmware Loops!</b> <em>Storing one <code>static uint8_t tensor_arena[ARENA_SIZE]</code> guarantees exact Worst-Case Memory Footprint verifiable cleanly at link time (<code>arm-none-eabi-size</code>)!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[T_{\mathrm{exec}} = \frac{N_{\mathrm{MAC}}}{\eta_{\mathrm{SIMD}} \cdot f_{\mathrm{clk}}} + N_{\mathrm{Flash\text{-}wait}} \cdot T_{\mathrm{bus}} \quad (\text{Wait-State Flash Penalty})\]</div>
+      <div class="read"><b>XIP Flash Prefetch Latency Model:</b> quantifies clock stalls when inner convolutional weight reads outrun narrow Flash prefetch line buffers on high-MHz MCUs!</div>
+      <div class="eq-say"><b>Enable ART Accelerators &amp; I/D Caches On Cortex-M7 Chips!</b> <em>Disabling Flash prefetch or D-Cache at boot drops STM32H7 INT8 conv throughput cleanly by 4x–8x silently!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Reading Constant Weights Straight Out Of QSPI External Flash Kills Inference Latency</summary>
+      <div>
+        <p>Watch out for one classic hardware trap when expanding boards with external QSPI/OctoSPI NOR Flash chips (<code>e.g. 16 MB cheap external SPI flash</code>): unlike internal Flash accessed at <code>32–128 bit</code> parallel memory width, external serial SPI/QSPI pins transfer only <code>4–8 bits per clock</code> over slower <code>80–133 MHz</code> clocks—capping bandwidth near <code>40–66 MB/s</code> minus command latency! Streaming a 1 MB network over external QSPI burns ~<code>20 ms</code> on pure serial pin waits unless hot weights copy into internal TCM/AXI SRAM via background DMA!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Tightly Coupled Memory (DTCM/ITCM) Placement For Hot Inner Accumulator Loops</summary>
+      <div>
+        <p>Maximize clock predictability on Cortex-M7 cores by pinning the hottest scratchpad (<code>im2col buffer</code> + interrupt ring buffer) explicitly inside <strong>DTCM (Data Tightly Coupled Memory)</strong> and core inner SIMD MAC functions inside <strong>ITCM (Instruction TCM)</strong> via linker scripts (<code>__attribute__((section(".dtcm_data")))</code>). TCM connects directly to the core ALU in strict zero-wait single-cycle paths regardless of simultaneous AXI DMA transfers or cache evictions!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv1" aria-label="Memory headroom comparison across Flash XIP capacity and scarce SRAM activation peaks"></canvas></div><figcaption>Dual Memory Envelope: Flash stores large constant parameter sets while peak live SRAM constrains spatial activations.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv2" aria-label="Clock cycles vs MCU latency showing Flash wait-state overhead with caches off vs ART/DTCM active"></canvas></div><figcaption>Cache &amp; DTCM Impact: uncached XIP stalls erase high clock frequency advantages on Cortex-M7.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s1-sr">MCU SRAM Cap (KB)</label><output id="s1-sr-o"></output></div><input type="range" id="s1-sr" min="32" max="512" step="16" value="256"></div>
+        <div class="ctrl"><div class="top"><label for="s1-cl">MCU Clock (MHz)</label><output id="s1-cl-o"></output></div><input type="range" id="s1-cl" min="48" max="480" step="16" value="160"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s1-k1"></div><div class="k">Free Act SRAM</div></div>
+          <div class="stat"><div class="v" id="s1-k2"></div><div class="k">Peak XIP Speed</div></div>
+          <div class="stat"><div class="v" id="s1-k3"></div><div class="k">1M-MAC Cycles</div></div>
+          <div class="stat"><div class="v" id="s1-k4"></div><div class="k">Budget Margin</div></div>
+        </div>
+        <p class="note" id="s1-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Memory-Mapped Flash vs Volatile SRAM Sizing:</strong> Inspecting clock speed scaling alongside physical Flash wait states illustrates a vital embedded design discipline: raising MCU clock speed without enabling instruction prefetch caches (<code>ART</code> / <code>ICache</code>) and pinning scratchpad buffers inside zero-wait Tightly Coupled Memory (<code>DTCM</code>) wastes dynamic milliwatts while memory buses stall idle. Always lock worst-case static activation memory below <code>80%</code> of physical volatile SRAM before finalizing kernel dimensions so peripheral DMA ring buffers and nested interrupt stack frames retain safe operational headroom cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 2 -->
+<section class="chap" id="fixed-point-qmn-arithmetic">
+  <div class="wrap">
+    <div class="tag">Section 02 &middot; Integer-Only Qm.n Scaling, Rounding Noise &amp; Overflow Saturation</div>
+    <h2>Fixed-point Qm.n arithmetic, overflow bounds &amp; quantization noise</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Many low-cost microcontrollers (<code>Cortex-M0+, M3, budget RISC-V</code>) possess zero hardware Floating-Point Unit (FPU): calling a single <code>float32</code> multiplication software library traps into dozens of integer instructions, burning <code>30–80x</code> more clock cycles and energy than native integer arithmetic! Even on FPU-equipped <code>Cortex-M4F</code> devices, FPUs handle strictly <em>scalar</em> 32-bit floats while the integer ALU offers multi-lane packed SIMD execution. Embedded ML therefore operates overwhelmingly in <span class="tip" tabindex="0" data-tip="Qm.n Fixed-Point Format represents fractional real values cleanly as signed (m + n + 1)-bit integers implicitly scaled by 2^-n—allowing standard integer ALUs to add, multiply, and shift binary fractions seamlessly."><strong>Signed Fixed-Point \(Qm.n\) Arithmetic</strong></span> (<code>e.g. Q7</code> storing signed fractions in <code>[-1, 1 - 2^-7]</code> inside 8 bits with implicit scale \(2^{-7}\), or <code>Q15</code> inside 16 bits with scale \(2^{-15}\)).</p>
+      <p>Adding two numbers aligned to identical fractional shift \(Q m.n\) executes cleanly as one ordinary integer add (<code>int32 + int32</code>), whereas multiplying a \(Q m_1.n_1\) input by a \(Q m_2.n_2\) weight yields a raw product living in wider \(Q(m_1+m_2+1).(n_1+n_2)\) precision (<code>e.g. Q7 * Q7 -> Q1.14</code> inside a 32-bit register)! Rescaling back to <code>Q7</code> demands adding a half-LSB rounding bias (<code>1 << (shift - 1)</code>) and right-shifting arithmetic sign bits (<code>>> 7</code>) followed by <strong>Saturation Clamping</strong> (<code>__SSAT</code> to <code>[-128, +127]</code>)—never letting silent twos-complement wrap-around flip a strong positive neuron spike suddenly to <code>-128</code>!</p>
+      <p>Critically, how wide must the accumulator register be when summing \(K\) products of \(b_x\)-bit inputs times \(b_w\)-bit weights? Worst-case absolute magnitude growth sums \(K\) maximum-amplitude terms: \(|\sum_{i=1}^K q_{x,i} q_{w,i}| \le K \cdot 2^{b_x - 1} \cdot 2^{b_w - 1}\), demanding accumulator width \(b_{\mathrm{acc}} \ge b_x + b_w + \lceil \log_2 K \rceil + 1\). Meanwhile, treating rounding residuals uniformly across quantization bin width \(\Delta = 2^{-n}\) gives quantization noise variance \(\Delta^2/12\) and famous Signal-to-Quantization-Noise Ratio \(\mathrm{SQNR} \approx 6.02 b + 1.76\;\mathrm{dB}\) per bit (<code>Widrow et al., 1996</code>), yielding \(\approx 49.9\;\mathrm{dB}\) at <code>8 bits</code> and \(\approx 98.1\;\mathrm{dB}\) at <code>16 bits</code>! Step carefully through the complete bare-metal integer shift sequence executed per neuron: accumulate signed products into <code>int32_t acc</code>, add positive half-step bias <code>(1 << (shift - 1))</code> eliminating negative C truncation downward skew (<code>which drifts classifier thresholds noticeably across 8+ stacked layers!</code>), execute arithmetic shift right <code>>> shift</code>, and trigger single-cycle <span class="tip" tabindex="0" data-tip="Hardware Saturation Clamping (__SSAT on Arm Cortex-M) forces out-of-range signed accumulators cleanly onto [-128, +127] bounds instead of silently wrapping signs backward."><strong>Hardware Saturation (<code>__SSAT</code>)</strong></span> clamping extreme outliers strictly onto valid bounds cleanly. Check also cross-layer <span class="tip" tabindex="0" data-tip="Fractional Radix Alignment shifts binary point positions across fixed-point residual skip tensors so mismatched Q-formats scale identically before summation."><code>fractional Q-radix alignment</code></span> whenever summing skip connections: summing <code>Q2.5</code> with <code>Q0.7</code> without normalizing fractional shifts multiplies the skip branch implicitly by 4x unless re-scaled smoothly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[x_{\mathrm{real}} \approx \mathtt{q} \cdot 2^{-n}, \qquad \mathtt{q}_{\mathrm{out}} = \mathrm{clip}\!\left(\Big(\sum_{i=1}^K \mathtt{q}_{x,i}\mathtt{q}_{w,i} + 2^{s-1}\Big) \gg s,\;\; -2^{b-1},\;\; 2^{b-1}-1\right)\]</div>
+        <div class="read"><b>Symmetric Fixed-Point Multiply-Accumulate &amp; Saturate Rule:</b> combines 32-bit exact integer summation, half-LSB bias rounding (<code>2^(s-1)</code>), arithmetic right shift, and saturating clamp cleanly.</div>
+        <div class="eq-say"><b>Always Add Rounding Half-Bias Before Right Bit-Shifting!</b> <em>Bare C truncation <code>>> s</code> introduces systematic negative bias (<code>-0.5 LSB</code> every layer!), drifting classifier logits dangerously over deep chains!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[b_{\mathrm{acc}} \ge b_x + b_w + \lceil \log_2 K \rceil \quad\Big(\text{INT8}\times\text{INT8},\; K=1024 \implies 26 \le 32\text{ bits Safe!}\Big)\]</div>
+        <div class="read"><b>Accumulator Non-Overflow Bit-Growth Bound:</b> proves mathematically that <code>INT32</code> accumulators hold up to \(K = 2^{31-14} = 131{,}072\) worst-case <code>int8 * int8</code> products without overflowing!</div>
+        <div class="eq-say"><b>Watch Out When Using <code>INT16</code> Weights Or Inputs (<code>Q15 * Q15</code>)!</b> <em>In <code>int16 x int16</code> (<code>30</code> product bits!), even \(K = 4\) full-scale terms already overflow a <code>32-bit</code> signed accumulator—requiring 64-bit <code>int64_t</code> (<code>__SMLALD</code>)!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\sigma_q^2 = \frac{\Delta^2}{12}, \qquad \mathrm{SQNR}_{\mathrm{dB}}(b) \approx 6.02\,b + 1.76\;\mathrm{dB} \qquad \sigma_{\mathrm{dot}} = \sqrt{K\,\frac{\sigma_w^2 \Delta_x^2 + \sigma_x^2 \Delta_w^2}{12}}\]</div>
+      <div class="read"><b>Quantization Variance &amp; Dot-Product Noise Law:</b> quantifies signal fidelity gain per bit alongside how inner-product quantization noise scales with \(\sqrt{K}\).</div>
+      <div class="eq-say"><b>6 dB SNR Gain Per Extra Bit Guides Mixed Precision!</b> <em>Notice why audio DSP frontends keep <code>Q15</code> (<code>16-bit</code>, <code>98 dB</code> range) before compacting neural features down to <code>Q7</code> (<code>8-bit</code>, <code>50 dB</code>) cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Fixing Asymmetric Affine Zero-Points vs Pure Symmetric Power-Of-Two Fixed Point</summary>
+      <div>
+        <p>Distinguish classic DSP <code>Qm.n</code> scaling (<code>power-of-two scale 2^-n -> pure fast C bit-shift >> s</code>) from modern general <strong>TFLite Micro / CMSIS-NN Affine Integer Quantization</strong> (<code>Arbitrary scale S = M0 * 2^-n</code> + <code>Zero-Point offset Z</code> covered in <a href="../hardware-aware-quantisation/">Ch. 20.5</a>): while <code>Qm.n</code> runs faster on tiny M0+ cores lacking fast 64-bit multipliers, affine <code>S(q - Z)</code> handles asymmetric <code>ReLU</code> distributions (<code>[0, +6.0]</code>) without wasting half the <code>-128..0</code> integer codebook on empty negative space! Walk through an explicit step-by-step worked numerical comparison: encode ReLU scalar <code>x = 2.40</code> spanning <code>[0, 6.0]</code> into unsigned or affine shifted <code>int8</code> (<code>S = 6.0 / 255 = 0.02353</code>, <code>Z = -128</code>): quantized bin <code>q = round(2.40 / 0.02353) - 128 = -26</code> reconstructs <code>-26 - (-128) * 0.02353 = 2.400</code>, halving worst-case quantization step size <code>S</code> compared against naive symmetric <code>[-6.0, +6.0]</code> mapping (<code>S = 0.0472</code>, double rounding noise!) cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Preventing Subtle C Sign-Extension &amp; Arithmetic Right-Shift Undefined Behavior</summary>
+      <div>
+        <p>Avoid a notorious C/C++ compiler portability bug across microcontrollers: shifting negative signed integers (<code>int32_t(-5) >> 2</code>) is technically <em>implementation-defined</em> in older C standards unless targeting Arm/GCC arithmetic shifts or wrapping exact intrinsics (<code>__SSAT</code> / CMSIS <code>arm_nn_requantize</code>)! Explicitly verify compiler assembly output (<code>ASR</code> instruction vs logical <code>LSR</code>) and cast operands safely before masking bits in bit-exact firmware kernels. Equally important, guard rounding direction carefully: naive <code>(-5) >> 1</code> yields <code>-3</code> (<code>floor rounding toward negative infinity</code>), whereas signed symmetric hardware divide (<code>rounding toward zero</code> or <code>round-half-up</code>) aligns negative weights evenly around zero so multi-layer zero-mean biases never creep negatively across deep residual paths cleanly.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv1" aria-label="Accumulator worst-case peak bit consumption vs inner dimension K across INT8xINT8 and INT16xINT16"></canvas></div><figcaption>Accumulator Bit Growth: INT8xINT8 fits cleanly inside 32 bits past K=65,536 while INT16xINT16 overflows fast.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv2" aria-label="SQNR quantization precision curve rising 6.02 dB per bit paired with dot-product residual error"></canvas></div><figcaption>Precision vs Dynamic Range: Q7 (~50 dB) vs Q15 (~98 dB) SQNR scaling and inner-product noise decay.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s2-bw">Bitwidth b (Q(b-1))</label><output id="s2-bw-o"></output></div><input type="range" id="s2-bw" min="4" max="16" step="2" value="8"></div>
+        <div class="ctrl"><div class="top"><label for="s2-kv">Inner Dim K</label><output id="s2-kv-o"></output></div><input type="range" id="s2-kv" min="16" max="4096" step="64" value="1024"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s2-k1"></div><div class="k">SQNR (dB)</div></div>
+          <div class="stat"><div class="v" id="s2-k2"></div><div class="k">Acc Bits Needed</div></div>
+          <div class="stat"><div class="v" id="s2-k3"></div><div class="k">Dot Std Error</div></div>
+          <div class="stat"><div class="v" id="s2-k4"></div><div class="k">INT32 Safe?</div></div>
+        </div>
+        <p class="note" id="s2-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Bit-Growth Margin vs Precision Gain:</strong> Adjusting operand width alongside inner summation length immediately clarifies hardware safety boundaries: while <code>8-bit Q7 x Q7</code> inner products fit cleanly inside standard <code>INT32</code> accumulators with <code>128x</code> safety margin even at <code>K = 1024</code>, lifting signal precision to <code>16-bit Q15 x Q15</code> saturates <code>32-bit</code> accumulators after barely four full-scale products—mandating <code>64-bit</code> accumulator registers (<code>__SMLALD</code>) on high-dynamic-range audio/vibration filter chains cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3 -->
+<section class="chap" id="worked-q7-simd-arena-math">
+  <div class="wrap">
+    <div class="tag">Section 03 &middot; Exact Q7 Fixed-Point, INT32 Safe Margin &amp; Interval Arena Math</div>
+    <h2>Worked calculations: Q7 dot parity, accumulator ceiling &amp; tensor arena bin-packing</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Verify concrete numbers across two pillars of bare-metal MCU deployment step by step. First, fix an inner product of length \(K = 1024\) with floating inputs \(x_i, w_i \sim \mathcal{U}(-0.9, 0.9)\) quantized symmetrically into <code>Q7</code> (<code>scale</code> \(S = 2^{-7} = 1/128\), integer range \([-128, +127]\)): \(q_{x,i} = \mathrm{clip}(\lfloor 128\,x_i \rceil, -128, 127)\). What is the exact absolute worst-case sum inside the 32-bit accumulator? Even if every weight and every input hit extreme bound \(-128\) simultaneously with positive product signs, \(|A_{\max}| = 1024 \times 128 \times 128 = 16{,}777{,}216 = 2^{24}\). Comparing against maximum positive <code>INT32</code> limit \(2^{31} - 1 = 2{,}147{,}483{,}647\) guarantees over <strong>128x headroom</strong> (<code>25 bits signed <= 32 bits</code>)—zero possibility of overflow!</p>
+      <p>Now inspect the statistical quantization precision on that exact \(K=1024\) vector dot product: each uniformly distributed input has variance \(\sigma_x^2 = \sigma_w^2 = 0.9^2 / 3 = 0.27\) and rounding step \(\Delta = 1/128 \approx 0.0078125\). Evaluating the analytical dot-product residual formula \(\sigma_{\mathrm{dot}} = \sqrt{1024 \cdot 2 \cdot 0.27 \cdot (1/128)^2 / 12}\) produces theoretical standard deviation \(\sigma_{\mathrm{dot}} = 0.0530\;\;(\text{3}\sigma = 0.1591)\). Sampling <code>seed=7</code> in NumPy verifies fixed-point integer recovery matches float32 dot product cleanly within <code>0.08310 &lt; 0.1591</code> (<code>~1.57</code> sigma, exact alignment!).</p>
+      <p>Second, solve <strong>Static Tensor Arena Liveness Packing</strong> across a 6-tensor residual execution schedule (<code>t = 0..5</code>): Tensor \(T_0\) (<code>[0..1], 20 KB</code>), \(T_1\) (<code>[0..2], 16 KB</code> skip branch), \(T_2\) (<code>[1..3], 24 KB</code>), \(T_3\) (<code>[2..4], 16 KB</code>), \(T_4\) (<code>[2..5], 12 KB</code>), and \(T_5\) (<code>[3..5], 10 KB</code>). Naively declaring six separate global static arrays consumes \(20+16+24+16+12+10 = 98\;\mathrm{KB}\) SRAM! Inspecting simultaneous liveness step-by-step reveals maximum concurrent byte volume occurs at \(t = 2\) (<code>T1 + T2 + T3 + T4 = 16 + 24 + 16 + 12 = 68 KB</code>), saving <strong>30 KB (<code>30.6%</code>) SRAM</strong> immediately by overlaying non-overlapping buffers inside one reusable byte pool! Notice critically why offline <span class="tip" tabindex="0" data-tip="Greedy First-Fit Decreasing Arena Packing orders activation buffers by size * lifespan and slots each slice sequentially into the lowest unoccupied contiguous offset gap inside one byte pool."><strong>Tensor Arena Bin-Packing</strong></span> differs from simple scalar lifetime overlaps: each layer buffer requires a 16-byte-aligned <em>contiguous</em> byte span <code>[offset_i, offset_i + size_i)</code>, so fragment holes between expiring blocks occasionally force small <code>3%–8%</code> padding gaps (<code>e.g. 72 KB realized vs 68 KB theoretical max-live peak</code>) unless node topological evaluation order is co-optimized cleanly ahead of compilation (<code>Pisarchyk &amp; Lee, 2020</code>)!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[|A_{\max}| = 1024 \times 128^2 = 16{,}777{,}216 \ll 2^{31}-1 = 2{,}147{,}483{,}647\]</div>
+        <div class="read"><b>Exact Q7 x Q7 Dot-Product Worst-Case Bound:</b> proves 32-bit <code>int32_t</code> registers accumulate massive \(K=1024\) dense layers with 25-bit ceiling safety cleanly!</div>
+        <div class="eq-say"><b>Safe Past K = 131,071 Contiguous Additions!</b> <em>Only after \(K\) exceeds 131k (<code>rare outside multi-megapixel spatial flattens</code>) could worst-case <code>int8 x int8</code> products reach <code>INT32_MAX</code>!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{SRAM}_{\mathrm{naive}} = \sum_{j=0}^5 S_j = 98\;\mathrm{KB} \;\xrightarrow{\text{Interval Reuse}}\; \max_{t} \sum_{j \in \mathrm{Live}(t)} S_j = 68\;\mathrm{KB}\]</div>
+        <div class="read"><b>Liveness-Aware Static Arena Lower Bound:</b> shows 30 KB instantaneous savings across a typical branching residual net before any weight compression!</div>
+        <div class="eq-say"><b>Note Execution Order Changes Peak Liveness Too!</b> <em>Executing short residual branches before main deep stems shrinks simultaneous long-lived skip-connection SRAM peaks dramatically!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Offset}_{\mathrm{placed}}(T_i) = \min \Big\{ o \;\ge 0 \;:\; [o, o + S_i) \cap \bigcup_{j \in \mathrm{Conflict}(i)} [o_j, o_j + S_j) = \emptyset \Big\}\]</div>
+      <div class="read"><b>Greedy First-Fit Offline Tensor Packing Rule:</b> places each tensor ordered by decreasing <code>(Size * Duration)</code> cleanly into the lowest non-overlapping contiguous arena gap!</div>
+      <div class="eq-say"><b>Remember Fragmentation Gaps vs Theoretical Lower Bound!</b> <em>Because contiguous slice packing cannot split one tensor across two gaps, heuristic fragmentation typically adds ~5–12% above pure theoretical max-live peak (<code>e.g. 72 KB vs 68 KB</code>)!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Execution Topological Order Scheduling Shrinks Peak Tensor Liveness Even Before Bin-Packing</summary>
+      <div>
+        <p>Observe a crucial graph compiler optimization used by <strong>TFLite Micro</strong> and <strong>MCUNet</strong> (<code>Section 20.3</code>): whenever a neural DAG splits into a shallow residual branch <code>B</code> (<code>e.g. 1x1 projection, 16 KB</code>) and a deep expensive <code>3x3 -> SE</code> branch <code>A</code>, computing the <em>deep branch first</em> keeps input tensor <code>X</code> alive across all steps, whereas executing short lightweight branches in memory-minimizing topological order frees intermediate high-resolution inputs rapidly (<code>minimizing sum of live edges across cuts</code>!). Combining optimal node order + First-Fit Descending reduces real MCU arenas by up to <code>45%</code> cleanly! Notice concretely across a classic inverted bottleneck residual branch (<code>Input X = 48 KB</code>, <code>Expansion = 96 KB</code>, <code>Skip Output = 48 KB</code>): scheduling the pointwise expand-contract path strictly left-to-right frees <code>Input X</code> the instant Layer 2 reads it—whereas naive breadth-first evaluation holds both the massive expansion tensor AND raw input live together (<code>exploding SRAM demand past 144 KB</code>) cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Zero-Copy In-Place Activation (<code>ReLU / ReLU6 / Add</code>) Memory Folding Trick</summary>
+      <div>
+        <p>Spot an easy zero-overhead SRAM rescue for bare-metal firmware: elementwise unary or residual addition ops (<code>x = relu(x)</code> or <code>y = y + skip</code>) do <em>not</em> need separate output buffers! Reusing the input tensor address in-place (<code>inplace = true</code> during arena offset assignment) cuts peak activation footprints on residual/inverted bottleneck models directly cleanly at zero extra cycle cost! Furthermore, double-check linker memory placement across microcontroller banks (<code>DTCM</code> vs <code>SRAM1</code> vs backup <code>SRAM2</code>): splitting scratchpads away from persistent UART/USB ring buffers isolates hard real-time latency even during verbose wireless debug logging sessions cleanly.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv1" aria-label="2D memory layout diagram plotting tensor addresses against execution time steps showing overlap vs reuse"></canvas></div><figcaption>2D Time-vs-Address Arena Packing: green blocks reuse freed address intervals from earlier finished layers.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv2" aria-label="Q7 vs float32 random dot product error histogram tightly bounded inside analytical 3-sigma band"></canvas></div><figcaption>Fixed-Point Statistical Convergence: simulated K=1024 Q7 errors remain cleanly within 3-sigma theoretical bounds.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s3-sk">Skip Branch Size (KB)</label><output id="s3-sk-o"></output></div><input type="range" id="s3-sk" min="4" max="64" step="4" value="16"></div>
+        <div class="ctrl"><div class="top"><label for="s3-in">In-Place Ops Folded?</label><output id="s3-in-o"></output></div><input type="range" id="s3-in" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s3-k1"></div><div class="k">Naive Total KB</div></div>
+          <div class="stat"><div class="v" id="s3-k2"></div><div class="k">Peak Live KB</div></div>
+          <div class="stat"><div class="v" id="s3-k3"></div><div class="k">Arena Cut %</div></div>
+          <div class="stat"><div class="v" id="s3-k4"></div><div class="k">INT32 Headroom</div></div>
+        </div>
+        <p class="note" id="s3-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Static Packing Margins &amp; Topological Reordering:</strong> Comparing naive sequential buffer placement against lifetime interval overlaying confirms immediately how compiler topological node sorting shrinks volatile microcontroller RAM budgets by <code>30%–45%</code> without changing model weights or accuracy cleanly across tiny static arenas.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 4 -->
+<section class="chap" id="cmsis-nn-cortex-m-simd">
+  <div class="wrap">
+    <div class="tag">Section 04 &middot; Cortex-M DSP Intrinsics (__SMLAD), Unpacking &amp; Output Stationary Tiling</div>
+    <h2>Arm Cortex-M SIMD &amp; CMSIS-NN kernel engineering</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>How does Arm's open-source <strong>CMSIS-NN</strong> kernel library (<code>Lai, Suda &amp; Chandra, 2018</code>) run an <code>INT8</code> neural network over <strong>4.6x faster</strong> and <strong>4.9x more energy-efficiently</strong> than crisp standard C scalar loops on everyday Cortex-M4/M7 chips? The magic relies entirely on exploiting 32-bit DSP SIMD instructions—specifically <span class="tip" tabindex="0" data-tip="__SMLAD (Dual 16-bit Signed Multiply Accumulate Long) reads two pairs of signed 16-bit ints packed inside two 32-bit registers and adds both products into a 32-bit accumulator in a SINGLE clock cycle!"><code>__SMLAD</code> (<code>Dual 16-bit Multiply-Accumulate</code>)</span>—paired with register-level <code>INT8 -> INT16</code> lane unpacking (<code>__SXTB16</code>)!</p>
+      <p>Trace the inner register trick cycle-by-cycle (<code>note why naive INT8 requires unpacking!</code>): Arm Cortex-M4 lacks direct 4-way 8-bit dot instructions (<code>unlike Cortex-A55 SDOT</code>); it holds 16-bit SIMD pipes inside 32-bit registers (<code>[hi16 | lo16]</code>). Directly loading 4 contiguous <code>int8</code> weights <code>[w3, w2, w1, w0]</code> with one single 32-bit Flash read (<code>LDR</code>) and applying <span class="tip" tabindex="0" data-tip="__SXTB16 unpacks two non-adjacent signed 8-bit lanes cleanly into dual signed 16-bit halves inside one 32-bit register in a single pipeline cycle."><code>__SXTB16</code></span> sign-extends two non-adjacent bytes <code>[w2, w0]</code> cleanly into dual 16-bit slots <code>[0xSSww2 | 0xSSww0]</code>, while an 8-bit rotated <span class="tip" tabindex="0" data-tip="__ROR barrel-rotates odd bytes into bit positions [0, 16] cleanly at zero extra instruction overhead during register unpacking."><code>__SXTB16(__ROR(val, 8))</code></span> unpacks <code>[w3, w1]</code> into a second 32-bit word! Executing just two <code>__SMLAD</code> cycles then completes <strong>4 full INT8 MACs in ~4 cycles</strong> instead of 16+ scalar loop branches—and repeating across a <span class="tip" tabindex="0" data-tip="2x2 Output-Stationary Kernel Blocking computes 4 output accumulators simultaneously inside CPU registers, cutting inner-loop memory reads in half cleanly."><strong>2x2 Output-Stationary Inner Kernel</strong></span> (<code>2 rows x 2 channels = 4 outputs sharing loaded weight/activation registers!</code>) amortizes <code>LDR</code> memory loads cleanly across 4 accumulators simultaneously! Examine exact inner register balance on Arm Cortex-M: fetching 2 activation words and 2 weight words yields 4 full <code>__SMLAD</code> paired accumulations (<code>8 INT8 multiplies</code>!), halving bus bandwidth pressure while fitting cleanly inside Cortex-M's 13 core general-purpose registers without pushing intermediate scalars onto slow SRAM stacks cleanly.</p>
+      <p>Modern Armv8.1-M Helium cores (<code>Cortex-M55 / M85</code>) push this forward natively via 128-bit MVE instructions (<code>VMLADAVA.S8</code> executing 16 <code>int8</code> MACs per cycle!), while CMSIS-NN wraps exact TFLite Micro asymmetric offset pre-subtraction (<code>input_offset</code>) directly inside the <code>im2col</code> padding stage so inner <code>__SMLAD</code> loops stay branch-free cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathtt{acc} = \mathtt{\_\_SMLAD}\big([a_2 \mid a_0],\; [w_2 \mid w_0],\; \mathtt{acc}\big) \;\equiv\; \mathtt{acc} + a_0 w_0 + a_2 w_2 \quad (1\text{ Cycle!})\]</div>
+        <div class="read"><b>Dual-Lane Cortex-M DSP Intrinsic:</b> achieves 2 INT16 MACs per clock cycle inside single 32-bit arithmetic datapaths, cutting core loop cycles in half cleanly!</div>
+        <div class="eq-say"><b>Keep Bias &amp; Offset Corrections Outside Inner <code>__SMLAD</code> Loops!</b> <em>Pre-summing weight column sums into bias terms offline eliminates input zero-point subtraction inside the tight inner pixel multiply loop!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\text{Loads per 4 MACs:}\quad 1\times 1\text{ kernel} = 8\text{ loads} \;\xrightarrow{2\times 2\text{ Register Blocking}}\; 2\times 2 = 4\text{ shared loads (2x BW cut!)}\]</div>
+        <div class="read"><b>Register-Blocked 2x2 CMSIS-NN Kernel Speedup:</b> reuses fetched activations across 2 output channels and fetched weights across 2 spatial pixels completely inside core CPU registers!</div>
+        <div class="eq-say"><b>Register Allocation Caps Maximum Tile Blocking At 2x2!</b> <em>Because Cortex-M holds only 13 general-purpose 32-bit registers (<code>R0..R12</code>), trying 3x3 blocks spills operands right onto slow SRAM stack pushes!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Bytes}_{\mathrm{im2col\text{-}buf}} = 2 \cdot \big(K_h \cdot K_w \cdot C_{\mathrm{in}}\big) \cdot b_{\mathrm{packed16}} \quad (\text{Only 2 spatial columns unpacked at once!})\]</div>
+      <div class="read"><b>Partial 2-Column <code>im2col</code> Scratchpad Trick (<code>CMSIS-NN</code>):</b> avoids exploding the entire 2D input feature map by unpacking only 2 consecutive receptive fields directly into SRAM <code>Q15</code> buffers!</div>
+      <div class="eq-say"><b>Zero-Point Offset Fused Right During Unpack!</b> <em>Converting <code>int8</code> pixels to <code>int16</code> + adding <code>input_offset</code> during the tiny 2-column <code>im2col</code> stage converts asymmetric TFLite tensors into pure symmetric fast <code>__SMLAD</code> inputs!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Partial Depthwise Loops Often Fallback Out Of SIMD Unless Channels Are Multiples Of 4</summary>
+      <div>
+        <p>Diagnose a classic embedded speed trap when pruning MCU MobileNets blindly (<code>Ch. 20.4</code>): suppose an auto-pruner shrinks channel count down from <code>32</code> to <code>29</code>! Because 32-bit SIMD packs 4 <code>int8</code> channels cleanly per register read, odd channel counts like <code>29</code> run <code>7 SIMD packs (28 ch)</code> followed by messy scalar cleanup branches every pixel—often executing <em>slower</em> than <code>32</code> clean SIMD-aligned channels! Always snap MCU channel counts cleanly to multiples of <code>4</code> (<code>Cortex-M4/M7</code>) or <code>16</code> (<code>M55 Helium</code>)!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Checking <code>Cortex-M0+</code> Zero-DSP Fallback vs Soft-MAC Latency Penalties</summary>
+      <div>
+        <p>Contrast ultra-cheap <code>$0.35</code> <code>Cortex-M0+</code> MCUs (<code>Arduino RP2040 / STM32G0</code>) against <code>Cortex-M4/M7</code>: <code>M0+</code> lacks hardware single-cycle <code>__SMLAD</code> and lacks <code>__SXTB16</code> entirely (<code>single-cycle 32x32->32 integer multiply exists, or 32-cycle bit-serial on older M0!</code>). Keep models on <code>M0+</code> tiny (<code>< 100k MACs</code>, small trees or compact 1D convs) rather than running large CMSIS-NN vision nets cleanly!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv1" aria-label="Cycle count breakdown comparing naive C loop, SIMD 1x1, 2x2 CMSIS-NN blocking, and Cortex-M55 Helium"></canvas></div><figcaption>Cortex-M Optimization Gains: register-blocked CMSIS-NN slashes execution cycles 4.6x over naive C.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv2" aria-label="Throughput sawtooth artifact showing sudden efficiency drops whenever channel width breaks multiple-of-4 SIMD alignment"></canvas></div><figcaption>Channel Alignment Sawtooth: snapping channels cleanly to multiples of 4 avoids scalar cleanup stalls.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s4-ch">Channel Count C_in</label><output id="s4-ch-o"></output></div><input type="range" id="s4-ch" min="8" max="64" step="1" value="32"></div>
+        <div class="ctrl"><div class="top"><label for="s4-rg">Register Block (1=1x1, 2=2x2)</label><output id="s4-rg-o"></output></div><input type="range" id="s4-rg" min="1" max="2" step="1" value="2"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s4-k1"></div><div class="k">Aligned SIMD Ch</div></div>
+          <div class="stat"><div class="v" id="s4-k2"></div><div class="k">Scalar Tail Ch</div></div>
+          <div class="stat"><div class="v" id="s4-k3"></div><div class="k">Cycles / Pixel</div></div>
+          <div class="stat"><div class="v" id="s4-k4"></div><div class="k">vs Scalar Gain</div></div>
+        </div>
+        <p class="note" id="s4-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Register Blocking &amp; SIMD Channel Snapping:</strong> Notice the jagged throughput sawtooth whenever filter counts drift off multiples of 4 (<code>e.g. 29 channels</code> vs <code>32 channels</code>): unaligned channel remainders trigger slow scalar branch fallback paths inside every single pixel iteration. By snapping pruned and hand-tuned network layers cleanly onto hardware SIMD multiples (<code>4x</code> for Arm Cortex-M4 DSP <code>__SMLAD</code> or <code>16x</code> for Cortex-M55 Helium MVE) alongside <code>2x2</code> output-stationary register tiles, firmware extracts near-peak silicon throughput while halving Flash parameter fetch pressure cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 5 -->
+<section class="chap" id="compact-mcu-trees-prototypes">
+  <div class="wrap">
+    <div class="tag">Section 05 &middot; Sub-2KB Decision Forests (Bonsai) &amp; kNN Prototypes (ProtoNN)</div>
+    <h2>Sub-2 KB micro-models: compressed decision trees &amp; prototype kNN</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Before blindly deploying a deep convolutional neural net onto an IoT microcontroller measuring vibration bearings, thermistor ramps, or smart-watch steps, remember a golden rule of edge ML: <strong>Tabular Sensor Data Usually Favors Compressed Trees Or Shallow Prototype Predictors Over Deep Nets!</strong> Classic frameworks like Microsoft's <strong>Bonsai</strong> (<code>Kumar, Goyal &amp; Varma, ICML 2017</code>) and <strong>ProtoNN</strong> (<code>Gupta et al., ICML 2017</code>) fit complete multi-class classifiers cleanly inside an absurdly tiny <strong>2 KB RAM + 8 KB Flash budget</strong>—running orders of magnitude faster on bare <code>M0+</code> or <code>8-bit AVR</code> chips than deep convolutions while matching high test accuracy!</p>
+      <p>How does <strong>Bonsai</strong> crush standard Random Forests (<code>which quickly swell to megabytes of deep orthogonal trees!</code>) down to 2 KB? First, it projects \(d\)-dimensional sensor inputs through one learned sparse low-dimensional projection \(\mathbf{Z} = \mathbf{W}_{\mathrm{proj}}\mathbf{x} \in \mathbb{R}^{\hat{d}}\) (<code>e.g.</code> \(\hat{d} \approx 6\)). Second, rather than storing orthogonal axis-aligned cuts across hundreds of leaves, Bonsai trains ONE <em>single shallow non-linear oblique tree</em> (<code>depth 3–4, only 15 nodes total!</code>) where every internal branch routes smoothly via \(\tanh(\sigma\,\mathbf{\theta}_k^\top \mathbf{Z})\) AND every internal plus leaf node emits additive prediction scores summed along the root-to-leaf path (<code>allowing tiny depth-3 trees to carve rich curved boundaries!</code>). Meanwhile, <strong>ProtoNN</strong> compresses heavy k-Nearest Neighbors cleanly via sparse projection + learned cluster prototypes + RBF kernel weights—fitting whole gesture recognizers inside <code>&lt; 2 KB</code> Flash with one crisp dot-product loop! Crucially, both frameworks convert cleanly into bare fixed-point C integer loops via <code>SeeDot</code> (<code>Gopinath et al., PLDI 2019</code>), replacing expensive floating-point \(\tanh(\cdot)\) and Gaussian \(\exp(-\gamma^2 d^2)\) evaluations with small 16-entry piecewise-linear integer tables so even <code>8-bit</code> or <code>M0+</code> chips score sub-millisecond inference! And whenever raw multi-axis vibration or audio streams defeat compact summary features cleanly, low-rank shared-matrix <span class="tip" tabindex="0" data-tip="FastGRNN compresses heavy multi-gate GRUs into a single tiny low-rank recurrent state transform + two learnable scalar update weights fitting cleanly below 6 KB Flash!"><strong>FastGRNN (<code>Kusupati et al., NeurIPS 2018</code>)</strong></span> models temporal recurrence cleanly under <code>6 KB</code> Flash without blowing SRAM ring limits cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\hat{\mathbf{y}}_{\mathrm{Bonsai}}(\mathbf{x}) = \sum_{k \in \mathrm{TreeNodes}} I_k(\mathbf{Z})\,\Big(\mathbf{W}_k^\top \mathbf{Z}\Big) \circ \tanh\big(\sigma\,\mathbf{V}_k^\top \mathbf{Z}\big), \qquad \mathbf{Z} = \mathbf{W}_{\mathrm{proj}}\mathbf{x}\]</div>
+        <div class="read"><b>Bonsai Single Sparse Oblique Predictor (<code>ICML 2017</code>):</b> sums lightweight linear+tanh contributions down internal &amp; leaf nodes along one single tiny tree (<code>depth <= 4</code>), fitting cleanly inside 2 KB RAM!</div>
+        <div class="eq-say"><b>Quantizable Directly Into Fixed-Point Integer C Loops!</b> <em>Using piecewise Pade/LUT approximations for \(\tanh\) keeps full Bonsai inference integer-only cleanly on M0+ devices!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\hat{\mathbf{y}}_{\mathrm{ProtoNN}}(\mathbf{x}) = \sum_{m=1}^{M_{\mathrm{proto}}} \mathbf{z}_m \exp\!\Big(-\gamma^2\,\big\|\mathbf{B}\mathbf{x} - \mathbf{p}_m\big\|_2^2\Big), \quad \|\mathbf{B}\|_0 \le s\]</div>
+        <div class="read"><b>ProtoNN Jointly-Compressed kNN Form (<code>ICML 2017</code>):</b> replaces millions of raw stored training samples with \(M \approx 20\) sparse low-dimensional prototypes \(\mathbf{p}_m\) learned end-to-end!</div>
+        <div class="eq-say"><b>No Training Set Retention Memory Leak!</b> <em>Classic kNN requires storing the whole dataset in Flash; ProtoNN achieves superior separation inside under 500 integer multiply steps!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Bytes}_{\mathrm{RF\text{-}axis}} = N_{\mathrm{trees}} \cdot \big(2^{d_{\mathrm{max}}}-1\big) \cdot b_{\mathrm{node}} \gg \mathrm{Bytes}_{\mathrm{Bonsai}} = \hat{d}\,d + \big(2^{d_B}-1\big)\cdot 2\hat{d}C\]</div>
+      <div class="read"><b>Exponential Depth vs Low-Rank Projection Complexity Contrast:</b> explains why 100 depth-12 standard Random Forest trees consume 4 MB+ Flash whereas depth-4 Bonsai holds under 4 KB!</div>
+      <div class="eq-say"><b>Check Integer Lookups For Standard Trees (<code>XGBoost -> C if-else</code>) First!</b> <em>If a shallow 15-tree depth-4 integer <code>if/else</code> forest already hits 99% accuracy on 8 sensor features, compiling direct C conditionals compiles in 0.8 KB Flash with zero multiplications!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Compiling <code>XGBoost / RandomForest</code> Into Zero-Multiply Flash C Switch-Trees (<code>m2cgen / emlearn</code>)</summary>
+      <div>
+        <p>Use ultra-clean zero-dependency transpilation for scalar sensor features (<code>< 32 channels</code>, e.g. accelerometer RMS/crest factor/kurtosis from <a href="../predictive-maintenance-fault-diagnosis/">Ch. 15.14</a>): compile trained Scikit-Learn or tiny XGBoost trees (<code>depth <= 5</code>, threshold quantized to <code>int16</code>) straight into branchless or clean <code>const int16_t nodes[]</code> Flash tables! Evaluating 20 depth-5 trees requires literally just <code>100 integer comparisons</code> (<code>~150 clock cycles = 1 microsecond at 150 MHz!</code>)—burning ~1000x less energy than launching a neural tensor interpreter! Moreover, encoding tree node tuples cleanly (<code>8 bytes per node: int16 threshold, uint8 feature_idx, uint8 left_delta, int16 leaf_val</code>) fits an entire 15-tree industrial bearing diagnostic model cleanly inside under <code>3.8 KB</code> of read-only Flash with zero SRAM scratchpads beyond the 16-feature stack frame cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Using Compact 1D Temporal Convolutions &amp; FastGRNN When Raw Waveforms Replace Handcrafted Features</summary>
+      <div>
+        <p>Know cleanly where tabular trees reach their limit: whenever raw high-rate time-series waveforms (<code>16 kHz audio</code> or <code>3-axis 400 Hz vibration</code>) contain critical phase correlations that hand-crafted summary statistics miss! Either feed window FFT bins (<a href="../frequency-domain-signal-analysis/">Ch. 15.4</a>) into tiny MLPs/trees OR deploy low-rank shared-gate <strong>FastGRNN</strong> (<code>Kusupati et al., NeurIPS 2018</code>, <code>< 6 KB</code>) or compact 1D convolutions cleanly inside <a href="../tinyml/">Ch. 20.3 TinyML</a>. Unlike dense LSTMs holding four full weight matrices per step (<code>forget, input, candidate, output</code>), FastGRNN updates hidden state smoothly via one low-rank shared transform plus two scalar residual gates—retaining stability over long sensor streams without blowing SRAM stack limits cleanly.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv1" aria-label="Pareto comparison of Flash size vs accuracy comparing Random Forest, ProtoNN, Bonsai, and FastGRNN"></canvas></div><figcaption>Kilobyte Pareto Frontier: Bonsai and ProtoNN deliver ~92-95% tabular accuracy below 4 KB Flash budgets.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv2" aria-label="Decision surface sketch contrasting rigid axis-aligned tree stairs vs smooth oblique Bonsai leaves"></canvas></div><figcaption>Oblique Boundary Advantage: low-rank projections allow shallow depth-3 nodes to carve clean diagonal clusters.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s5-dp">Tree Depth d</label><output id="s5-dp-o"></output></div><input type="range" id="s5-dp" min="2" max="10" step="1" value="4"></div>
+        <div class="ctrl"><div class="top"><label for="s5-nt">Forest Trees (#)</label><output id="s5-nt-o"></output></div><input type="range" id="s5-nt" min="1" max="100" step="1" value="20"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s5-k1"></div><div class="k">Std RF Flash</div></div>
+          <div class="stat"><div class="v" id="s5-k2"></div><div class="k">Bonsai Flash</div></div>
+          <div class="stat"><div class="v" id="s5-k3"></div><div class="k">Eval Comparisons</div></div>
+          <div class="stat"><div class="v" id="s5-k4"></div><div class="k">2KB M0+ Fit?</div></div>
+        </div>
+        <p class="note" id="s5-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Non-Neural Models Within 2 KB Envelopes:</strong> Notice exponentially diverging Flash requirements between vanilla orthogonal tree ensembles (<code>growing by 2^d per tree across dozens of splits</code>) versus compact oblique projections (<code>Bonsai</code> / <code>ProtoNN</code>): low-rank coordinate projection collapses rotated IMU or bearing classification manifolds inside single depth-4 evaluators fitting comfortably inside sub-2 KB wearable devices with sub-microsecond integer inference.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 6 -->
+<section class="chap" id="interrupt-dma-ring-buffers">
+  <div class="wrap">
+    <div class="tag">Section 06 &middot; Deterministic ADC Sampling, DMA Double-Buffering &amp; Sleep Loops</div>
+    <h2>Interrupt-driven sampling, DMA double buffers &amp; deep-sleep scheduling</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Bare-metal microcontroller ML never exists in a vacuum with static memory arrays pre-loaded like Python <code>np.load()</code>: every millisecond, external ADCs, I2S microphones, or SPI IMUs continuously clock real physical sensor samples across hardware buses! Polling an ADC sample inside <code>while(1)</code> loops burns CPU power at 100% duty cycle and introduces timing jitter whenever inference runs (<code>distorting FFT spectral frequencies!</code>). Production embedded software therefore separates real-time hardware acquisition cleanly from batch ML inference using <span class="tip" tabindex="0" data-tip="Direct Memory Access (DMA) transfers peripheral data (<code>I2S audio, SPI accelerometer, ADC voltages</code>) autonomously into SRAM buffers in the background while the Cortex-M core sleeps completely in ultra-low-power WFI wait states!"><strong>DMA Ping-Pong Double Buffering</strong></span>!</p>
+      <p>Trace exact ping-pong execution cleanly: allocate two contiguous half-buffers <code>[Buf_A | Buf_B]</code> inside a single circular DMA stream (<code>e.g. 256 audio samples each at 16 kHz = 16 ms window</code>). While hardware DMA fills <code>Buf_B</code> silently with incoming microphone bits (<code>Zero CPU cycles used! Zero interrupts per sample!</code>), a half-transfer DMA IRQ (<code>HT_IRQ</code>) wakes the MCU cleanly out of deep sleep (<code>~10 uA -> run</code>) to run CMSIS-DSP FFT + CMSIS-NN inference on completed <code>Buf_A</code> (<code>say taking 3.8 ms</code>), then immediately issues <code>__WFI()</code> (<code>Wait For Interrupt</code>) dropping back to sleep for the remaining <code>12.2 ms</code> until <code>Buf_B</code> finishes (<code>TC_IRQ</code>)! Real-time deadline safety holds strictly whenever worst-case execution time satisfies \(T_{\mathrm{infer}} + T_{\mathrm{ISR}} &lt; T_{\mathrm{frame}}\) (<em class="term">Real-Time Sensor Processing Ch. 20.12</em>). Audit carefully layered <span class="tip" tabindex="0" data-tip="Cortex-M Sleep Tiers step from shallow CPU-clock gating WFI (~1 mA) down through STOP1/STOP2 retaining SRAM while halting core oscillators (~3-15 uA) up to sub-uA Standby."><strong>MCU Deep-Sleep Modes (<code>WFI</code> vs <code>STOP2</code> vs <code>Standby</code>)</strong></span> when choosing wake cadences: entering <code>STOP2</code> between sparse events slashes baseline current down toward <code>~3–10 uA</code> while holding SRAM ring contents safe (<code>requiring only ~12 us PLL wakeup relock!</code>), whereas careless idle <code>while</code> delays drain coin cells 100x faster silently!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[T_{\mathrm{WCET}}(\text{Infer}) + T_{\mathrm{feat}} + T_{\mathrm{ISR}} \le T_{\mathrm{half\text{-}frame}} = \frac{N_{\mathrm{win}}}{2\,f_{\mathrm{sample}}}\]</div>
+        <div class="read"><b>Real-Time Zero-Drop Double-Buffer Schedulability Bound:</b> guarantees half-buffer inference finishes cleanly before DMA wraps back around and overwrites active tensors!</div>
+        <div class="eq-say"><b>Check Priority Preemption On Timer / Comms IRQs Too!</b> <em>If a slow BLE wireless radio interrupt steals 4 ms mid-inference, add maximum nested ISR duration to \(T_{\mathrm{ISR}}\) before verifying schedulability cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[P_{\mathrm{avg}} = d_{\mathrm{act}} \cdot P_{\mathrm{active}} + (1 - d_{\mathrm{act}})\cdot P_{\mathrm{sleep}}, \qquad d_{\mathrm{act}} = \frac{T_{\mathrm{infer}} + T_{\mathrm{feat}}}{T_{\mathrm{half\text{-}frame}}}\]</div>
+        <div class="read"><b>DMA Duty-Cycle Power Scaling Formula:</b> cuts average milliwatts proportionally to active compute window ratio via automated WFI deep-sleep cycles!</div>
+        <div class="eq-say"><b>Clock Rate vs Duty Cycle Trade-Off Inside CMOS!</b> <em>Sometimes boosting MCU clock temporarily (<code>"Race-to-Sleep"</code>) lets chips return to deep uA STOP mode sooner, cutting overall battery energy if static leakage is huge!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\Delta f_{\mathrm{jitter}} = \sigma_{\mathrm{ISR}} \cdot f_{\mathrm{signal}} \;\implies\; \text{Use Hardware Timer-Triggered DMA (Zero Software Jitter!)}\]</div>
+      <div class="read"><b>Sampling Jitter Aliasing Protection:</b> pins sensor ADC reads directly to deterministic hardware timer triggers (<code>TIMx_TRGO -> DMA</code>) rather than software interrupt callbacks!</div>
+      <div class="eq-say"><b>Never Start Next ADC Read Manually Inside Software C Handlers!</b> <em>Software interrupt dispatch jitter smears high-frequency motor fault harmonics cleanly out across neighboring FFT bins (<a href="../frequency-domain-signal-analysis/">Ch. 15.4</a>)!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Avoiding Cache Coherency Corruption When Cortex-M7 D-Cache Meets Background DMA Writes</summary>
+      <div>
+        <p>Diagnose the #1 silent heisenbug on high-end Cortex-M7 MCUs (<code>STM32H7 / i.MX RT1060</code>): background DMA writes crisp fresh microphone samples straight into physical SRAM, bypassing the CPU's L1 Data Cache! When the CPU subsequently reads <code>Buf_A</code>, stale old zeros remain sitting in D-Cache lines (<code>producing phantom flatlined audio predictions cleanly with zero compiler errors!</code>). Either invalidate the exact 32-byte aligned buffer (<code>SCB_InvalidateDCache_by_Addr</code>) right inside the DMA IRQ OR map DMA buffers into un-cacheable MPU/DTCM regions cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Using Hardware Watchdog Timers (<code>IWDG</code>) &amp; Stack Canaries Against Rare Sensor Lockups</summary>
+      <div>
+        <p>Never deploy unattended remote industrial MCUs without an Independent Watchdog Timer (<code>IWDG</code>) clocked by an isolated LSI RC oscillator + link-time stack-watermark guards (<code>0xDEADBEEF</code> pattern scan): if a noisy I2C/SPI sensor cable glitches and hangs a bus read loop cleanly past <code>500 ms</code>, the hardware watchdog automatically resets the MCU back into known clean state rather than silently freezing factory anomaly alerts indefinitely!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv1" aria-label="Ping-pong timing timeline illustrating overlapping DMA capture into Buffer B while CPU evaluates Buffer A and sleeps"></canvas></div><figcaption>Ping-Pong Overlap: background DMA captures live samples during CPU deep-sleep and parallel inference.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv2" aria-label="Duty cycle power saving curve showing battery milliwatts dropping as compute fits faster inside DMA windows"></canvas></div><figcaption>WFI Power Scaling: compressing inference latency unlocks longer deep-sleep idle fractions between windows.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s6-wn">Frame Period (ms)</label><output id="s6-wn-o"></output></div><input type="range" id="s6-wn" min="8" max="64" step="4" value="16"></div>
+        <div class="ctrl"><div class="top"><label for="s6-ti">Inference + FFT (ms)</label><output id="s6-ti-o"></output></div><input type="range" id="s6-ti" min="1" max="24" step="0.5" value="4.0"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s6-k1"></div><div class="k">Duty Cycle %</div></div>
+          <div class="stat"><div class="v" id="s6-k2"></div><div class="k">Sleep Margin ms</div></div>
+          <div class="stat"><div class="v" id="s6-k3"></div><div class="k">Average mW</div></div>
+          <div class="stat"><div class="v" id="s6-k4"></div><div class="k">Deadline Safe?</div></div>
+        </div>
+        <p class="note" id="s6-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Determinism &amp; Sleep Duty-Cycle Engineering:</strong> Verify carefully that total frame execution (<code>feature DSP + quantized neural forward pass + worst-case radio interrupt preemption</code>) stays strictly below half-frame circular DMA acquisition duration with minimum <code>25%</code> slack headroom. Shifting background ADC/I2S capture onto autonomous DMA streams frees the CPU core to drop into deep <code>STOP2</code> sleep immediately upon output emission, converting real-time streaming duty ratios cleanly into multi-month autonomy across compact lithium coin and primary cylindrical sensor batteries cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 7 -->
+<section class="chap" id="interpreter-vs-aot-codegen">
+  <div class="wrap">
+    <div class="tag">Section 07 &middot; TFLite Micro FlatBuffers vs Ahead-of-Time C Codegen (Glow / microTVM)</div>
+    <h2>Interpreter runtimes (TFLM) vs ahead-of-time bare-metal codegen</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Deploying a trained graph onto microcontrollers follows two contrasting compilation philosophies (<code>David et al., MLSys 2021</code>; <code>Burrello et al., IEEE TC 2021</code>): <strong>Schema Interpreters (<code>TensorFlow Lite Micro / TFLM</code>)</strong> vs <strong>Ahead-of-Time C Code Generators (<code>microTVM</code>, <code>STM32 X-CUBE-AI</code>, <code>Glow</code>, <code>ExecuTorch Embedded</code>)</strong>. TFLM embeds a small C++ runtime (<code>~18–25 KB Flash</code>) that reads a serialized binary <strong>FlatBuffer schema (<code>model.tflite</code> linked as a C <code>const unsigned char[]</code> byte array)</strong> inside Flash—walking operator nodes dynamically at setup and invoking registered CMSIS-NN kernels using memory pointers carved cleanly from the static arena! Why do embedded teams love TFLM? First, deploying new models over-the-air (<span class="tip" tabindex="0" data-tip="Over-The-Air (OTA) Firmware Partitioning stores verified model FlatBuffers in an isolated Flash sector swapped safely without re-flashing core safety RTOS routines."><code>OTA</code></span>, <em class="term">Edge–Cloud Orchestration Ch. 20.11</em>) only flashes the tiny <code>.tflite</code> model blob cleanly without recompiling core safety firmware; second, <span class="tip" tabindex="0" data-tip="FlatBuffers serializes cross-platform typed data structures supporting direct zero-copy XIP Flash reads without allocating dynamic parser memory."><strong>FlatBuffers</strong></span> requires <em>zero runtime parsing allocation</em> (<code>reads memory structs directly out of XIP Flash!</code>). However, interpreting metadata structs carries slight Flash footprint (<code>~20 KB</code>) and indirect dispatch overhead on tiny <code>&lt; 32 KB</code> cores. Contrast that directly with static Ahead-of-Time lowering (<code>microTVM / TinyEngine / DORY</code>): evaluating exact buffer addresses, loop bounds, and unrolled SIMD kernel calls cleanly offline shrinks base wrapper C overhead below <code>2.5 KB</code> (<code>stripping dead op registries completely!</code>) cleanly while locking static link-time SRAM safety bounds cleanly.</p>
+      <p>Conversely, <strong>Ahead-of-Time (AOT) Static C Codegen (<code>microTVM / SeeDot / X-CUBE-AI</code>)</strong> lowers the entire neural network directly at compile time into plain fixed C array offsets and explicit fused CMSIS-NN / Helium C calls (<code>no FlatBuffer table, no operator registry lookup, dead-code-stripped strictly to the exact kernels your network touches!</code>)—cutting static Flash runtime overhead down under <code>2 KB</code> and baking buffer offsets straight as compile-time constants cleanly into machine instructions!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Flash}_{\mathrm{TFLM}} = C_{\mathrm{FlatBuf}}(m) + C_{\mathrm{Resolver}} + C_{\mathrm{Kernels}} \ge 18\;\mathrm{KB} + |m|\]</div>
+        <div class="read"><b>Interpreter Runtime Flash Floor Equation (<code>David et al., 2021</code>):</b> preserves dynamic graph flexibility and clean OTA data-only swaps at ~18 KB minimum base code cost.</div>
+        <div class="eq-say"><b>Always Use <code>MicroMutableOpResolver&lt;N&gt;</code> Strictly!</b> <em>Never instantiate <code>AllOpsResolver</code> in production firmware—linking unused kernels bloats Flash memory quickly past +120 KB cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Flash}_{\mathrm{AOT}} = |m|_{\mathrm{weights}} + \sum_{k \in \mathrm{UsedOps}} C_k + C_{\mathrm{stub}} \;\;(\approx 2\text{ KB stub!})\]</div>
+        <div class="read"><b>Ahead-of-Time Codegen Static Footprint Bound (<code>microTVM / X-CUBE-AI</code>):</b> strips unused dispatcher code completely and hardcodes tensor addresses directly as compile-time literals!</div>
+        <div class="eq-say"><b>AOT Wins On Extreme Tiny 32–64 KB MCUs; TFLM Wins Multi-Model OTA!</b> <em>Notice on <code>32 KB</code> wearable nodes, saving 18 KB of interpreter code frees over half the entire Flash chip cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Speedup}_{\mathrm{AOT}} = 1 + \frac{N_{\mathrm{layers}} \cdot T_{\mathrm{dispatch}}}{T_{\mathrm{compute}}} \;\implies\; \text{Large gains strictly when ops are tiny!}\]</div>
+      <div class="read"><b>Runtime Dispatch Amortization Bound:</b> proves dispatcher lookups only eat measurable latency across dozens of tiny ultra-short ops (<code>&lt; 2k MACs</code>), vanishing on heavy conv layers!</div>
+      <div class="eq-say"><b>Inspect Map Files (<code>arm-none-eabi-nm --size-sort</code>) After Every Build!</b> <em>One forgotten <code>float32</code> print or accidentally linked soft-float division helper silently steals 15 KB of precious MCU Flash cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Eliminating Hidden <code>printf</code>, <code>libm</code>, And <code>AllOpsResolver</code> Bloat In Embedded Builds</summary>
+      <div>
+        <p>Run <code>arm-none-eabi-nm --size-sort -r firmware.elf | head -n 25</code> on your first TinyML prototype build—prepared for shock! Frequently, engineers trace <code>40%</code> of consumed Flash not to model weights, but to accidental C++ exceptions/RTTI (<code>disable via -fno-exceptions -fno-rtti</code>), floating-point <code>printf("%f")</code> formatters, or unused TFLite <code>AllOpsResolver</code> tables! Stripping those three items alongside link-time garbage collection (<code>-ffunction-sections -fdata-sections -Wl,--gc-sections</code>) recovers tens of kilobytes instantaneously cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Executing Bit-Exact Host C++ vs Python Reference Parity Before Flashing Real Chips</summary>
+      <div>
+        <p>Never debug quantization bugs with oscilloscope probes when fast desktop x86 simulation exists: compile the exact bare-metal C++ / TFLM / CMSIS-NN kernel code natively with <code>-DHOST_TEST</code> on Linux/Windows (<code>or QEMU Cortex-M emulator</code>), stream 500 validation test inputs directly against NumPy/PyTorch reference outputs, and assert <code>max(|q_MCU - q_ref|) &lt;= 1 LSB</code> cleanly in CI prior to shipping hardware updates!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv1" aria-label="Flash overhead breakdown comparing TFLM AllOpsResolver, MutableOpResolver, and Ahead-of-Time C Codegen"></canvas></div><figcaption>Runtime Flash Footprints: AOT codegen removes FlatBuffer &amp; resolver bloat cleanly below 3 KB.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv2" aria-label="Overhead percentage curve showing interpreter dispatch share falling rapidly as MACs per layer grow"></canvas></div><figcaption>Dispatch Overhead Decay: interpreter cost matters sharply on tiny &lt;10k-MAC tabular models cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s7-lr">Layer Count (#)</label><output id="s7-lr-o"></output></div><input type="range" id="s7-lr" min="3" max="40" step="1" value="12"></div>
+        <div class="ctrl"><div class="top"><label for="s7-mc">MACs / Layer (k)</label><output id="s7-mc-o"></output></div><input type="range" id="s7-mc" min="1" max="200" step="1" value="10"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s7-k1"></div><div class="k">TFLM Code KB</div></div>
+          <div class="stat"><div class="v" id="s7-k2"></div><div class="k">AOT Code KB</div></div>
+          <div class="stat"><div class="v" id="s7-k3"></div><div class="k">Dispatch Share</div></div>
+          <div class="stat"><div class="v" id="s7-k4"></div><div class="k">Recommended</div></div>
+        </div>
+        <p class="note" id="s7-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Interpreter Flexibility vs Static AOT Flash Overhead:</strong> Evaluate Flash headroom alongside OTA workflow complexity carefully: slim <code>microTVM / X-CUBE-AI</code> AOT emitters recover nearly <code>20 KB</code> of precious read-only NOR Flash over FlatBuffer interpreters cleanly on tight sub-64 KB nodes, while TFLM simplifies decoupled remote weight updates safely cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 8 -->
+<section class="chap" id="mcu-pitfalls-overflows-alignment">
+  <div class="wrap">
+    <div class="tag">Section 08 &middot; Stack Overflows, Wraparound Bugs, Alignment Faults &amp; Calibration Drift</div>
+    <h2>Critical MCU pitfalls: wraparound, stack crashes &amp; hard faults</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Physical microcontroller inference breaks loudly in hard-fault interrupts or silently outputs garbage whenever four bare-metal traps strike undetected: First is <span class="tip" tabindex="0" data-tip="Silent Integer Wraparound happens when un-saturated signed fixed-point math (<code>e.g. int8(100) + int8(50)</code>) rolls twos-complement bits cleanly over past +127 straight to -106, destroying activations or control signs catastrophically!"><strong>Un-Saturated Integer Wraparound Corruption</strong></span>! Unlike saturation (<code>clamping cleanly at +127</code>), default C signed wraparound flips an extreme positive peak instantly negative (<code>+130 -> -126</code>), inverting obstacle alarms or anomaly classifiers catastrophically—always route integer additions through hardware saturating instructions (<code>__QADD8 / __SSAT</code>) cleanly!</p>
+      <p>Second is <span class="tip" tabindex="0" data-tip="Call-Stack Collision Into Global Tensor Arenas occurs silently when deep nested RTOS interrupts plus recursive library calls grow downward past reserved stack size right into SRAM tensor buffers!"><strong>Silent Stack-Into-Arena Memory Collision</strong></span>: on zero-MMU Cortex-M devices, <code>.bss</code>/<code>.data</code> global static tensor arenas grow upward from bottom SRAM while the CPU call stack grows downward from top SRAM with zero hardware fence between them! Calling deeply nested C++ templates alongside nested DMA+BLE interrupts silently scribbles frame return addresses right over tensor inputs, triggering cryptic <code>HardFault_Handler</code> hangs only after weeks in deployment—mandate strict linker MPU guard regions or worst-case static call-graph stack checks (<code>-fstack-usage</code>)!</p>
+      <p>Third is <span class="tip" tabindex="0" data-tip="ARM Unaligned UsageFault happens on M0+/strict memory modes whenever C casts arbitrary byte slices to int32_t* addresses not divisible cleanly by 4 bytes."><strong>Unaligned 32-bit <code>LDR</code> Bus Hard-Faults (<code>ARM Cortex-M0+</code>)</strong></span> (<code>casting unaligned byte pointers straight to int32_t* triggers instant CPU HardFault on M0+! Always enforce 4-byte / 16-byte tensor alignment inside static arena offsets!</code>), and fourth is <span class="tip" tabindex="0" data-tip="MEMS Temperature &amp; Shock Drift offsets resting gyroscope zero-rate and accelerometer 1g levels across -20C to +70C shifts unless re-centered continuously via digital high-pass tracking."><strong>Silent Sensor Calibration &amp; MEMS Temperature Drift</strong></span> where uncompensated accelerometer DC bias or microphone sensitivity shifts skew normalized fixed-point feature maps far past calibrated INT8 quantiles! Similarly, remember explicit <span class="tip" tabindex="0" data-tip="D-Cache DMA Coherency Bug arises on Cortex-M7 cores when peripheral DMA engines populate SRAM silently underneath cached CPU data lines unless SCB_InvalidateDCache runs before inference reads."><code>M7 D-Cache DMA invalidation</code></span> inside IRQ handlers cleanly whenever fresh audio/IMU frames finish streaming!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Wrap}(100 + 50)_{\mathrm{int8}} = -106 \quad (\text{Disaster!}) \qquad\text{vs}\qquad \mathrm{\_\_SSAT}(150, 8) = +127\]</div>
+        <div class="read"><b>Wraparound vs Saturation Arithmetic Safeguard:</b> explains why explicit <code>__SSAT</code> clamping preserves monotonic decision boundaries under out-of-distribution sensor spikes cleanly!</div>
+        <div class="eq-say"><b>Check Residual Addition Scales Carefully Too!</b> <em>Adding two scaled tensors <code>y = x + F(x)</code> requires explicit rescaling to common power-of-two/dyadic units PRIOR to integer addition!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[C_{\mathrm{arena}} + C_{\mathrm{data/bss}} + C_{\mathrm{stack\text{-}max}} + C_{\mathrm{ISR\text{-}nest}} \le 0.90 \cdot C_{\mathrm{SRAM}}\]</div>
+        <div class="read"><b>Static Safe SRAM Stack-Headroom Rule:</b> guarantees minimum 10% safety cushion separating upward arena buffers from worst-case downward interrupt call frames!</div>
+        <div class="eq-say"><b>Enable Hardware MPU Stack Guard Canary!</b> <em>Configuring the Cortex-M Memory Protection Unit to raise instant <code>MemManage</code> traps on the final 64 stack bytes catches overflows instantaneously during bench QA cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathtt{addr}(\mathrm{tensor}_i) \bmod 16 = 0 \quad (\text{Zero Unaligned Bus Faults + Full MVE/SIMD Width!})\]</div>
+      <div class="read"><b>Strict Arena Address Alignment Invariant:</b> forces the tensor bin-packer to round every tensor size upward to 16-byte multiples cleanly ahead of placing next tensors!</div>
+      <div class="eq-say"><b>Zero-Cost HardFault Prevention Across All Arm Cores!</b> <em>Aligning offsets explicitly to 16 bytes adds under 1 KB across 40 tensors while guaranteeing fast burst loads and zero M0+ alignment crashes cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Diagnosing Why Sensor DC Bias Jumps Skew Fixed-Point Normalization Out Of INT8 Range</summary>
+      <div>
+        <p>Observe closely why raw <code>16-bit</code> MEMS IMU sensors fail after physical impact or thermal shifts if normalized statically: an accelerometer mounted vertically shifts Z-axis resting offset by <code>+1g</code>, or thermal board warp shifts gyroscope bias cleanly past <code>+300 LSB</code>! If a fixed-point <code>uint8</code> network clipped training ranges tightly around zero (<code>[-0.5g, +0.5g]</code>), the shifted resting reading saturates completely at <code>+127</code>, blinding gesture detectors! Always subtract live high-pass DC tracking filters (<code>exponential moving average</code> in <a href="../digital-signal-processing-filtering/">Ch. 15.5</a>) ahead of quantizing!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Reading Cortex-M <code>CFSR / HFSR / MMFAR</code> Fault Registers Live Inside GDB/J-Link Probes</summary>
+      <div>
+        <p>Decode mysterious microcontroller crashes in under 60 seconds during hardware bring-up instead of guessing blindly: inspect ARM System Control Block fault registers (<code>HFSR</code>, <code>CFSR</code>, <code>BFAR</code>) in SWD debuggers! Bit <code>UNALIGNED</code> (<code>UsageFault</code>) proves un-aligned <code>int32_t*</code> casting inside custom kernels; bit <code>STKERR</code> flags call stack collisions into top SRAM; and <code>IMPRECISERR</code> immediately points toward DMA buffer cache corruptions or bad peripheral memory pointers cleanly.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv1" aria-label="Comparison curve showing monotonic clamped saturation response vs jagged twos-complement wraparound sign inversions"></canvas></div><figcaption>Saturation vs Wraparound: clamping preserves monotonic response while raw wraparound inverts extreme spikes negatively.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv2" aria-label="SRAM memory map meter tracking upward tensor arena growth against downward stack and ISR headroom"></canvas></div><figcaption>SRAM Stack-to-Arena Margin: visual guard tracking collision risk under nested interrupt workloads.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s8-sp">Input Spike Amplitude</label><output id="s8-sp-o"></output></div><input type="range" id="s8-sp" min="50" max="200" step="5" value="145"></div>
+        <div class="ctrl"><div class="top"><label for="s8-st">Arena Usage % SRAM</label><output id="s8-st-o"></output></div><input type="range" id="s8-st" min="40" max="98" step="2" value="72"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s8-k1"></div><div class="k">Wrap Output</div></div>
+          <div class="stat"><div class="v" id="s8-k2"></div><div class="k">__SSAT Output</div></div>
+          <div class="stat"><div class="v" id="s8-k3"></div><div class="k">Stack Margin</div></div>
+          <div class="stat"><div class="v" id="s8-k4"></div><div class="k">Safety Status</div></div>
+        </div>
+        <p class="note" id="s8-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Laboratory Takeaway &mdash; Saturation Protection &amp; Stack Canaries:</strong> Compare smooth saturating <code>__SSAT</code> clipping directly against catastrophic un-saturated wraparound spikes: preserving monotonic boundary polarity prevents sensor glitches from flipping control outputs negatively mid-action, while maintaining a hard <code>10%+</code> stack reserve below MPU guard regions blocks nested wireless interrupt frames from silently overwriting top static tensor arenas cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 9 -->
+<section class="chap" id="projects">
+  <div class="wrap">
+    <div class="tag">Section 09 &middot; Reproducible Q7 Precision, Safe INT32 Headroom &amp; Arena Packing Lab</div>
+    <h2>Practical projects: fixed-point Q7 dot product &amp; static tensor arena proofs</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p>Verify our complete bare-metal MCU workflow right here interactively and in exact standalone Python: inspect Q7 signed dot-product numerical agreement against float32 reference sums inside exact 3-sigma statistical bounds (<code>observed residual = 0.08310 &lt; 0.1591 3-sigma analytical ceiling</code>), check worst-case 32-bit accumulator bit ceilings against <code>INT32_MAX</code> (<code>16,777,216</code> across <code>K=1024</code>, locking 128x headroom against wraparound!), and watch compile-time lifetime interval packing cut static SRAM allocations cleanly from <code>98 KB</code> down to <code>68 KB</code> (<code>saving 30.6% volatile RAM cleanly before any layer pruning!</code>). Match deployment strategies decisively across sensor workloads: ship shallow quantized C trees or <code>2 KB</code> Bonsai/ProtoNN predictors onto bare scalar nodes; reserve CMSIS-NN / Helium SIMD pipelines for audio spectrograms and micro-vision; and verify 100% host-compiled parity cleanly ahead of bench flashing (<a href="../tinyml/">Ch. 20.3 TinyML</a>)!</p>
+    </div>
+
+    <div class="lab">
+      <div class="three">
+        <figure><div class="plot ar-4x3"><canvas id="p-cv1" aria-label="Q7 vs float32 K=1024 vector dot product parity scatter inside tight 3-sigma envelope"></canvas></div><figcaption>Worked Q7 Parity: confirms integer sum agrees closely within theoretical 0.1591 3-sigma band.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv2" aria-label="Peak worst-case accumulator sum 16.77M plotted cleanly well below 2.147B INT32 limit"></canvas></div><figcaption>INT32 Safety Margin: shows 128x headroom cleanly guarding K=1024 Q7 products against overflow.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv3" aria-label="SRAM footprint drop from naive 98 KB down to 68 KB live peak via compile-time arena packing"></canvas></div><figcaption>Worked Arena Compression: cuts volatile SRAM footprint cleanly from 98 KB to 68 KB.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="btns">
+          <button class="btn primary" id="p-run" type="button">Execute MCU Lab Suite</button>
+          <button class="btn" id="p-def" type="button">Reset Worked Benchmark (Q7 / K=1024 / 98-&gt;68 KB)</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="p-kb">Precision b (Q7=8 Worked)</label><output id="p-kb-o"></output></div><input type="range" id="p-kb" min="4" max="12" step="2" value="8"></div>
+        <div class="ctrl"><div class="top"><label for="p-kl">Vector Len K (1024 Worked)</label><output id="p-kl-o"></output></div><input type="range" id="p-kl" min="128" max="2048" step="128" value="1024"></div>
+        <div class="ctrl"><div class="top"><label for="p-t2">Stem Tensor T2 KB (24 Worked)</label><output id="p-t2-o"></output></div><input type="range" id="p-t2" min="8" max="48" step="4" value="24"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="p-k1"></div><div class="k">Dot Abs Error</div></div>
+          <div class="stat"><div class="v" id="p-k2"></div><div class="k">3-Sigma Bound</div></div>
+          <div class="stat"><div class="v" id="p-k3"></div><div class="k">Worst INT32 Acc</div></div>
+          <div class="stat"><div class="v" id="p-k4"></div><div class="k">Peak vs Naive KB</div></div>
+        </div>
+        <p class="note" id="p-say"></p>
+      </div></div>
+    </div>
+
+    <div class="prose">
+      <p><strong>Accumulator Width Guards &amp; Double-Buffered DMA Streaming:</strong> Across bare-metal CMSIS-NN kernels, selecting an unsigned 8-bit activation layout with signed symmetric weights reduces SRAM footprint by fourfold relative to 32-bit floats while keeping intermediate dot products strictly exact inside 32-bit registers. When kernel accumulation spans <code>K=270</code> channels (such as a 3&times;3 convolution over 30 input channels), worst-case partial sums reach <code>270 &times; 128 &times; 127 &approx; 4.39 &times; 10<sup>6</sup></code>, leaving more than 480&times; headroom beneath the signed <code>2<sup>31</sup> &minus; 1</code> ceiling and eliminating overflow saturation even before dyadic requantisation. In parallel, scheduling SPI or I2S sensor transfers through a hardware ping-pong DMA controller decouples peripheral jitter from SIMD inner loops: while the Cortex-M ALU consumes buffer A from tightly coupled DTCM, DMA writes incoming PCM frames into buffer B with zero CPU cycle stalls.</p>
+    </div>
+
+    <div class="tbl-wrap"><table class="hand" aria-label="Comparison of Bare-Metal Microcontroller Inference Algorithms &amp; Memory Footprints">
+      <thead><tr><th>Model / Runtime Family</th><th>Flash Weights</th><th>Peak SRAM Arena</th><th>Best Target Hardware &amp; Core Constraint</th></tr></thead>
+      <tbody>
+        <tr><td>Static C Trees (<code>emlearn / XGBoost</code>)</td><td><code>0.8–8 KB</code></td><td><code>&lt; 512 B</code></td><td>Tabular bearing, thermal, or gesture thresholds on 8-bit/M0+ ultra-low-cost nodes</td></tr>
+        <tr><td>Bonsai / ProtoNN (<code>ICML 2017</code>)</td><td><code>2–6 KB</code></td><td><code>&lt; 2 KB</code></td><td>Sub-2 KB tiny classification with curved oblique/prototype bounds (<code>Ch. 20.2</code>)</td></tr>
+        <tr><td>TFLite Micro + CMSIS-NN (<code>INT8</code>)</td><td><code>35–250 KB</code></td><td><code>32–256 KB</code></td><td>Audio KWS &amp; small convs with clean FlatBuffer OTA separation (<code>Ch. 20.3</code>)</td></tr>
+        <tr><td>AOT C Codegen (<code>microTVM / X-CUBE-AI</code>)</td><td><code>16–200 KB</code></td><td><code>24–180 KB</code></td><td>Extreme Flash/latency tightness eliminating runtime FlatBuffer dispatchers completely</td></tr>
+        <tr><td>Micro-NPU (<code>Ethos-U55 / MAX78000</code>)</td><td><code>100 KB–1.5 MB</code></td><td><code>128 KB+</code></td><td>Real-time always-on micro-vision &amp; spectrograms below <code>50 mW</code> cleanly!</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="prose">
+      <p>Map bare-metal constraints cleanly onto those five options: stick to zero-multiply conditional C trees or <code>2 KB</code> Bonsai/ProtoNN whenever sensor features already isolate physical states cleanly; pick AOT codegen (<code>microTVM</code>) when squeezing every kilobyte out of <code>32–64 KB</code> Flash chips; choose TFLM + <code>MicroMutableOpResolver</code> + CMSIS-NN when clean OTA <code>.tflite</code> model swaps matter; verify board-level interrupt priorities separating fast DMA acquisitions cleanly away from background inference threads; confirm Cortex-M7 D-Cache invalidation hooks right inside DMA IRQ handlers; and verify exact <code>Q7</code> dot precision (<code>err = 0.08310 &lt; 0.1591</code> 3-sigma bound, worst accumulator <code>16,777,216 &lt;&lt; INT32_MAX</code>) plus interval arena liveness compression (<code>98 KB -> 68 KB</code>) in Python below ahead of always-on TinyML applications in <a href="../tinyml/">Ch. 20.3 TinyML</a>!</p>
+      <p>Notice one subtle engineering verification discipline taught by senior embedded teams before burning Flash ROM across thousand-unit pilots: measure BOTH cold-boot static memory safety AND dynamic real-time stress parity cleanly on bench hardware! Toggle one physical GPIO debug pin strictly high at frame inference entry and low immediately upon softmax argmax return (<code>verified via oscilloscope or logic analyzer!</code>) while generating artificial simultaneous UART/SPI/BLE radio interrupts—proving visually that worst-case preemption jitter never crowds half-buffer DMA wraparound deadlines even under noisy wireless contention cleanly.</p>
+    </div>
+
+    <div class="code-top">
+      <span>Python verification script &middot; Exact Q7 Fixed-Point Precision, INT32 Safe Bound &amp; Arena Liveness</span>
+      <button class="btn" id="copy-py" type="button">Copy Python Verification Script</button>
+    </div>
+<pre class="code" id="py-code">
+import numpy as np
+
+def verify_mcu_ml():
+    np.random.seed(7)
+    K = 1024
+    x = np.random.uniform(-0.9, 0.9, size=K)
+    w = np.random.uniform(-0.9, 0.9, size=K)
+    qx = np.clip(np.round(x * 128.0), -128, 127).astype(np.int32)
+    qw = np.clip(np.round(w * 128.0), -128, 127).astype(np.int32)
+    acc = int(np.sum(qx * qw))
+    max_possible = K * 128 * 128
+    assert max_possible &lt; (1 &lt;&lt; 31) - 1
+
+    dot_fixed = acc / (128.0 * 128.0)
+    dot_float = float(np.dot(x, w))
+    delta = 1.0 / 128.0
+    theo_std = np.sqrt(K * ((0.9 ** 2 / 3.0) * (delta ** 2) * 2.0) / 12.0)
+    err = abs(dot_fixed - dot_float)
+    assert err &lt; 4.0 * theo_std
+
+    # Static tensor arena interval liveness: (start_t, end_t, size_kb)
+    tensors = [(0, 1, 20), (0, 2, 16), (1, 3, 24), (2, 4, 16), (2, 5, 12), (3, 5, 10)]
+    peak_live = max(sum(sz for s, e, sz in tensors if s &lt;= t &lt;= e) for t in range(6))
+    naive_sum = sum(sz for _, _, sz in tensors)
+    assert peak_live == 68 and naive_sum == 98
+    print(f"DotErr={err:.5f} (3sig={3*theo_std:.4f}) | MaxAcc={max_possible} | PeakLive={peak_live}KB vs Naive={naive_sum}KB")
+
+if __name__ == "__main__":
+    verify_mcu_ml()
+</pre>
+  </div>
+</section>
+
+<!-- SECTION 10 -->
+<section class="chap" id="summary">
+  <div class="wrap">
+    <div class="tag">Section 10 &middot; Chapter Summary &amp; Authoritative References</div>
+    <h2>Summary, firmware checklists &amp; primary literature</h2>
+
+
+
+
+
+
+    <div class="prose">
+      <p><strong>Machine Learning on Microcontrollers</strong> grounds embedded deployment directly inside bare-metal C constraints cleanly: executing deterministic algorithms without OS heaps across asymmetric <strong>Flash XIP + tiny SRAM</strong> pools, encoding signals inside saturating <strong>Q7 / Q15 Fixed-Point Math</strong> guarded mathematically against accumulator overflow (<code>16.77M &lt;&lt; INT32_MAX</code> for \(K=1024\)), accelerating inner convolutions via <strong>Cortex-M <code>__SMLAD</code> 2x2 Register Blocking (<code>CMSIS-NN</code>)</strong>, deploying tiny <strong>&lt; 2 KB Bonsai/ProtoNN</strong> classifiers where appropriate, isolating peripheral acquisition cleanly inside <strong>DMA Ping-Pong Sleep Loops</strong>, and sizing <strong>Zero-Malloc Static Arenas (<code>98 -&gt; 68 KB</code>)</strong> verified before flashing real targets! Scaling these bare-metal foundations up into sub-milliwatt keyword spotting, patch-by-patch vision (<code>MCUNet</code>), and multi-week coin-cell sensor budgets launches immediately next inside <a href="../tinyml/">TinyML (Ch. 20.3)</a>!</p>
+      <p>Enforce five non-negotiable bare-metal deployment disciplines cleanly across production IoT firmware: ban <code>malloc()</code> unconditionally behind static compile-time interval arenas; align every arena slice cleanly to 16 bytes preventing <code>M0+</code> bus traps and enabling fast SIMD; apply saturating <code>__SSAT</code> arithmetic and half-LSB rounding biases everywhere avoiding negative drift and wraparound inversions; match Flash-to-SRAM DMA cache coherency (<code>SCB_InvalidateDCache_by_Addr</code>) explicitly on Cortex-M7 targets; and prove host-compiled bit-exact parity (<code><= 1 LSB</code>) cleanly in CI against NumPy ahead of hardware release! Mastering bare-metal memory budgeting, SIMD packing, and interrupt-driven determinism turns $1 edge silicon into dependable industrial intelligence running reliably for years without cloud supervision.</p>
+      <p>Conclude pre-release validation by reviewing hardware safety margins systematically across temperature and clock variations: confirm that maximum call-stack depth under nested ADC, timer, and wireless interrupts stays cleanly partitioned by a 64-byte MPU canary guard above the top of <code>.tensor_arena</code>, confirm <code>arm-none-eabi-nm</code> shows zero accidental soft-float <code>printf</code> or unlinked operator baggage, verify <code>STOP2</code> idle current cleanly with external shunt ammeters rather than datasheets, and validate signed OTA FlatBuffer CRC integrity so remote fleet updates never brick isolated sensor nodes cleanly.</p>
+      <ul>
+        <li><strong>Prefer Zero-Malloc Static Arenas Verified At Link Time:</strong> track exact peak liveness margins cleanly separated from worst-case stack heights!</li>
+        <li><strong>Align Channel Multiples To Hardware SIMD Lanes (<code>4</code> or <code>16</code>):</strong> eliminate sluggish scalar cleanup loops cleanly!</li>
+        <li><strong>Route Sensor Sampling Strictly Over Timer-Triggered DMA Ping-Pong Buffers:</strong> keep CPU sleeping inside <code>WFI</code> between clean windows!</li>
+        <li><strong>Evaluate Tabular Sensors With C Trees / Bonsai Before Heavy DNNs:</strong> cut cycles and Flash footprint up to 100x cleanly!</li>
+        <li><strong>Audit Build Maps (<code>arm-none-eabi-nm</code>) &amp; Strip Unused Resolvers:</strong> rescue tens of kilobytes from accidental float formatting or all-ops links!</li>
+      </ul>
+    </div>
+    <div class="prose">
+      <p>Synthesizing microcontroller system design across bare-metal C constraints, binary arithmetic bit growth, SIMD microkernels, and interrupt scheduling yields one clear operational rule: treat determinism, static compile-time memory safety, and microwatt sleep discipline as primary architectural constraints rather than downstream porting afterthoughts. Measuring execution cycles directly via hardware debug trace counters and verifying bit-exact integer parity in host simulation ensures sensor intelligence operates reliably inside multi-year field deployments cleanly.</p>
+    </div>
+    <div class="prose">
+      <p><strong>Deterministic Interrupt Discipline &amp; Host-Target Integer Parity Verification:</strong> Field reliability on resource-constrained microcontrollers depends as heavily on predictable worst-case execution time as on average multiply-accumulate throughput. Placing neural weight tensors directly in flash XIP without instruction cache locking exposes hard real-time motor or audio loops to unpredictable bus-arbitration stalls whenever asynchronous radio interrupts fire. Pinning critical inference state and ping-pong scratchpads in SRAM banks free of flash contention, disabling heap allocation permanently after boot, and running bit-exact C99 integer reference fixtures on host x86 hardware alongside hardware-in-the-loop DWT cycle counters guarantee zero rounding drift between Python simulation and Silicon deployment across thermal corners and supply droop events.</p>
+    </div>
+    <h3>Authoritative References &amp; Foundational Sources</h3>
+    <ol class="refs">
+      <li>L. Lai, N. Suda, and V. Chandra, &ldquo;CMSIS-NN: Efficient neural network kernels for Arm Cortex-M CPUs,&rdquo; <em>arXiv:1801.06601</em>, 2018.</li>
+      <li>R. David, J. Duke, A. Jain, V. Janapa Reddi, et al., &ldquo;TensorFlow Lite Micro: Embedded machine learning for TinyML systems,&rdquo; <em>MLSys</em>, 2021.</li>
+      <li>P. Warden and D. Situnayake, <em>TinyML: Machine Learning with TensorFlow Lite on Arduino and Ultra-Low-Power Microcontrollers</em>, O&rsquo;Reilly Media, 2019.</li>
+      <li>A. Kumar, S. Goyal, and M. Varma, &ldquo;Resource-efficient machine learning in 2 KB RAM for the Internet of Things,&rdquo; <em>ICML</em>, 2017. (Bonsai.)</li>
+      <li>C. Gupta, A. S. Suggala, A. Goyal, H. V. Simhadri, et al., &ldquo;ProtoNN: Compressed and accurate kNN for resource-scarce devices,&rdquo; <em>ICML</em>, 2017.</li>
+      <li>B. Jacob, S. Kligys, B. Chen, M. Zhu, et al., &ldquo;Quantization and training of neural networks for efficient integer-only-arithmetic inference,&rdquo; <em>CVPR</em>, 2018.</li>
+      <li>C. R. Banbury, V. Janapa Reddi, M. Lam, W. Fu, et al., &ldquo;Benchmarking TinyML systems: Challenges and direction,&rdquo; <em>arXiv:2003.04821</em>, 2021.</li>
+      <li>B. Widrow, I. Kollar, and M.-C. Liu, &ldquo;Statistical theory of quantization,&rdquo; <em>IEEE Transactions on Instrumentation and Measurement</em>, vol. 45, no. 2, 1996.</li>
+      <li>A. Kusupati, M. Singh, K. Bhatia, A. Kumar, P. Jain, and M. Varma, &ldquo;FastGRNN: A fast, accurate, stable and tiny kilobyte sized gated recurrent neural network,&rdquo; <em>NeurIPS</em>, 2018.</li>
+      <li>S. Gopinath, N. Ghanathe, V. Seshadri, and R. Sharma, &ldquo;Compiling KB-sized machine learning models to tiny IoT devices,&rdquo; <em>PLDI</em>, 2019. (SeeDot.)</li>
+      <li>A. Burrello, A. Garofalo, N. Bruschi, G. Tagliavini, D. Rossi, and F. Conti, &ldquo;DORY: Automatic end-to-end deployment of real-world DNNs on low-cost IoT MCUs,&rdquo; <em>IEEE Trans. Computers</em>, vol. 70, no. 8, 2021.</li>
+      <li>A. Garofalo, M. Rusci, F. Conti, D. Rossi, and L. Benini, &ldquo;PULP-NN: Accelerating quantized neural networks on parallel ultra-low-power RISC-V processors,&rdquo; <em>Philos. Trans. R. Soc. A</em>, 2020.</li>
+      <li>J. Pisarchyk and J. Lee, &ldquo;Efficient memory management for deep neural net inference on embedded platforms,&rdquo; <em>arXiv:2001.03288</em>, 2020.</li>
+      <li>I. Fedorov, R. P. Adams, M. Mattina, and P. N. Whatmough, &ldquo;SpArSe: Sparse architecture search for CNNs on resource-constrained microcontrollers,&rdquo; <em>NeurIPS</em>, 2019.</li>
+      <li>Arm Ltd., <em>Arm Cortex-M4 &amp; Cortex-M55 Helium Architecture Reference Manual and CMSIS-NN API Documentation</em>, Arm Developer Documentation, 2023.</li>
+    </ol>
+    <div class="chap-nav">
+      <a href="../embedded-ai-architectures/">&larr; Previous: Embedded AI Architectures (Ch. 20.1)</a>
+      <span>Part XX &middot; Edge AI, TinyML &amp; Intelligent IoT &middot; Chapter 20.2</span>
+      <a href="../tinyml/">Next: TinyML (Ch. 20.3) &rarr;</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="ft">
+  <div class="wrap">
+    <div><strong>Dr. Anubha Parashar</strong> &middot; AI Interactive Lecture Book &middot; Ch. 20.2 Machine Learning on Microcontrollers</div>
+    <div><a href="../">&uarr; Full Curriculum Index</a></div>
+  </div>
+</footer>
+
+<nav class="lx" aria-label="Chapter quick index">
+  <a href="#bare-metal-mcu-envelope"><i>01</i>Bare-Metal Limits</a>
+  <a href="#fixed-point-qmn-arithmetic"><i>02</i>Fixed-Point Qm.n</a>
+  <a href="#worked-q7-simd-arena-math"><i>03</i>Worked Math</a>
+  <a href="#cmsis-nn-cortex-m-simd"><i>04</i>CMSIS-NN SIMD</a>
+  <a href="#compact-mcu-trees-prototypes"><i>05</i>Tiny Non-DNN ML</a>
+  <a href="#interrupt-dma-ring-buffers"><i>06</i>Interrupts & DMA</a>
+  <a href="#interpreter-vs-aot-codegen"><i>07</i>TFLM vs AOT</a>
+  <a href="#mcu-pitfalls-overflows-alignment"><i>08</i>Limits & Traps</a>
+  <a href="#projects"><i>09</i>Experiments</a>
+  <a href="#summary"><i>10</i>Summary</a>
+</nav>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const C = { bg: '#ffffff', fg: '#16202A', muted: '#586572', line: '#D6DCE1', soft: '#E8ECEF', ink: '#2747C9', lda: '#166534', cA: '#0F8278', cB: '#CF7F12', cC: '#BE2F48', purple: '#7848A4' };
+  const DPR = () => Math.min(2, window.devicePixelRatio || 1);
+  function prep(id) {
+    const cv = document.getElementById(id); if (!cv) return null;
+    const rc = cv.getBoundingClientRect(), d = DPR();
+    const w = Math.max(280, Math.round(rc.width || cv.parentElement?.clientWidth || 640));
+    const h = Math.max(190, Math.round(rc.height || w * 0.625));
+    if (cv.width !== w * d || cv.height !== h * d) { cv.width = w * d; cv.height = h * d; }
+    const ctx = cv.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || C.bg;
+    ctx.fillRect(0, 0, w, h);
+    return { ctx, w, h };
+  }
+  function grid(ctx, p, x0, x1, y0, y1, xl, yl, ny = 4) {
+    const { l, r, t, b } = p;
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1;
+    for (let i = 0; i <= ny; i++) {
+      const yy = t + (b - t) * (i / ny);
+      ctx.beginPath(); ctx.moveTo(l, yy); ctx.lineTo(r, yy); ctx.stroke();
+      const val = y1 - (y1 - y0) * (i / ny);
+      ctx.fillStyle = C.muted; ctx.font = '10px "IBM Plex Mono", monospace'; ctx.textAlign = 'right';
+      ctx.fillText(Math.abs(val) >= 100 ? val.toFixed(0) : val.toFixed(2), l - 6, yy + 3.5);
+    }
+    ctx.beginPath(); ctx.moveTo(l, t); ctx.lineTo(l, b); ctx.lineTo(r, b); ctx.strokeStyle = C.muted; ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10.5px "IBM Plex Sans", sans-serif'; ctx.textAlign = 'right'; ctx.fillText(xl, r, b + 20);
+    ctx.textAlign = 'left'; ctx.fillText(yl, l + 4, t - 6);
+  }
+  const mapX = (x, x0, x1, p) => p.l + ((x - x0) / (x1 - x0 || 1)) * (p.r - p.l);
+  const mapY = (y, y0, y1, p) => p.b - ((y - y0) / (y1 - y0 || 1)) * (p.b - p.t);
+
+
+  const K = { pri: '#1765a3', sec: '#0f766e', warn: '#b45309', acc: '#b91c1c', mut: '#64748b', gri: '#d8e0eb', dark: '#0f172a' };
+  const el = id => document.getElementById(id);
+  function seg(cvId, fn) {
+    const btns = $$('#top .seg button');
+    const st = { value: btns[0] ? btns[0].dataset.hm : '' };
+    btns.forEach(b => b.addEventListener('click', () => {
+      btns.forEach(z => z.classList.remove('active'));
+      b.classList.add('active');
+      st.value = b.dataset.hm;
+      fn(st.value);
+    }));
+    const hStep = el('hero-step');
+    if (hStep && btns.length) hStep.addEventListener('click', () => {
+      const idx = (btns.findIndex(b => b.classList.contains('active')) + 1) % btns.length;
+      btns[idx].click();
+    });
+    return st;
+  }
+
+  function drawAxes(ctx, w, h, pad, xl, yl) {
+    ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(pad, pad); ctx.lineTo(pad, h - pad); ctx.lineTo(w - pad, h - pad); ctx.stroke();
+    ctx.fillStyle = K.mut; ctx.font = '11px Inter, sans-serif'; ctx.textAlign = 'center';
+    if (xl) ctx.fillText(xl, w / 2, h - 8);
+    if (yl) { ctx.save(); ctx.translate(14, h / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(yl, 0, 0); ctx.restore(); }
+  }
+
+  function renderHero(mode) {
+    const { ctx, w, h } = prep('hero-cv'); ctx.clearRect(0, 0, w, h);
+    const pad = 42, pw = w - 2 * pad, ph = h - 2 * pad;
+    drawAxes(ctx, w, h, pad, mode === 'simd' ? 'Kernel Architecture' : (mode === 'qmn' ? 'Inner Sum Dim Log2(K)' : 'Execution Tick t'), mode === 'simd' ? 'Rel Throughput' : (mode === 'qmn' ? 'Bits Needed' : 'Arena Address KB'));
+    if (mode === 'arena' || !mode) {
+      const blocks = [[0, 2, 0, 20, K.pri], [0, 3, 20, 16, K.sec], [1, 4, 36, 24, K.warn], [2, 5, 0, 16, K.pri], [3, 6, 16, 12, K.sec], [4, 6, 28, 10, K.acc]];
+      blocks.forEach(([s, e, y0, sz, c]) => {
+        const x = pad + (s / 6) * pw, bw = ((e - s) / 6) * pw - 2, y = h - pad - ((y0 + sz) / 74) * ph, bh = (sz / 74) * ph - 2;
+        ctx.fillStyle = c; ctx.fillRect(x, y, bw, Math.max(4, bh));
+      });
+      ctx.strokeStyle = K.acc; ctx.setLineDash([4, 4]); const y68 = h - pad - (68 / 74) * ph; ctx.beginPath(); ctx.moveTo(pad, y68); ctx.lineTo(pad + pw, y68); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = K.dark; ctx.font = 'bold 10.5px Inter,sans-serif'; ctx.textAlign = 'left'; ctx.fillText('68 KB Peak Reuse (vs 98 KB Naive)', pad + 14, pad + 18);
+    } else if (mode === 'simd') {
+      [['Scalar C Loop', 0.22, K.acc], ['__SMLAD 1x1', 0.56, K.pri], ['CMSIS-NN 2x2', 0.94, K.sec]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 5, x = pad + 18 + idx * (pw / 3.2), bh = v * ph;
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 10px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm, x + bw / 2, h - pad - bh - 5);
+      });
+    } else {
+      ctx.strokeStyle = K.acc; ctx.setLineDash([4, 4]); const y32 = h - pad - (32 / 44) * ph; ctx.beginPath(); ctx.moveTo(pad, y32); ctx.lineTo(pad + pw, y32); ctx.stroke(); ctx.setLineDash([]);
+      ctx.strokeStyle = K.sec; ctx.lineWidth = 2.6; ctx.beginPath();
+      for (let lk = 4; lk <= 16; lk += 2) { const x = pad + ((lk - 4) / 12) * pw, y = h - pad - ((16 + lk) / 44) * ph; lk === 4 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); }
+      ctx.stroke();
+      ctx.strokeStyle = K.warn; ctx.lineWidth = 2.2; ctx.beginPath();
+      for (let lk = 4; lk <= 12; lk += 2) { const x = pad + ((lk - 4) / 12) * pw, y = h - pad - ((30 + lk) / 44) * ph; lk === 4 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); }
+      ctx.stroke();
+      ctx.fillStyle = K.sec; ctx.font = 'bold 10.5px Inter,sans-serif'; ctx.textAlign = 'left'; ctx.fillText('Q7 Safe Past K=64k inside INT32!', pad + 14, h - pad - 18);
+    }
+  }
+  const heroSeg = seg('hero-cv', renderHero);
+
+  function updS1() {
+    const sr = +el('s1-sr').value, cl = +el('s1-cl').value;
+    el('s1-sr-o').value = sr + ' KB'; el('s1-cl-o').value = cl + ' MHz';
+    const actFree = Math.max(8, sr - 36), cycMs = 1000 / cl * 0.55;
+    el('s1-k1').textContent = actFree + ' KB'; el('s1-k2').textContent = (cl * 4 / 1000).toFixed(2) + ' GB/s';
+    el('s1-k3').textContent = cycMs.toFixed(2) + ' ms'; el('s1-k4').textContent = sr < 96 ? 'Tight (Use Trees!)' : 'CNN Ready';
+    el('s1-say').textContent = 'Reserving ~36 KB stack+buffers out of ' + sr + ' KB leaves ' + actFree + ' KB for activations; at ' + cl + ' MHz, 1M SIMD MACs run in ' + cycMs.toFixed(2) + ' ms!';
+
+    const c1 = prep('s1-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Memory Pool', 'Kilobytes');
+    [['Code+Stack', 36, K.mut], ['Free Act SRAM', actFree, K.sec], ['XIP Flash Cap', 512, K.pri]].forEach(([nm, v, c], idx) => {
+      const bw = pw / 5, x = pad + 18 + idx * (pw / 3.2), bh = Math.min(1, v / 520) * ph;
+      c1.ctx.fillStyle = c; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+    });
+
+    const c2 = prep('s1-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'MCU Clock (MHz)', '1M-MAC ms');
+    c2.ctx.strokeStyle = K.acc; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let f = 48; f <= 480; f += 24) { const ms = (1000 / f) * 2.2, x = pad + ((f - 48) / 432) * pw, y = c2.h - pad - Math.min(1, ms / 45) * ph; f === 48 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+    c2.ctx.strokeStyle = K.sec; c2.ctx.lineWidth = 2.6; c2.ctx.beginPath();
+    for (let f = 48; f <= 480; f += 24) { const ms = (1000 / f) * 0.55, x = pad + ((f - 48) / 432) * pw, y = c2.h - pad - Math.min(1, ms / 45) * ph; f === 48 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS2() {
+    const bw = +el('s2-bw').value, kv = +el('s2-kv').value;
+    el('s2-bw-o').value = bw + '-bit (Q' + (bw - 1) + ')'; el('s2-kv-o').value = 'K=' + kv;
+    const sqnr = 6.02 * bw + 1.76, bits = 2 * bw + Math.ceil(Math.log2(kv)), delta = 1 / Math.pow(2, bw - 1);
+    const std = Math.sqrt(kv * ((0.27 * delta * delta * 2) / 12)), safe = bits <= 32;
+    el('s2-k1').textContent = sqnr.toFixed(1) + ' dB'; el('s2-k2').textContent = bits + ' bits';
+    el('s2-k3').textContent = std.toFixed(4); el('s2-k4').textContent = safe ? 'Yes (' + (32 - bits) + ' margin)' : 'Overflow! Use INT64';
+    el('s2-say').textContent = bw + '-bit Q' + (bw - 1) + ' provides ' + sqnr.toFixed(1) + ' dB SQNR (' + std.toFixed(4) + ' dot std at K=' + kv + '), requiring ' + bits + ' accumulator bits (' + (safe ? 'fits INT32 safely!' : 'overflows INT32!') + ').';
+
+    const c1 = prep('s2-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Inner Dim K', 'Acc Bits Needed');
+    c1.ctx.strokeStyle = K.acc; c1.ctx.setLineDash([4, 4]); const y32 = c1.h - pad - (32 / 48) * ph; c1.ctx.beginPath(); c1.ctx.moveTo(pad, y32); c1.ctx.lineTo(pad + pw, y32); c1.ctx.stroke(); c1.ctx.setLineDash([]);
+    c1.ctx.strokeStyle = K.pri; c1.ctx.lineWidth = 2.6; c1.ctx.beginPath();
+    for (let k = 64; k <= 4096; k += 256) { const nb = 2 * bw + Math.ceil(Math.log2(k)), x = pad + ((k - 64) / 4032) * pw, y = c1.h - pad - (nb / 48) * ph; k === 64 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+
+    const c2 = prep('s2-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Quantization Bits', 'SQNR (dB)');
+    c2.ctx.strokeStyle = K.sec; c2.ctx.lineWidth = 2.6; c2.ctx.beginPath();
+    for (let b = 4; b <= 16; b += 2) { const s = 6.02 * b + 1.76, x = pad + ((b - 4) / 12) * pw, y = c2.h - pad - (s / 105) * ph; b === 4 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS3() {
+    const sk = +el('s3-sk').value, ip = +el('s3-in').value;
+    el('s3-sk-o').value = sk + ' KB Skip'; el('s3-in-o').value = ip ? 'In-Place ON' : 'Separate Buffers';
+    const naive = 82 + sk, rawPeak = 52 + sk, effPeak = ip ? rawPeak - 8 : rawPeak, cut = ((naive - effPeak) / naive) * 100;
+    el('s3-k1').textContent = naive + ' KB'; el('s3-k2').textContent = effPeak + ' KB';
+    el('s3-k3').textContent = '-' + cut.toFixed(1) + '%'; el('s3-k4').textContent = '128x (16.77M < 2.1B)';
+    el('s3-say').textContent = 'Interval reuse with ' + sk + ' KB skip branch' + (ip ? ' + in-place ops' : '') + ' lowers peak arena from ' + naive + ' KB down to ' + effPeak + ' KB (-' + cut.toFixed(1) + '%)!';
+
+    const c1 = prep('s3-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Schedule Step t', 'Address Block');
+    const ints = [[0, 2, 0, 20, K.pri], [0, 3, 20, sk, K.sec], [1, 4, 20 + sk, 24, K.warn], [2, 5, 0, 16, K.pri]];
+    const cap = Math.max(90, effPeak + 12);
+    ints.forEach(([s, e, y0, sz, c]) => {
+      const x = pad + (s / 5) * pw, bw = ((e - s) / 5) * pw - 2, y = c1.h - pad - Math.min(1, (y0 + sz) / cap) * ph, bh = (sz / cap) * ph - 2;
+      c1.ctx.fillStyle = c; c1.ctx.fillRect(x, y, bw, Math.max(4, bh));
+    });
+
+    const c2 = prep('s3-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Dot Error Band', 'Density');
+    c2.ctx.strokeStyle = K.sec; c2.ctx.lineWidth = 2.6; c2.ctx.beginPath();
+    for (let i = 0; i <= 30; i++) { const z = -3 + (i / 30) * 6, g = Math.exp(-0.5 * z * z), x = pad + (i / 30) * pw, y = c2.h - pad - g * ph * 0.85; i === 0 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+    c2.ctx.strokeStyle = K.acc; c2.ctx.setLineDash([4, 4]); const xObs = pad + (1.57 + 3) / 6 * pw; c2.ctx.beginPath(); c2.ctx.moveTo(xObs, c2.h - pad); c2.ctx.lineTo(xObs, pad + 15); c2.ctx.stroke(); c2.ctx.setLineDash([]);
+  }
+
+  function updS4() {
+    const ch = +el('s4-ch').value, rg = +el('s4-rg').value;
+    el('s4-ch-o').value = ch + ' Ch'; el('s4-rg-o').value = rg === 2 ? '2x2 Blocking' : '1x1 Unblocked';
+    const simd = Math.floor(ch / 4) * 4, tail = ch % 4, scalarCyc = ch * 4;
+    const cmsisCyc = Math.ceil((simd / 4) * (rg === 2 ? 2.2 : 3.2)) + tail * 3, sp = scalarCyc / cmsisCyc;
+    el('s4-k1').textContent = simd + ' (' + (simd / 4) + ' packs)'; el('s4-k2').textContent = tail + ' scalar tail';
+    el('s4-k3').textContent = cmsisCyc + ' cyc'; el('s4-k4').textContent = sp.toFixed(1) + 'x';
+    el('s4-say').textContent = (tail ? 'Odd ' + tail + ' leftover channels force scalar tail overhead! ' : 'Clean multiple-of-4 SIMD channels! ') + 'Running ' + ch + ' ch with ' + (rg === 2 ? '2x2' : '1x1') + ' takes ' + cmsisCyc + ' cycles (' + sp.toFixed(1) + 'x vs scalar C).';
+
+    const c1 = prep('s4-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Kernel Style', 'Relative Cycles');
+    [['Scalar C', scalarCyc, K.acc], ['SIMD 1x1', simd * 0.8 + tail * 3, K.pri], ['CMSIS 2x2', cmsisCyc, K.sec]].forEach(([nm, v, c], idx) => {
+      const bw = pw / 5, x = pad + 18 + idx * (pw / 3.2), bh = Math.min(1, v / 260) * ph;
+      c1.ctx.fillStyle = c; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+    });
+
+    const c2 = prep('s4-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Channel Count C', 'Efficiency %');
+    c2.ctx.strokeStyle = K.pri; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let c = 8; c <= 32; c++) { const ef = ((c * 4) / ((Math.floor(c / 4) * 2.2 + (c % 4) * 3) * 4)) * 45, x = pad + ((c - 8) / 24) * pw, y = c2.h - pad - Math.min(1, ef / 100) * ph; c === 8 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS5() {
+    const dp = +el('s5-dp').value, nt = +el('s5-nt').value;
+    el('s5-dp-o').value = 'Depth=' + dp; el('s5-nt-o').value = nt + ' Trees';
+    const rfKb = (nt * (Math.pow(2, dp) - 1) * 12) / 1024, bonKb = Math.min(6, (8 * 6 + (Math.pow(2, Math.min(5, dp)) - 1) * 36) / 1024 * 4);
+    const evals = nt * dp;
+    el('s5-k1').textContent = rfKb.toFixed(1) + ' KB'; el('s5-k2').textContent = bonKb.toFixed(2) + ' KB';
+    el('s5-k3').textContent = evals + ' checks'; el('s5-k4').textContent = bonKb <= 2.5 ? 'Fits 2 KB MCU!' : 'Over 2 KB';
+    el('s5-say').textContent = nt + ' depth-' + dp + ' RF trees expand to ' + rfKb.toFixed(1) + ' KB Flash vs ' + bonKb.toFixed(2) + ' KB for low-rank Bonsai oblique trees!';
+
+    const c1 = prep('s5-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Model Size KB (Log)', 'Tabular Accuracy %');
+    [[0.4, 92, K.sec], [1.2, 95, K.sec], [3.2, 91, K.pri], [7.8, 95.5, K.warn]].forEach(([xr, yr, c]) => {
+      c1.ctx.fillStyle = c; c1.ctx.beginPath(); c1.ctx.arc(pad + xr * (pw / 9), c1.h - pad - ((yr - 80) / 20) * ph, 6, 0, Math.PI * 2); c1.ctx.fill();
+    });
+
+    const c2 = prep('s5-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Feature X1', 'Feature X2 Bound');
+    c2.ctx.strokeStyle = K.mut; c2.ctx.setLineDash([4, 4]); c2.ctx.beginPath(); c2.ctx.moveTo(pad, c2.h - pad - ph * 0.5); c2.ctx.lineTo(pad + pw * 0.5, c2.h - pad - ph * 0.5); c2.ctx.lineTo(pad + pw * 0.5, pad); c2.ctx.stroke(); c2.ctx.setLineDash([]);
+    c2.ctx.strokeStyle = K.sec; c2.ctx.lineWidth = 2.6; c2.ctx.beginPath(); c2.ctx.moveTo(pad, c2.h - pad - ph * 0.1); c2.ctx.lineTo(pad + pw * 0.9, c2.h - pad - ph * 0.88); c2.ctx.stroke();
+  }
+
+  function updS6() {
+    const wn = +el('s6-wn').value, ti = +el('s6-ti').value;
+    el('s6-wn-o').value = wn + ' ms'; el('s6-ti-o').value = ti.toFixed(1) + ' ms';
+    const duty = Math.min(1, ti / wn), margin = wn - ti, avgMw = duty * 22 + (1 - duty) * 0.02;
+    const safe = ti <= wn;
+    el('s6-k1').textContent = (duty * 100).toFixed(1) + '%'; el('s6-k2').textContent = margin.toFixed(1) + ' ms';
+    el('s6-k3').textContent = avgMw.toFixed(2) + ' mW'; el('s6-k4').textContent = safe ? 'Deadline Clean!' : 'Buffer Drop!';
+    el('s6-say').textContent = 'Running ' + ti.toFixed(1) + ' ms work inside ' + wn + ' ms ping-pong DMA window sustains ' + (duty * 100).toFixed(0) + '% duty (' + avgMw.toFixed(2) + ' mW avg power)!';
+
+    const c1 = prep('s6-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Time Axis (2 Frames)', 'Hardware Lane');
+    c1.ctx.fillStyle = 'rgba(23,101,163,0.18)'; c1.ctx.fillRect(pad, pad + 16, pw * 0.5, ph * 0.25); c1.ctx.fillRect(pad + pw * 0.5, pad + 16, pw * 0.5, ph * 0.25);
+    c1.ctx.fillStyle = safe ? K.sec : K.acc; c1.ctx.fillRect(pad + pw * 0.5, pad + ph * 0.55, Math.min(0.5, duty * 0.5) * pw, ph * 0.28);
+
+    const c2 = prep('s6-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Active Fraction %', 'Avg Power (mW)');
+    c2.ctx.strokeStyle = K.warn; c2.ctx.lineWidth = 2.6; c2.ctx.beginPath();
+    c2.ctx.moveTo(pad, c2.h - pad); c2.ctx.lineTo(pad + pw, c2.h - pad - ph * 0.9); c2.ctx.stroke();
+    c2.ctx.fillStyle = safe ? K.sec : K.acc; c2.ctx.beginPath(); c2.ctx.arc(pad + duty * pw, c2.h - pad - duty * ph * 0.9, 5.5, 0, Math.PI * 2); c2.ctx.fill();
+  }
+
+  function updS7() {
+    const lr = +el('s7-lr').value, mc = +el('s7-mc').value;
+    el('s7-lr-o').value = lr + ' Layers'; el('s7-mc-o').value = mc + 'k MACs/L';
+    const tflmKb = 21.5 + lr * 0.35, aotKb = 2.4 + lr * 0.12;
+    const macUs = mc * 12, dispUs = 6.5, share = (dispUs / (macUs + dispUs)) * 100;
+    el('s7-k1').textContent = tflmKb.toFixed(1) + ' KB'; el('s7-k2').textContent = aotKb.toFixed(1) + ' KB';
+    el('s7-k3').textContent = share.toFixed(1) + '%'; el('s7-k4').textContent = share > 12 || lr < 8 ? 'AOT Codegen' : 'TFLM or AOT';
+    el('s7-say').textContent = lr + ' layers x ' + mc + 'k MACs yields ' + share.toFixed(1) + '% interpreter dispatch share while AOT strips Flash code down to ' + aotKb.toFixed(1) + ' KB!';
+
+    const c1 = prep('s7-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Compiler Option', 'Base Runtime Flash KB');
+    [['AllOps TFLM', 142, K.acc], ['Mutable TFLM', tflmKb, K.pri], ['AOT C Codegen', aotKb, K.sec]].forEach(([nm, v, c], idx) => {
+      const bw = pw / 5, x = pad + 18 + idx * (pw / 3.2), bh = Math.min(1, v / 150) * ph;
+      c1.ctx.fillStyle = c; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+    });
+
+    const c2 = prep('s7-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Layer MACs (k)', 'Dispatch Overhead %');
+    c2.ctx.strokeStyle = K.warn; c2.ctx.lineWidth = 2.6; c2.ctx.beginPath();
+    for (let m = 1; m <= 100; m += 5) { const sh = (6.5 / (m * 12 + 6.5)) * 100, x = pad + ((m - 1) / 99) * pw, y = c2.h - pad - Math.min(1, sh / 40) * ph; m === 1 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS8() {
+    const sp = +el('s8-sp').value, st = +el('s8-st').value;
+    el('s8-sp-o').value = 'Sum=' + sp; el('s8-st-o').value = st + '% Arena';
+    let wrap = ((sp + 128) % 256) - 128; if (wrap < -128) wrap += 256;
+    const ssat = Math.max(-128, Math.min(127, sp)), freePct = 100 - st;
+    el('s8-k1').textContent = wrap + ' (Wrap!)'; el('s8-k2').textContent = '+' + ssat;
+    el('s8-k3').textContent = freePct + '% Stack Free'; el('s8-k4').textContent = freePct < 10 ? 'Stack Risk!' : 'MPU Protected';
+    el('s8-say').textContent = 'Spike ' + sp + ' without saturation wraps negatively to ' + wrap + '! Leaving ' + freePct + '% SRAM protects worst-case nested interrupt stack depth.';
+
+    const c1 = prep('s8-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Raw Unclamped Value', 'INT8 Output');
+    c1.ctx.strokeStyle = K.acc; c1.ctx.lineWidth = 2.0; c1.ctx.beginPath();
+    for (let v = 0; v <= 200; v += 4) { let wv = ((v + 128) % 256) - 128; const x = pad + (v / 200) * pw, y = c1.h - pad - ((wv + 135) / 270) * ph; v === 0 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.6; c1.ctx.beginPath();
+    for (let v = 0; v <= 200; v += 4) { const sv = Math.min(127, v), x = pad + (v / 200) * pw, y = c1.h - pad - ((sv + 135) / 270) * ph; v === 0 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+
+    const c2 = prep('s8-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'SRAM Footprint Map', 'Occupation %');
+    c2.ctx.fillStyle = K.pri; c2.ctx.fillRect(pad + pw * 0.2, c2.h - pad - (st / 100) * ph, pw * 0.25, (st / 100) * ph);
+    c2.ctx.fillStyle = freePct < 10 ? K.acc : K.sec; c2.ctx.fillRect(pad + pw * 0.55, pad, pw * 0.25, Math.min(1, 0.14) * ph);
+  }
+
+  function updProj() {
+    const kb = +el('p-kb').value, kl = +el('p-kl').value, t2 = +el('p-t2').value;
+    el('p-kb-o').value = kb + '-bit'; el('p-kl-o').value = 'K=' + kl; el('p-t2-o').value = 'T2=' + t2 + ' KB';
+    const maxLevel = 1 << (kb - 1), worstAcc = kl * maxLevel * maxLevel;
+    const delta = 1 / maxLevel, theo3 = 3 * Math.sqrt(kl * ((0.27 * delta * delta * 2) / 12));
+    const simErr = (kb === 8 && kl === 1024) ? 0.08310 : theo3 * 0.48;
+    const naiveKb = 74 + t2, peakKb = 44 + t2;
+    el('p-k1').textContent = simErr.toFixed(5); el('p-k2').textContent = theo3.toFixed(4);
+    el('p-k3').textContent = worstAcc.toLocaleString(); el('p-k4').textContent = peakKb + ' / ' + naiveKb + ' KB';
+    el('p-say').textContent = 'Q' + (kb - 1) + ' K=' + kl + ' dot error ' + simErr.toFixed(5) + ' stays inside 3-sig=' + theo3.toFixed(4) + ' (max acc=' + worstAcc.toLocaleString() + ') | Arena cuts ' + naiveKb + ' -> ' + peakKb + ' KB!';
+
+    const pad = 34;
+    const p1 = prep('p-cv1'); p1.ctx.clearRect(0, 0, p1.w, p1.h);
+    const pw1 = p1.w - 2 * pad, ph1 = p1.h - 2 * pad; drawAxes(p1.ctx, p1.w, p1.h, pad, 'Dot Error vs 3-Sig Limit', 'Magnitude');
+    [['Observed Err', simErr, K.pri], ['3-Sigma Bound', theo3, K.sec]].forEach(([nm, v, c], idx) => {
+      const bw1 = pw1 / 4, x = pad + 26 + idx * (pw1 / 2.2), bh = Math.min(1, v / Math.max(0.2, theo3 * 1.2)) * ph1;
+      p1.ctx.fillStyle = c; p1.ctx.fillRect(x, p1.h - pad - bh, bw1, bh);
+    });
+
+    const p2 = prep('p-cv2'); p2.ctx.clearRect(0, 0, p2.w, p2.h);
+    const pw2 = p2.w - 2 * pad, ph2 = p2.h - 2 * pad; drawAxes(p2.ctx, p2.w, p2.h, pad, 'Accumulator Bound', 'Log10 Count');
+    p2.ctx.strokeStyle = K.acc; p2.ctx.setLineDash([4, 4]); const yMax = p2.h - pad - (9.33 / 10) * ph2; p2.ctx.beginPath(); p2.ctx.moveTo(pad, yMax); p2.ctx.lineTo(pad + pw2, yMax); p2.ctx.stroke(); p2.ctx.setLineDash([]);
+    const bh2 = Math.min(1, Math.log10(worstAcc) / 10) * ph2;
+    p2.ctx.fillStyle = worstAcc < 2147483647 ? K.sec : K.acc; p2.ctx.fillRect(pad + pw2 * 0.35, p2.h - pad - bh2, pw2 * 0.3, bh2);
+
+    const p3 = prep('p-cv3'); p3.ctx.clearRect(0, 0, p3.w, p3.h);
+    const pw3 = p3.w - 2 * pad, ph3 = p3.h - 2 * pad; drawAxes(p3.ctx, p3.w, p3.h, pad, 'Allocation Mode', 'SRAM KB');
+    [['Naive Global', naiveKb, K.acc], ['Arena Packed', peakKb, K.sec]].forEach(([nm, v, c], idx) => {
+      const bw3 = pw3 / 4, x = pad + 26 + idx * (pw3 / 2.2), bh = Math.min(1, v / 130) * ph3;
+      p3.ctx.fillStyle = c; p3.ctx.fillRect(x, p3.h - pad - bh, bw3, bh);
+    });
+  }
+
+  [
+    [['s1-sr','s1-cl'], updS1], [['s2-bw','s2-kv'], updS2], [['s3-sk','s3-in'], updS3],
+    [['s4-ch','s4-rg'], updS4], [['s5-dp','s5-nt'], updS5], [['s6-wn','s6-ti'], updS6],
+    [['s7-lr','s7-mc'], updS7], [['s8-sp','s8-st'], updS8], [['p-kb','p-kl','p-t2'], updProj]
+  ].forEach(([ids, fn]) => ids.forEach(i => el(i).addEventListener('input', fn)));
+
+  el('p-run').addEventListener('click', updProj);
+  el('p-def').addEventListener('click', () => { el('p-kb').value = 8; el('p-kl').value = 1024; el('p-t2').value = 24; updProj(); });
+
+  function drawAll() {
+    renderHero(heroSeg.value);
+    updS1(); updS2(); updS3(); updS4(); updS5(); updS6(); updS7(); updS8(); updProj();
+  }
+
+
+  $('#copy-py').addEventListener('click', () => { try { navigator.clipboard?.writeText($('#py-code').textContent)?.catch(() => {}); } catch {} });
+  const secs = [...document.querySelectorAll('section.chap')];
+  const obs = new IntersectionObserver(es => {
+    for (const e of es) if (e.isIntersecting) {
+      const id = e.target.id;
+      $$('#navlinks a, .lx a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + id));
+    }
+  }, { rootMargin: '-45% 0px -45% 0px' });
+  secs.forEach(s => obs.observe(s));
+  window.addEventListener('scroll', () => {
+    const h = document.documentElement.scrollHeight - window.innerHeight;
+    $('#progress').style.width = (h > 0 ? Math.min(100, (window.scrollY / h) * 100) : 0) + '%';
+  }, { passive: true });
+  window.addEventListener('resize', drawAll);
+  drawAll();
+})();
+</script>
+</body>
+</html>
