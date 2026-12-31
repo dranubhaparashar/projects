@@ -401,12 +401,12 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 
 | Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
 |---|---|---|---|---|---|---|---|
-| 24.1 | Physics-Informed Neural Networks | physics-informed-neural-networks | pending | pending | pending | pending | planned |
-| 24.2 | Neural Operators | neural-operators | pending | pending | pending | pending | planned |
-| 24.3 | Differentiable Simulation | differentiable-simulation | pending | pending | pending | pending | planned |
-| 24.4 | Surrogate Modelling | surrogate-modelling | pending | pending | pending | pending | planned |
-| 24.5 | AI for Molecular Discovery | ai-molecular-discovery | pending | pending | pending | pending | planned |
-| 24.6 | Protein Structure Prediction | protein-structure-prediction | pending | pending | pending | pending | planned |
+| 24.1 | Physics-Informed Neural Networks | physics-informed-neural-networks | done | `145KB, 8658w, 20cv, 26eq, 17how` | OK | desktop+mobile clean | indexed (branch) |
+| 24.2 | Neural Operators | neural-operators | done | `144KB, 8564w, 20cv, 26eq, 17how` | OK | desktop+mobile clean | indexed (branch) |
+| 24.3 | Differentiable Simulation | differentiable-simulation | done | `146KB, 8553w, 20cv, 26eq, 17how` | OK | desktop+mobile clean | indexed (branch) |
+| 24.4 | Surrogate Modelling | surrogate-modelling | done | `145KB, 8512w, 20cv, 26eq, 17how` | OK | desktop+mobile clean | indexed (branch) |
+| 24.5 | AI for Molecular Discovery | ai-molecular-discovery | done | `145KB, 8597w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 24.6 | Protein Structure Prediction | protein-structure-prediction | done | `147KB, 8503w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 24.7 | AI in Drug Discovery | ai-drug-discovery | pending | pending | pending | pending | planned |
 | 24.8 | Computational Biology | computational-biology | pending | pending | pending | pending | planned |
 | 24.9 | AI for Climate Modelling | ai-climate-modelling | pending | pending | pending | pending | planned |
