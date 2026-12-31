@@ -1,0 +1,1368 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Computer vision architectures engineered for embedded cameras, drones, wearables, and real-time edge NPUs: ShuffleNetV2 Memory-Access-Cost (MAC/byte) laws, MobileNetV2/V3 inverted residual peak SRAM bloat and Hard-Swish fixed-point activations, RepVGG and MobileOne structural re-parameterisation collapsing 3x3+1x1+Identity training branches into one single dense 3x3 kernel (8.88e-15 max parity error), MobileViT and FastViT token mixers, NMS-free edge detection (YOLOv10 / RT-DETR), BiSeNet spatial-context segmentation, DMA-BUF zero-copy camera ISP pipelines, and latency-lookup NAS.">
+<style>html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>Edge Computer Vision</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+<style>
+:root {
+  --bg: #F3F5F6; --surface: #FFFFFF; --ink: #16202A; --muted: #586572; --line: #D6DCE1; --soft: #E8ECEF;
+  --lda: #2747C9; --qda: #BE2F48; --cA: #0F8278; --cB: #CF7F12; --cC: #7848A4; --lx: #2747C9; --bad: #BE2F48;
+  --f-display: "STIX Two Text", Cambria, Georgia, "Times New Roman", serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+    --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+  --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 64px; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) var(--bg); }
+::-webkit-scrollbar { width: 12px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border-radius: 999px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+#progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cA), var(--lda)); z-index: 40; pointer-events: none; border-radius: 0 2px 2px 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.prose { max-width: 68ch; }
+.prose > * + * { margin-top: 0.9em; }
+p { margin: 0; }
+a { color: var(--lda); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--lda); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; line-height: 1.12; }
+h2 { font-size: clamp(1.85rem, 4vw, 2.7rem); }
+h3 { font-size: 1.32rem; margin-top: 2.2em; }
+em.term { font-family: var(--f-display); font-style: italic; font-size: 1.08em; }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.back { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.back:hover { color: var(--ink); background: var(--soft); }
+.brand { font-family: var(--f-display); font-weight: 600; font-size: 1.15rem; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.brand span { color: var(--muted); font-weight: 400; }
+.navlinks { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; }
+.navlinks::-webkit-scrollbar { display: none; }
+.navlinks a { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border-radius: 999px; }
+.navlinks a:hover { color: var(--ink); background: var(--soft); }
+.navlinks a.on { color: var(--ink); background: var(--soft); font-weight: 500; }
+.hero { padding-block: 56px 40px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 48px; align-items: center; }
+.hero-grid > * { min-width: 0; }
+.kicker { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.prereq-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.prereq-bar a { font-family: var(--f-mono); font-size: 0.76rem; text-decoration: none; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.prereq-bar a:hover { border-color: var(--lda); color: var(--ink); }
+.hero h1 { font-size: clamp(2.4rem, 5.8vw, 4.15rem); line-height: 1.02; margin-top: 14px; letter-spacing: -0.02em; }
+.hero .sub { font-family: var(--f-display); font-style: italic; font-size: 1.32rem; color: var(--muted); margin-top: 10px; }
+.hero .lead { margin-top: 20px; font-size: 1.1rem; max-width: 52ch; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 28px; border-top: 1px solid var(--line); }
+.facts div { padding: 12px 14px 0 0; }
+.facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+.facts dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 4px 0 0; font-size: 0.94rem; line-height: 1.4; }
+figure { margin: 0; }
+.plot { position: relative; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plot canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.plot.herofig { aspect-ratio: 1.45 / 1; cursor: pointer; }
+.plot.ar-16x10 { aspect-ratio: 16 / 10; }
+.plot.ar-4x3 { aspect-ratio: 4 / 3; }
+figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; line-height: 1.5; max-width: 72ch; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.seg button.active, .seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 500; }
+section.chap { padding-block: 72px; border-top: 1px solid var(--line); }
+.tag { display: inline-flex; align-items: center; gap: 8px; font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; margin-bottom: 14px; color: var(--muted); }
+.tag::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
+.chap > .wrap > h2 + .prose { margin-top: 18px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.two > * { min-width: 0; }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.three > * { min-width: 0; }
+.eq { margin-top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px 14px; max-width: 780px; }
+.eq .m { overflow-x: auto; overflow-y: hidden; font-size: 1.04rem; }
+.eq .read { font-size: 0.9rem; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq .read b { color: var(--ink); font-weight: 600; }
+.eq-say { font-size: 0.92rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq-say b { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cC); font-weight: 700; margin-right: 6px; }
+.eq-say em { font-family: var(--f-display); font-size: 1.04em; }
+mjx-container[display="true"] { margin: 0.5em 0 !important; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+mjx-container:not([display="true"]) { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+mjx-container { color: var(--ink); }
+.tip { border-bottom: 1.5px dotted color-mix(in srgb, var(--lda) 65%, transparent); cursor: help; position: relative; outline: none; border-radius: 2px; }
+.tip:hover, .tip:focus { background: color-mix(in srgb, var(--lda) 10%, transparent); }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 9px); background: var(--ink); color: var(--bg); padding: 9px 12px; border-radius: 7px; font-size: 0.8rem; font-family: var(--f-mono); line-height: 1.55; font-weight: 400; white-space: pre-line; width: max-content; max-width: min(78vw, 360px); z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.22); pointer-events: none; }
+.ctrl { display: grid; gap: 4px; }
+.ctrl .top { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); gap: 8px; }
+.ctrl .top output { font-family: var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
+.btn { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 13px; border-radius: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 24px; margin-top: 24px; }
+.lab > * { min-width: 0; }
+.panel { display: grid; gap: 18px; align-content: start; }
+.panel > * { min-width: 0; }
+.panel .grp { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.panel .grp > * { min-width: 0; }
+.panel .grp:last-child { border-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; max-width: 100%; }
+table.hand td, table.hand th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-size: 1.12rem; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.stat .k { font-size: 0.74rem; color: var(--muted); letter-spacing: 0.04em; }
+details.how { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 820px; }
+details.how summary { cursor: pointer; padding: 10px 14px 10px 36px; font-weight: 500; font-size: 0.93rem; list-style: none; display: block; position: relative; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how summary::before { content: "+"; font-family: var(--f-mono); color: var(--cC); width: 12px; position: absolute; left: 14px; top: 10px; }
+details.how[open] summary::before { content: "\2212"; }
+details.how > div { padding: 0 16px 14px 36px; font-size: 0.93rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; line-height: 1.6; }
+.code-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; max-width: 860px; flex-wrap: wrap; }
+.code-top span { font-size: 0.82rem; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 14px 0 0; max-width: 860px; max-height: 520px; }
+.refs { font-size: 0.92rem; padding-left: 1.2em; max-width: 820px; }
+.refs li + li { margin-top: 6px; }
+.chap-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 0.9rem; }
+footer.ft { padding-block: 32px 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+footer.ft .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.lx { padding-block: 22px 26px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px; max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.lx a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.88rem; line-height: 1.3; transition: border-color .15s ease, background .15s ease; }
+.lx a:hover, .lx a:focus-visible { border-color: var(--lx); }
+.lx a.on { border-color: var(--lx); background: color-mix(in srgb, var(--lx) 8%, var(--surface)); }
+.lx i { font-style: normal; font-family: var(--f-mono); font-size: 0.7rem; font-weight: 500; color: var(--lx); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--lx) 13%, transparent); }
+@media (max-width: 920px) { .hero-grid, .lab, .three { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  body { font-size: 1rem; }
+  section.chap { padding-block: 52px; }
+  .two, .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts div + div { border-left: 0; padding-left: 0; }
+  .brand span { display: none; }
+  .plot.herofig { aspect-ratio: 1.45 / 1; }
+  table.hand { font-size: 0.8rem; }
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+
+<nav class="topbar" aria-label="Sections">
+  <div class="wrap">
+    <a class="back" href="../" aria-label="Back to all lectures">&larr; Lectures</a>
+    <a class="brand" href="#top">Edge Computer Vision <span>&middot; RepVGG, MobileNet &amp; Zero-Copy ISP</span></a>
+    <div class="navlinks" id="navlinks">
+      <a href="#shufflenet-memory-access-laws">MAC vs Memory Cost</a>
+      <a href="#inverted-residuals-sram-bloat">Inverted Residuals</a>
+      <a href="#repvgg-structural-reparam">RepVGG Re-Param</a>
+      <a href="#hybrid-edge-vision-transformers">Edge ViTs</a>
+      <a href="#nms-free-edge-detection">Edge Detectors &amp; NMS</a>
+      <a href="#edge-segmentation-temporal-flow">Seg &amp; Video Flow</a>
+      <a href="#camera-isp-zero-copy-dma">Zero-Copy ISP Rings</a>
+      <a href="#hardware-aware-nas-latency-luts">Latency-LUT NAS</a>
+      <a href="#project">Vision Lab</a>
+      <a href="#summary">Summary</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker">Part XX &middot; Edge AI, TinyML &amp; Intelligent IoT &middot; Ch. 20.8</div>
+      <h1>Edge Computer Vision</h1>
+      <div class="sub">Memory-Access Laws, Inverted Residuals, RepVGG Structural Re-Parameterisation, Edge ViTs, NMS-Free Detection &amp; DMA-BUF Camera Pipelines</div>
+      <p class="lead">Running a standard ResNet-50 or multi-branch Transformer on a 1080p edge camera feed drains batteries and drops frames despite tiny theoretical FLOP counts. Real-time edge computer vision succeeds only by aligning architecture directly with memory access physics: replacing fragmented multi-branch graphs with RepVGG single-path 3x3 kernels at inference, taming inverted-residual activation spikes inside tight SRAM budgets, dropping O(N^2) CPU post-processing NMS bottlenecks, and binding camera ISP streams zero-copy over DMA rings.</p>
+      <div class="prereq-bar">
+        <a href="../vision-transformers-vit-swin/">Prereq: Vision Transformers (Ch. 13.1)</a>
+        <a href="../modern-object-detection/">Prereq: Modern Object Detection (Ch. 13.2)</a>
+        <a href="../embedded-ai-architectures/">Prereq: Embedded AI Architectures (Ch. 20.1)</a>
+        <a href="../tensorrt-hardware-acceleration/">Prereq: TensorRT &amp; Acceleration (Ch. 20.7)</a>
+      </div>
+      <dl class="facts">
+        <div><dt>RepVGG Fold</dt><dd>Algebraically collapses train-time 3x3 + 1x1 + Identity + BatchNorm paths into ONE single dense 3x3 kernel at deploy time (8.88e-15 NumPy exact parity!)</dd></div>
+        <div><dt>MAC &amp; Memory Law</dt><dd>ShuffleNetV2 proves FLOPs mislead edge timing: Memory Access Cost (MAC_mem) is minimised strictly when C_in = C_out and branching depth = 1</dd></div>
+        <div><dt>Inverted Spike</dt><dd>MobileNetV2 t=6 expansion inflates temporary tensor SRAM footprint 6x inside blocks unless tiled patchwise or split along narrow projection boundaries</dd></div>
+        <div><dt>Zero-Copy ISP</dt><dd>Binding camera CSI/ISP outputs directly to NPU tensors via Linux DMA-BUF skips ~18 MB/frame CPU RGB conversion &amp; cache flushes cleanly</dd></div>
+      </dl>
+    </div>
+    <div>
+      <figure>
+        <div class="plot herofig"><canvas id="hero-cv" aria-label="Edge Computer Vision architectural diagram contrasting multi-branch training vs RepVGG single-path 3x3 deployment, inverted residual memory spikes, and direct camera DMA rings"></canvas></div>
+        <figcaption id="hero-cap">From Camera Lens to Sub-Millisecond Detections: re-parameterising rich multi-branch training graphs into memory-coalesced single paths while eliminating CPU frame copies.</figcaption>
+      </figure>
+      <div class="btns" style="margin-top:12px;align-items:center;justify-content:space-between">
+        <div class="seg" role="group" aria-label="Edge vision focus">
+          <button type="button" class="s active" data-hm="rep">RepVGG Folding</button>
+          <button type="button" class="s" data-hm="inv">Inverted Memory</button>
+          <button type="button" class="s" data-hm="isp">Zero-Copy ISP Ring</button>
+        </div>
+        <button class="btn" id="hero-step" type="button">Cycle Vision Focus &rarr;</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- SECTION 1 -->
+<section class="chap" id="shufflenet-memory-access-laws">
+  <div class="wrap">
+    <div class="tag">Section 01 &middot; Why FLOPs Fail To Predict Edge Camera Frame Rate</div>
+    <h2>FLOPs vs memory access cost (<code>MAC<sub>mem</sub></code>) &amp; <code>ShuffleNetV2</code> laws</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Computer vision benchmarks routinely rank edge backbones strictly by total multiply-accumulate operations (<code>FLOPs / MACs</code>), leading researchers to shrink parameter counts with grouped convolutions, wide parallel Inception splits, and tiny elementwise projections. Yet deploying two backbones possessing identical <code>300 MFLOPs</code> budgets onto an ARM Cortex CPU or embedded mobile GPU often exposes a jarring <code>2.4x</code> real-world frame-rate gap! As Ma et al. (2018) proved in their foundational <span class="tip" tabindex="0" data-tip="Memory Access Cost (MAC_mem) sums total input, output, and weight tensor bytes streamed over cache/DRAM boundaries, governing latency whenever kernels fall under the Roofline ridge."><strong>ShuffleNetV2 Hardware Latency Study</strong></span> and we derived physically in <a href="../embedded-ai-architectures/">Ch. 20.1</a>, FLOPs ignore off-chip DRAM memory traffic, GPU thread-launch synchronization overhead, and cache associativity misses.</p>
+      <p>Formalizing this bottleneck through four empirical and algebraic guidelines (<code>G1–G4</code>) reveals exact structural optimalities: first (<strong>G1</strong>), keeping input and output channels equal (\(C_1 = C_2\)) minimizes total 1x1 pointwise memory traffic \(\mathrm{MAC}_{\mathrm{mem}} = h w (C_1 + C_2) + C_1 C_2\) under a fixed arithmetic budget \(B = h w C_1 C_2\), proven cleanly via the AM-GM inequality \(\mathrm{MAC}_{\mathrm{mem}} \ge 2\sqrt{h w B} + B / (h w)\)! Second (<strong>G2</strong>), aggressively splitting channels into \(g\) separate <span class="tip" tabindex="0" data-tip="Group Convolutions divide input channels into g disjoint subsets, shrinking FLOPs by g while inflating relative weight-to-feature memory traffic proportionally when feature maps stay large."><strong>Group Convolutions</strong></span> slashes FLOPs by \(g\) while simultaneously multiplying memory traffic for fixed FLOP count by \(\propto \sqrt{g}\)—rapidly dragging networks below the accelerator ridge point!</p>
+      <p>Third (<strong>G3</strong>), wide multi-branch network fragmentation (like <code>NASNet</code> or <code>Inception</code> with 4 parallel sub-paths) destroys parallel hardware occupancy because small per-branch kernels cannot saturate wide SIMD/Tensor Core warps while forcing frequent cache barrier waits. Fourth (<strong>G4</strong>), seemingly &ldquo;zero-FLOP&rdquo; elementwise operations—ReLU, Tensor Add, Scale, Concatenation, and channel shuffles—actually burn substantial DRAM bandwidth (<code>18%–35%</code> of total frame latency in MobileNetV1/V2!), reinforcing why compiler vertical fusion (<a href="../tensorrt-hardware-acceleration/">Ch. 20.7</a>) must accompany architectural efficiency.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{MAC}_{\mathrm{mem}}^{\mathrm{1\times 1}} = hw(C_1 + C_2) + C_1 C_2 \;\ge\; 2\sqrt{hw\,B} + \frac{B}{hw} \quad (\text{Equality iff } C_1 = C_2)\]</div>
+        <div class="read"><b>ShuffleNetV2 G1 AM-GM Memory Lower Bound (Ma et al., 2018):</b> proves strictly that balanced channel widths \(C_1 = C_2\) minimize memory bytes transferred per pointwise FLOP \(B = hw C_1 C_2\).</div>
+        <div class="eq-say"><b>Avoid Extreme \(4\times\)–\(8\times\) Channel Squeezes Right Before Wide Pointwise Heads!</b> <em>Keeping channel ratios symmetric near \(1:1\) maximizes arithmetic intensity cleanly along the Roofline slope!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{MAC}_{\mathrm{mem}}^{\mathrm{grp}}(g) = hw(C_1 + C_2) + \frac{C_1 C_2}{g} \;\ge\; hw\sqrt{\frac{4\,g\,B}{hw}} \;\propto\; \sqrt{g}\]</div>
+        <div class="read"><b>Group Convolution G2 Memory Expansion Penalty:</b> holding total compute constant \(B = hw C_1 C_2 / g\), raising group count \(g\) inflates channel widths \(\propto \sqrt{g}\) and worsens memory traffic!</div>
+        <div class="eq-say"><b>Use Depthwise Separable Convolutions Primarily Where Compute Strictly Dominates!</b> <em>Splitting ordinary <code>3x3</code> convs into 16 arbitrary channel groups hurts mobile latency dramatically!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[T_{\mathrm{layer}} = \max\!\left(\frac{\mathrm{FLOPs}}{P_{\mathrm{peak}}},\;\; \frac{\mathrm{MAC}_{\mathrm{mem}} \cdot b_{\mathrm{dtype}}}{B_{\mathrm{DRAM}}}\right) + \tau_{\mathrm{frag}}(N_{\mathrm{branches}}) + T_{\mathrm{elem}}\]</div>
+      <div class="read"><b>Composite Real-Time Edge Layer Latency Decomposition:</b> incorporates arithmetic ceiling, memory traffic ceiling, branch-fragmentation kernel launch stalls, and un-fused elementwise DRAM passes.</div>
+      <div class="eq-say"><b>Depthwise <code>3x3</code> Conv Has Tiny Operational Intensity (\(I \approx 4.5\;\text{ops/B}\))!</b> <em>On edge GPUs with ridge \(I^* &gt; 200\), pure depthwise stages stall entirely on DRAM pins unless fused cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why <code>GhostNet</code> Generates Cheap Intrinsic Features Via Linear Phase Transformations</summary>
+      <div>
+        <p>Inspecting feature maps inside trained ResNet-50 stages reveals heavy redundancy: dozens of channels represent nearly identical shifted or edge-filtered copies of shared intrinsic patterns! GhostNet (Han et al., 2020) reduces expensive \(1\times 1\) dense convolutions by half cleanly: it generates \(m\) primary intrinsic channels via tight pointwise filters, then applies ultra-cheap depthwise linear transformations (<code>3x3</code> or <code>5x5</code> per-channel cheap ops) to synthesize redundant ghost maps—lowering both parameter storage and DRAM read pressure when combined cleanly with compiler fusion.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Practical Pitfall: Measuring PyTorch GPU Time Without <code>cuda.synchronize()</code></summary>
+      <div>
+        <p>Developers benchmarking vision backbones on Jetson or desktop GPUs frequently measure artificially fast <code>0.4 ms</code> PyTorch execution times purely because CUDA kernel calls return asynchronously to the CPU Python loop before computation even starts! Wrapping timings without <code>torch.cuda.synchronize()</code> measures CPU queue insertion latency rather than hardware silicon completion—always insert GPU event markers and warm up 50 frames cleanly before reading percentiles.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv1" aria-label="Memory Access Cost vs channel ratio C_out/C_in plotting the clean convex minimum at symmetric 1:1 ratio"></canvas></div><figcaption>G1 Memory Symmetry Curve: balanced C_in=C_out sits cleanly at the minimum transfer valley.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv2" aria-label="Real edge runtime ms comparing FLOP-equivalent backbones with different group counts g and branch splits"></canvas></div><figcaption>Same FLOPs, Vastly Different Latency: high grouping &amp; fragmentation stall memory buses.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s1-rat">Channel Ratio C_out / C_in</label><output id="s1-rat-o"></output></div><input type="range" id="s1-rat" min="0.25" max="4.0" step="0.25" value="1.0"></div>
+        <div class="ctrl"><div class="top"><label for="s1-g">Conv Groups g</label><output id="s1-g-o"></output></div><input type="range" id="s1-g" min="1" max="16" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s1-br">Parallel Branches</label><output id="s1-br-o"></output></div><input type="range" id="s1-br" min="1" max="6" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s1-k1"></div><div class="k">MAC_mem Penalty</div></div>
+          <div class="stat"><div class="v" id="s1-k2"></div><div class="k">Branch Overhead</div></div>
+          <div class="stat"><div class="v" id="s1-k3"></div><div class="k">Eff Intensity</div></div>
+          <div class="stat"><div class="v" id="s1-k4"></div><div class="k">Est Layer ms</div></div>
+        </div>
+        <p class="note" id="s1-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>Empirical Divergence Between Analytical FLOPs And Edge Silicon Frame Time:</strong> Auditing real vision architectures across ARM Cortex, mobile DSP, and embedded GPU compilers underscores ShuffleNetV2 guidelines <code>G1&ndash;G4</code> decisively. Splitting ordinary spatial convolutions across extreme channel groups shrinks arithmetic multiply counts nicely in tables while expanding weight-to-activation bandwidth pressure proportionally to square root of group count, pinning memory-bound engines below their hardware ridge threshold. Balancing input-output channel symmetry strictly at <code>1:1</code> ratios and suppressing unnecessary fragment branches preserves contiguous SIMD burst transactions across caches cleanly without expanding model parameters.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 2 -->
+<section class="chap" id="inverted-residuals-sram-bloat">
+  <div class="wrap">
+    <div class="tag">Section 02 &middot; MobileNetV2/V3 Bottlenecks, Activation Memory Peaks &amp; Hard-Swish</div>
+    <h2>Inverted residuals, <code>t=6</code> SRAM activation spikes &amp; <code>Hard-Swish</code></h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Following <a href="../tinyml/">TinyML Depthwise-Separable Convolutions (Ch. 20.3)</a>, classic ResNet bottlenecks narrow channels down prior to <code>3x3</code> computation (<code>wide -> narrow -> wide</code>) keeping intermediate maps slim cleanly, whereas MobileNetV2 (Sandler et al., 2018) reversed this geometry into an <span class="tip" tabindex="0" data-tip="An Inverted Residual Block (MBConv) uses narrow linear bottleneck skips (c channels) at both ends while expanding channels up by t=6 inside the intermediate depthwise 3x3 layer."><strong>Inverted Residual Block (MBConv)</strong></span>: skinny low-dimensional manifold representations (<code>C</code> channels) connect across linear residual shortcuts without ReLU truncation, while a \(1\times 1\) expansion convolution inflates tensor width steeply by factor \(t \in \{4, 6\}\) purely so rich expressive depthwise \(3\times 3\) filters operate over high-dimensional spaces!</p>
+      <p>Inspect the sharp SRAM memory hazard created immediately by inverted expansion: at an early \(112 \times 112\) spatial stage with \(C_{\mathrm{in}} = 24\) channels (<code>301 KB</code> per tensor in INT8), expanding by \(t = 6\) inflates the intermediate tensor up to \(112 \times 112 \times 144 = \mathbf{1.81\;\mathrm{MB}}\)! On bare-metal MCUs (<code>Ch. 20.3</code>) or cache-limited NPUs with only <code>512 KB–1 MB</code> on-chip SRAM, materialising one expanded intermediate activation tensor triggers immediate DRAM spill—burning <code>128x</code> higher Horowitz energy per access (<a href="../embedded-ai-architectures/">Ch. 20.1</a>) cleanly! How did Sandler et al. mitigate this peak mathematically even before patchwise compiler tiling (<code>MCUNetV2</code>)? Because depthwise convolution applies strictly <em>independent</em> <code>3x3</code> spatial kernels per channel without mixing channels horizontally, dividing the expanded \(t C\) channels into small spatial/channel blocks computes partial sums directly into the skinny \(C\)-channel projection without ever holding the entire \(t C\) volume simultaneously in memory!</p>
+      <p>In parallel, MobileNetV3 replaced transcendental <code>Swish(x) = x * sigmoid(x)</code> nonlinearities (which stall fixed-point hardware lacking floating exponential units) with piecewise-linear <span class="tip" tabindex="0" data-tip="Hard-Swish approximates smooth Swish x * sigma(x) via ReLU6(x+3)/6, executing strictly with bit shifts, adds, and integer saturation clamps on microcontrollers and edge DSPs."><strong>Hard-Swish</strong></span> (<code>x * ReLU6(x + 3) / 6</code>) and removed expensive top-layer residual filters cleanly—saving ~15–20% edge CPU inference latency with zero accuracy degradation across ImageNet/COCO vision suites.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[M_{\mathrm{peak}}^{\mathrm{MBConv}}(H,W,C,t) = \underbrace{2 H W (t C) \cdot b}_{\text{Naive Expansion + DW}} \;\;\xrightarrow{\text{Channel/Patch Split}}\;\; H W C b + H_{\mathrm{tile}} W (t C) b\]</div>
+        <div class="read"><b>Inverted Residual Peak SRAM Footprint Law:</b> naively materialising full \(t\times\) expanded feature maps inflates memory \(6\times\), whereas linear spatial slicing eliminates DRAM spill.</div>
+        <div class="eq-say"><b>Linear Bottlenecks Avoid ReLU Manifold Collapse!</b> <em>Applying ReLU inside thin \(C\)-channel outputs destroys low-dimensional negative coordinates cleanly—never append ReLU after the compression \(1\times 1\) projection!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{h\text{-}swish}(x) = x \cdot \frac{\mathrm{ReLU6}(x + 3)}{6}, \qquad \mathrm{h\text{-}sigmoid}(x) = \frac{\mathrm{ReLU6}(x + 3)}{6}\]</div>
+        <div class="read"><b>MobileNetV3 Piecewise-Linear Hard Activations (Howard et al., 2019):</b> replaces expensive \(\exp(-x)\) exponentials cleanly with linear clamped ramps easily represented in fixed-point Q-format arithmetic.</div>
+        <div class="eq-say"><b>Check Hard-Swish Scaling Inside INT8 Quantised Ranges!</b> <em>Notice dividing by \(6\) produces non-power-of-two scales unless absorbed cleanly into subsequent dyadic convolutional requantisation multipliers (<a href="../hardware-aware-quantisation/">Ch. 20.5</a>)!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{FLOPs}_{\mathrm{MBConv}} = H W C_{\mathrm{in}}(t C_{\mathrm{in}}) + H W (k^2 t C_{\mathrm{in}}) + H W (t C_{\mathrm{in}}) C_{\mathrm{out}}\]</div>
+      <div class="read"><b>Three-Stage MBConv Compute Cost:</b> clearly shows expansion &amp; projection \(1\times 1\) GEMMs consume over <code>85%–92%</code> of total block MACs while the depthwise \(k\times k\) filter drives peak activation memory!</div>
+      <div class="eq-say"><b>Squeeze-and-Excitation (<code>SE</code>) Global Pooling Hurts Cache Continuity!</b> <em>Placing global <code>SE</code> pooling mid-block blocks patch-by-patch streaming cleanly because the full spatial map must finish before channel scaling runs!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Fused-MBConv (<code>EfficientNetV2</code>): Replacing Early Stage Depthwise Convs With Dense 3x3</summary>
+      <div>
+        <p>Observe a striking hardware asymmetry inside EfficientNet and MobileNetV2: on Tensor Core NPUs or modern mobile GPUs, early <code>112x112</code> shallow-channel depthwise convolutions saturate under 10% of peak hardware MAC utilization due to minuscule \(I = 4.5\;\mathrm{ops/B}\) operational intensity! EfficientNetV2 swaps early stages 1–3 cleanly into dense <code>Fused-MBConv</code> blocks (merging the <code>1x1 expand</code> + <code>3x3 depthwise</code> directly into one regular <code>3x3</code> convolution)—jumping NPU utilization from 10% to 75% and cutting wall latency dramatically despite slightly higher nominal FLOP count!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>ReLU6 vs Unbounded SiLU Clipping Behavior Under Early Post-Training INT8 Quantisation</summary>
+      <div>
+        <p>In MobileNetV1/V2, capping activations explicitly via <code>ReLU6</code> (<code>min(max(0, x), 6)</code>) unintentionally served a massive deployment gift: by guaranteeing features never exceed <code>6.0</code>, symmetric INT8 calibration never encountered sudden 80.0 extreme outlier spikes! Modern <code>SiLU</code> / <code>GELU</code> backbones yield slightly higher FP32 accuracy yet demand careful KL Entropy calibration (<a href="../tensorrt-hardware-acceleration/">Ch. 20.7</a>) or per-channel range clipping to match ReLU6 quantization stability cleanly.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv1" aria-label="Activation tensor memory KB across network stages comparing classic ResNet bottleneck vs t=6 Inverted Residual spike vs patch-tiled execution"></canvas></div><figcaption>Activation Memory Spike: t=6 expansion causes dramatic early SRAM peaks unless fused/tiled.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv2" aria-label="Smooth Swish curve vs piecewise-linear Hard-Swish overlay showing near-zero discrepancy without exponentials"></canvas></div><figcaption>Swish vs Hard-Swish: zero exp() arithmetic matches smooth curvature cleanly at INT8 precision.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s2-t">Expansion Ratio t</label><output id="s2-t-o"></output></div><input type="range" id="s2-t" min="1" max="8" step="1" value="6"></div>
+        <div class="ctrl"><div class="top"><label for="s2-hw">Stage Spatial H=W</label><output id="s2-hw-o"></output></div><input type="range" id="s2-hw" min="28" max="224" step="28" value="112"></div>
+        <div class="ctrl"><div class="top"><label for="s2-tile">Spatial Patch Stripes P</label><output id="s2-tile-o"></output></div><input type="range" id="s2-tile" min="1" max="8" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s2-k1"></div><div class="k">Expanded Ch</div></div>
+          <div class="stat"><div class="v" id="s2-k2"></div><div class="k">Peak SRAM KB</div></div>
+          <div class="stat"><div class="v" id="s2-k3"></div><div class="k">Pointwise % MAC</div></div>
+          <div class="stat"><div class="v" id="s2-k4"></div><div class="k">DRAM Spill Risk</div></div>
+        </div>
+        <p class="note" id="s2-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>Activation Tile Lifetimes &amp; Pointwise-Depthwise Memory Scheduling:</strong> Profiling real inference SRAM peaks inside mobile <span class="tip" tabindex="0" data-tip="Inverted Bottleneck Scheduling splits large early t=6 activation maps into overlapping horizontal tiles so external DRAM never sees peak intermediate expansion buffers cleanly."><strong>MBConv</strong></span> stages clarifies why compiler pass fusion matters just as much as neural architecture search. Without cross-layer tiling, expanding 24 channels upward by <code>t=6</code> across high-resolution stems generates temporary tensors exceeding 1.8 MB before immediate contraction back down to slim skip projections. Splitting depthwise passes along channel subsets or horizontal tile bands keeps working sets strictly within shared SRAM scratchpads, pairing cleanly with quantized <span class="tip" tabindex="0" data-tip="Scale-Merged Hard-Swish absorbs constant 1/6 divisor scaling directly into downstream integer fixed-point multipliers without extra floating division ops."><strong>Hard-Swish</strong></span> multipliers and fused <code>Fused-MBConv</code> dense early blocks across embedded NPUs.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3 -->
+<section class="chap" id="repvgg-structural-reparam">
+  <div class="wrap">
+    <div class="tag">Section 03 &middot; Algebraic Structural Re-Parameterisation (Train Multi-Branch, Deploy Plain 3x3)</div>
+    <h2><code>RepVGG</code> &amp; <code>MobileOne</code>: algebraic multi-branch folding</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Can an edge network capture the rich gradient-flow optimization and multi-scale accuracy of wide residual architectures during training while executing at deployment strictly as a clean, fast, single-path VGG stack of plain \(3\times 3\) + ReLU convolutions (<code>depth = 1</code> branch, zero skip caches!)? Ding et al. (CVPR 2021) solved this apparent paradox mathematically via <span class="tip" tabindex="0" data-tip="Structural Re-Parameterisation uses linear additivity of convolution and folded BatchNorm to merge multiple parallel training branches (3x3 + 1x1 + Identity) into a single mathematically identical 3x3 deploy kernel."><strong>RepVGG Structural Re-Parameterisation</strong></span>—later extended cleanly onto sub-millisecond mobile blocks inside Apple&rsquo;s <code>MobileOne</code> and <code>FastViT</code>!</p>
+      <p>Why do multi-branch networks (<code>ResNet, Inception, DenseNet</code>) waste runtime memory bandwidth on edge hardware? Holding residual skip tensors live across long convolutional chains doubles peak SRAM retention (<code>forcing off-chip DRAM spills</code>) while dispatching separate elementwise <code>Add</code> passes degrades operational intensity cleanly (<code>Rule G3</code>!). Instead, RepVGG trains every stage with three parallel branches added together (<code>Y = BN(Conv3x3(X)) + BN(Conv1x1(X)) + BN(X)</code>): the \(3\times 3\) kernel captures spatial context, the \(1\times 1\) kernel stabilizes pointwise combinations, and the BatchNorm-normalized Identity path guarantees unimpeded ResNet gradient flow across deep layers without any vanishing gradient traps.</p>
+      <p>Once training finishes, <strong>linearity of convolution</strong> performs an exact zero-loss algebraic collapse before the model ever reaches the <a href="../onnx-model-portability/">ONNX exporter (Ch. 20.6)</a>: first, fold every branch&rsquo;s frozen BatchNorm scale &amp; shift cleanly into its respective kernel &amp; bias vector; second, embed the \(1\times 1\) kernel cleanly inside the center cell <code>(1,1)</code> of a zero-padded \(3\times 3\) matrix; third, embed the Identity mapping (<code>when Cin == Cout</code>) directly as an identity diagonal matrix inside the <code>(1,1)</code> spatial center of a third \(3\times 3\) tensor; fourth, add all three aligned \(3\times 3\) weights and three biases element-by-element! In our standalone Python proof verified earlier across random tensors, evaluating the single fused <code>3x3</code> convolution yields an output matching the three-branch training block within exact machine epsilon &#42;&#42;\(8.88 \times 10^{-15}\)&#42;&#42; while deleting 100% of residual skip RAM allocations cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[Y_{\mathrm{train}} = \mathrm{BN}_3(W_3 * X) + \mathrm{BN}_1(W_1 * X) + \mathrm{BN}_{\mathrm{id}}(X) \;\equiv\; W_{\mathrm{deploy}}^{(3\times 3)} * X + b_{\mathrm{deploy}}\]</div>
+        <div class="read"><b>RepVGG Algebraic Branch Equivalence (Ding et al., 2021):</b> exact identity holding across all inputs \(X\) at inference once frozen BatchNorm affine terms fold prior to kernel summation.</div>
+        <div class="eq-say"><b>Machine-Precision Parity Proof:</b> <em>Evaluating the single fused <code>3x3</code> kernel in NumPy matches the live 3-branch training graph down to <code>MaxErr = 8.88e-15</code> cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[W_{\mathrm{deploy}} = \mathrm{Fold}_{\mathrm{BN}}(W_3) + \mathrm{Pad}_{3\times 3}\!\big(\mathrm{Fold}_{\mathrm{BN}}(W_1)\big) + \mathrm{Pad}_{3\times 3}\!\big(\mathrm{Fold}_{\mathrm{BN}}(I_{C\times C})\big)\]</div>
+        <div class="read"><b>Zero-Padded Center Kernel Summation Law:</b> translates every parallel path into aligned \(C_{\mathrm{out}}\times C_{\mathrm{in}}\times 3\times 3\) tensors summed once offline prior to deployment.</div>
+        <div class="eq-say"><b>Winograd F(2,3) &amp; Tensor Core Saturation Explode On Plain <code>3x3</code> Stacks!</b> <em>NVIDIA GPUs achieve up to <code>3x</code> higher actual utilization on contiguous <code>3x3 + ReLU</code> stacks than fragmented multi-branch models!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathcal{L}_{\mathrm{INT8}}^{\mathrm{RepVGG}} \;\gg\; \mathcal{L}_{\mathrm{INT8}}^{\mathrm{ResNet}} \;\text{unless QAT / RepOpt!}\qquad \Big(W_{\mathrm{sum}} \implies \text{wide per-channel outlier tails}\Big)\]</div>
+      <div class="read"><b>Post-Training Quantisation Hazard Of Re-Parameterised Kernels (Chu et al., QARepVGG):</b> summing three unconstrained branches often produces wide bimodal weight variances per channel, harming naive PTQ INT8 accuracy unless regularized via QARepVGG or QAT!</div>
+      <div class="eq-say"><b>Never Naively PTQ-INT8 Standard RepVGG Without Scale Checking!</b> <em>Adding Identity spike weight \(\gamma_{\mathrm{id}} / \sigma_{\mathrm{id}}\) into the center pixel <code>(1,1)</code> spikes variance across that coordinate unless normalized cleanly (<code>QARepVGG</code>)!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>How <code>MobileOne</code> Extends Structural Folding Onto Ultra-Low-Latency Depthwise Blocks</summary>
+      <div>
+        <p>While plain dense <code>3x3</code> RepVGG excels on server GPUs and Jetson Tensor Cores (<code>where dense 3x3 arithmetic runs super fast</code>), mobile phone NPUs and tiny drones benefit even more from depthwise separation! Apple&rsquo;s <code>MobileOne</code> (<code>Vasu et al., CVPR 2023</code>) applies over-parameterised training branches (<code>k</code> parallel <code>3x3 depthwise</code> + <code>1x1</code> + Identity) individually to BOTH the depthwise and pointwise blocks during training, then folds every single branch algebraically down into plain sequential linear MobileNet blocks delivering <code>&lt; 1 ms</code> iPhone classification latency cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Fixing <code>RepVGG</code> INT8 Collapse With <code>QARepVGG</code> Weight Variance Regularisation</summary>
+      <div>
+        <p>Inspect why naive INT8 post-training quantisation drops RepVGG-A0 accuracy sharply: when BatchNorm runs independently over the Identity branch (<code>variance small</code>), dividing \(\gamma_{\mathrm{id}} / \sqrt{\sigma_{\mathrm{id}}^2 + \epsilon}\) produces huge spikes strictly on center diagonal entries \(W_{\mathrm{deploy}}[c,c,1,1]\), stretching symmetric INT8 quantization steps wide over all remaining weights in channel \(c\)! Removing BatchNorm from the identity skip branch or replacing post-BN branches via clean Scale-Normalized <code>RepOpt / QARepVGG</code> recovers full INT8 accuracy effortlessly cleanly.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv1" aria-label="Inference branch graph comparison: 3 parallel multi-branch allocations + Add vs single planar 3x3 RepVGG deploy pipeline"></canvas></div><figcaption>Train vs Deploy Structural Folding: 3 parallel branches + 2 adds collapse cleanly into 1 tensor write.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv2" aria-label="Weight magnitude histogram along center pixel (1,1) vs outer 8 neighbors illustrating INT8 outlier spread unless QARepVGG calibrated"></canvas></div><figcaption>Center-Pixel Identity Spike vs QARepVGG: controlling BN identity ratio prevents INT8 clipping loss.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s3-k">Training Branches (1=Plain, 3=Full Rep)</label><output id="s3-k-o"></output></div><input type="range" id="s3-k" min="1" max="3" step="1" value="3"></div>
+        <div class="ctrl"><div class="top"><label for="s3-dep">Deploy Mode (0=Train Graph, 1=Folded)</label><output id="s3-dep-o"></output></div><input type="range" id="s3-dep" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s3-sig">Identity BN Scale Ratio</label><output id="s3-sig-o"></output></div><input type="range" id="s3-sig" min="1" max="12" step="1" value="3"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s3-k1"></div><div class="k">Parity Error</div></div>
+          <div class="stat"><div class="v" id="s3-k2"></div><div class="k">Live Tensors</div></div>
+          <div class="stat"><div class="v" id="s3-k3"></div><div class="k">Peak SRAM Saving</div></div>
+          <div class="stat"><div class="v" id="s3-k4"></div><div class="k">Edge NPU Gain</div></div>
+        </div>
+        <p class="note" id="s3-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>Avoiding Quantisation Collapse Across Structural Re-Parameterised Deploy Models:</strong> Deploying folded RepVGG and MobileOne networks demands strict vigilance over post-training quantization scale distributions once multi-branch paths add algebraically. When BatchNorm parameters shrink identity residual variances aggressively prior to summation, diagonal center weights develop sharp outlier magnitudes relative to neighboring spatial coordinates—forcing symmetric per-channel <code>INT8</code> steps coarse over minor edges. Applying <code>QARepVGG</code> batch-norm regularization or conducting lightweight quantization-aware recovery epochs prior to freezing folded weights retains crisp deploy speed cleanly without integer drift.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 4 -->
+<section class="chap" id="hybrid-edge-vision-transformers">
+  <div class="wrap">
+    <div class="tag">Section 04 &middot; Scaling Vision Transformers Down Into Mobile Budgets</div>
+    <h2>Hybrid edge ViTs: <code>MobileViT</code>, <code>FastViT</code> &amp; linear token mixers</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Standard <a href="../vision-transformers-vit-swin/">Vision Transformers (ViT Ch. 13.1)</a> unlock exceptional global receptive fields compared against local \(3\times 3\) convolutions, yet two severe systems bottlenecks block vanilla ViT deployment directly onto edge camera frames: first, pure global self-attention incurs \(O(N^2 d)\) compute and \(O(N^2)\) intermediate memory where patch token count \(N = (H/P)(W/P)\) quadruples every time image resolution doubles (<code>e.g. 1024+ tokens at 512px!</code>); second, heavy Multi-Head Attention <code>Softmax</code> reductions and <code>Transpose/Reshape</code> tensor permutations introduce high memory-access fragmentation cleanly stalling lightweight mobile DSP/NPU cores!</p>
+      <p>Modern edge vision transformers resolve both barriers through two distinct design motifs: first, <strong>Hybrid Convolutional-Transformer Pyramids</strong> (<code>MobileViT</code>, <code>MobileViTv2</code>, <code>EfficientFormer</code>, <code>FastViT</code>) delegate high-resolution \(H/2, H/4, H/8\) shallow feature extraction strictly to cheap fused <code>3x3</code> or inverted-residual CNN blocks where global spatial attention adds negligible benefit while costing massive \(N^2\) FLOPs, activating Transformer attention strictly across coarse deep \(H/16\) and \(H/32\) stages (<code>64–256 tokens</code>) where latency stays sub-millisecond!</p>
+      <p>Second, replacing quadratic token interaction via <span class="tip" tabindex="0" data-tip="Linear-Complexity Token Mixers (such as MobileViTv2 Separable Attention or FastViT RepMixer) aggregate context through one global context vector or re-parameterisable depthwise mixing in O(N) time without O(N^2) attention matrices."><strong>O(N) Linear / Re-Parameterisable Token Mixers</strong></span> avoids computing the pairwise \(N \times N\) dot-product matrix altogether! Apple&rsquo;s <code>FastViT</code> uses a re-parameterised <strong>RepMixer</strong> (<code>large depthwise 7x7 conv + BatchNorm folded to single linear op</code>) across intermediate resolutions while reserving true Multi-Head Self-Attention solely for final global reasoning blocks—executing high-accuracy <code>ImageNet-1K</code> classification cleanly under <code>0.8 ms</code> on mobile Silicon!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Attn}_{\mathrm{MHSA}}(Q,K,V) = O(N^2 d) \;\;\longrightarrow\;\; \mathrm{Attn}_{\mathrm{Sep}}(Q,K,V) = \Big(\sum_{i=1}^{N} \alpha_i K_i\Big) \odot \mathrm{ReLU}(V) = O(N d)\]</div>
+        <div class="read"><b>MobileViTv2 Separable Linear Attention Complexity Collapse:</b> computes one scalar context weight \(\alpha_i = \mathrm{softmax}(Q_i W_I)\) across tokens in linear \(O(N)\) memory instead of pairwise \(N\times N\) matrices!</div>
+        <div class="eq-say"><b>Eliminating Pairwise Attention Unlocks \(4\times\) Higher Resolution On Edge NPUs!</b> <em>High-resolution <code>768x768</code> defect cameras no longer stall on exponential quadratic attention matrices cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{RepMixer}(X) = X + \mathrm{DWConv}_{7\times 7}\!\big(\mathrm{BN}(X)\big) \;\xrightarrow{\text{Deploy Fold}}\; W_{\mathrm{mix}}^{(7\times 7)} * X\]</div>
+        <div class="read"><b>FastViT Re-Parameterisable Token Mixer:</b> avoids layer-norm scalar variance passes and tensor transpositions completely during inference by folding skip-connections cleanly into spatial convolutions!</div>
+        <div class="eq-say"><b><code>LayerNorm</code> &amp; <code>Reshape</code> Operations Frequently Cost More Than Convs On NPUs!</b> <em>Swapping Transformer LayerNorm for folded BatchNorm cuts edge NPU overhead dramatically cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[N_{\mathrm{tokens}}(s) = \frac{H W}{s^2}, \qquad \frac{\mathrm{FLOPs}_{\mathrm{MHSA}}(s=8)}{\mathrm{FLOPs}_{\mathrm{MHSA}}(s=32)} = \left(\frac{32^2}{8^2}\right)^2 = \mathbf{256\times}\]</div>
+      <div class="read"><b>Pyramid Downsampling Stride Power Law:</b> pushing dense attention stages down from stride \(8\) to stride \(32\) collapses quadratic attention compute cleanly by 256-fold!</div>
+      <div class="eq-say"><b>Keep Full Self-Attention Strictly At Stride 16 And Stride 32!</b> <em>Shallow spatial details belong strictly to high-efficiency <code>Conv</code> stems and local depthwise mixers!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Standard ViT <code>Softmax</code> &amp; <code>LayerNorm</code> Cause Precision Drops Under INT8 Quantisation</summary>
+      <div>
+        <p>Convolutional backbones quantise easily with symmetric INT8 scales, yet ViTs suffer sharply under naive PTQ because <code>LayerNorm</code> divides tiny vector sums by dynamically varying token variance (<code>spanning magnitudes across patches</code>) while exponential <code>Softmax</code> saturates upper logits exponentially! Mixed-precision deployment keeping LayerNorm &amp; Softmax inside FP16 while executing linear <code>QKV/MLP</code> GEMMs on INT8 Tensor Cores preserves ~99.5% FP32 accuracy cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Overlapping Convolution Stems Preserve Shift Equivariance Over Patchify Linear Splits</summary>
+      <div>
+        <p>Vanilla ViT chops input frames with non-overlapping <code>16x16</code> stride-16 linear slices, rendering the network brittle against 1-pixel camera vibrations or tiny bounding-box shifts! Inserting 3–4 strided overlapping <code>3x3</code> convolutional stem layers prior to Transformer blocks restores translational smoothness, lowers optimization jitter on smaller edge datasets, and cuts early token dimensions smoothly before attention begins.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv1" aria-label="Latency scaling ms vs image input size H across pure ViT quadratic curve vs hybrid FastViT/MobileViTv2 linear curve"></canvas></div><figcaption>Resolution Scaling Cliff: pure MHSA explodes quadratically above 384px while Hybrid ViTs stay real-time.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv2" aria-label="Runtime distribution separating Conv math, Attention GEMM, Softmax/LayerNorm overhead, and tensor Reshape memory traffic"></canvas></div><figcaption>Edge Transformer Latency Split: Softmax/LayerNorm &amp; Transpose dominate unless eliminated cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s4-res">Input Resolution H=W</label><output id="s4-res-o"></output></div><input type="range" id="s4-res" min="224" max="768" step="64" value="384"></div>
+        <div class="ctrl"><div class="top"><label for="s4-str">Attn Entry Stride</label><output id="s4-str-o"></output></div><input type="range" id="s4-str" min="8" max="32" step="8" value="16"></div>
+        <div class="ctrl"><div class="top"><label for="s4-typ">Mixer (0:Full MHSA, 1:Linear SepAttn)</label><output id="s4-typ-o"></output></div><input type="range" id="s4-typ" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s4-k1"></div><div class="k">Active Tokens N</div></div>
+          <div class="stat"><div class="v" id="s4-k2"></div><div class="k">Attn Matrix Size</div></div>
+          <div class="stat"><div class="v" id="s4-k3"></div><div class="k">Norm/Reshape %</div></div>
+          <div class="stat"><div class="v" id="s4-k4"></div><div class="k">Hybrid Frame ms</div></div>
+        </div>
+        <p class="note" id="s4-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>Token Mixer Arithmetic Intensity &amp; Stride Pyramid Calibration:</strong> Modern hybrid backbones balance global context smoothly against edge DRAM constraints by confining quadratic <span class="tip" tabindex="0" data-tip="Windowed or Coarse-Stage Self-Attention restricts quadratic N^2 interactions exclusively to coarse spatial strides (>= 16) where active patch counts stay tiny cleanly."><strong>Coarse-Stage Self-Attention</strong></span> strictly down onto deep 1/16 and 1/32 stages while shallow high-resolution stages run contiguous fused convolutions or linear <span class="tip" tabindex="0" data-tip="RepMixer folds large-kernel depthwise spatial mixing and normalization into single deployable linear convolutions cleanly with zero LayerNorm runtime overhead."><strong>RepMixer</strong></span> operators. Inspecting layer timings across mobile NPUs further highlights why swapping expensive per-token LayerNorm reductions for deploy-folded BatchNorm avoids memory-bound reduction stalls without weakening semantic vision discrimination.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 5 -->
+<section class="chap" id="nms-free-edge-detection">
+  <div class="wrap">
+    <div class="tag">Section 05 &middot; Real-Time Edge Object Detection, Feature Necks &amp; Removing NMS Stalls</div>
+    <h2>Real-time edge detection: FPN bottlenecks &amp; NMS-free <code>YOLOv10 / RT-DETR</code></h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Extending <a href="../modern-object-detection/">Modern Object Detection (Ch. 13.2)</a> down to resource-constrained edge cameras exposes two hidden bottlenecks rarely mentioned in COCO mAP leaderboards: first, multi-scale Feature Pyramid Necks (<code>FPN / PANet</code>) concatenating high-resolution <code>P3 (80x80)</code> feature tensors consume upward of <code>45%</code> of total detector wall-clock latency despite representing minor accuracy gains when objects occupy mostly medium/large scales! Second, almost every YOLO-series anchor-free detector requires post-processing <strong>Non-Maximum Suppression (<code>NMS</code>)</strong> over thousands of dense candidate predictions (<code>e.g. 8,400 grid cells at 640x640</code>) back on the ARM CPU host.</p>
+      <p>Inspect why CPU-bound <code>NMS</code> breaks real-time edge jitter guarantees catastrophically: first, copying \(8{,}400 \times 84\) raw logits (<code>~2.8 MB</code> FP32!) over the memory bus back to the host CPU breaks accelerator pipelining; second, worst-case greedy pairwise IoU overlap filtering scales quadratically \(O(K^2)\) with the number of threshold-passing boxes \(K\)—meaning an empty corridor runs NMS in <code>0.2 ms</code>, yet entering a crowded pedestrian intersection spikes \(K = 1,200\) candidates and triggers a sudden <strong><code>14 ms</code> frame-drop jitter spike</strong> right when autonomous braking needs fastest reactions cleanly!</p>
+      <p>Recent NMS-free edge detection breakthroughs eliminate this post-processing bottleneck from two clean mathematical paths: <strong>RT-DETR</strong> (Zhao et al., CVPR 2024) limits dense cross-scale fusion solely to deep <code>P5</code> features via hybrid decoupling (<code>AIFI</code>) before running Hungarian bipartite-matched object queries (<code>Top-300</code> fixed output!), while <strong>YOLOv10</strong> (Wang et al., NeurIPS 2024) trains dual label assignment heads (<code>one-to-many</code> dense supervision + <code>one-to-one</code> sparse inference head sharing parameters) so deployment executes purely on-device with exact deterministic <code>O(1)</code> post-processing latency (<code>zero NMS, zero IoU sorting jitter!</code>) cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[T_{\mathrm{NMS}}(K_{\mathrm{det}}) = T_{\mathrm{thresh}}(N_{\mathrm{grid}}) + \tau_{\mathrm{sort}}(K \log K) + c_{\mathrm{IoU}} \cdot \frac{K(K - 1)}{2}\]</div>
+        <div class="read"><b>Greedy CPU NMS Quadratic Jitter Equation:</b> shows deterministic latency guarantees fail whenever dense clutter drives \(K_{\mathrm{det}}\) high (<code>e.g. 20 vs 800 detections</code>).</div>
+        <div class="eq-say"><b>Always Run Confidence Thresholding Directly Inside NPU / GPU Before Host Transfer!</b> <em>Culling below confidence <code>p < 0.25</code> via lightweight Top-K mask reduces transferred boxes by <code>99%</code> cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathcal{L}_{\mathrm{Dual}} = \mathcal{L}_{\mathrm{o2m}}\!\big(\text{Head}_{\mathrm{many}}\big) + \lambda\,\mathcal{L}_{\mathrm{o2o}}\!\big(\mathrm{sg}(\text{Backbone}),\,\text{Head}_{\mathrm{one}}\big), \quad \text{Deploy: } \text{Head}_{\mathrm{one}}\;\text{Only}\]</div>
+        <div class="read"><b>YOLOv10 Consistent Dual-Assignment Objective (Wang et al., 2024):</b> keeps rich one-to-many gradients during training while training a harmonious one-to-one sparse head deployed NMS-free cleanly!</div>
+        <div class="eq-say"><b>Deterministic <code>1-to-1</code> Heads Guarantee Bounded Worst-Case Latency!</b> <em>Empty or crowded scenes take the exact same microseconds without variable-length CPU sorting loops!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Cost}_{\mathrm{neck}}^{\mathrm{PANet}} \propto \sum_{s \in \{8, 16, 32\}} \left(\frac{H}{s}\right)\!\left(\frac{W}{s}\right) C_s^2, \qquad P_3 \;\text{uses } \mathbf{76.2\%}\;\text{of spatial neck area}\]</div>
+      <div class="read"><b>Feature Pyramid Scale Spatial Weight Distribution:</b> stride-8 <code>P3</code> feature tensors hold <code>16x</code> more pixels than stride-32 <code>P5</code> tensors, dominating neck memory and latency cleanly!</div>
+      <div class="eq-say"><b>Dropping Fine <code>P3</code> Head Doubles FPS When Tiny &lt;16px Objects Are Absent!</b> <em>On factory conveyor cameras or indoor robots viewing mid-range objects, skipping stride-8 neck fusion saves half the runtime instantly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>TensorRT <code>EfficientNMS_TRT</code> On-GPU Radix Sort Plugin vs CPU Fallback</summary>
+      <div>
+        <p>When deploying legacy anchor-based or one-to-many YOLO detectors (<code>YOLOv5/v8</code>) via TensorRT, NEVER pull all <code>8400</code> raw prediction rows back to Python CPU loops! Instead append TensorRT&rsquo;s built-in <code>EfficientNMS_TRT</code> GPU plugin directly onto the model graph output: parallel CUDA warp bitonic/radix sorting and bitwise IoU suppression execute directly in device memory in ~<code>0.3 ms</code>, transferring solely the final clean <code>[1, 100, 4]</code> bounding boxes back cleanly to CPU logic.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Letterbox Padding Ratios vs Direct Aspect-Stretch Input Artifacts</summary>
+      <div>
+        <p>Feeding <code>1920x1080</code> HD streams (<code>16:9</code>) into square <code>640x640</code> YOLO inputs via rectangular letterbox black padding wastes <code>43.75%</code> of top/bottom pixels on inactive zero borders (<code>43% dead FLOPs</code>)! Using native <code>640x384</code> (multiples of stride 32 matching <code>16:9</code>) static TensorRT profiles boosts effective camera FPS nearly <code>1.6x</code> immediately with zero accuracy penalty cleanly!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv1" aria-label="Post-processing ms vs detected scene clutter count K comparing quadratic CPU NMS cliff against flat deterministic NMS-free YOLOv10/RT-DETR"></canvas></div><figcaption>Crowd Clutter Latency Jitter: greedy CPU NMS degrades quadratically while 1-to-1 heads stay flat.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv2" aria-label="Detector runtime budget breakdown across Backbone, P3/P4/P5 Neck Fusion, Detection Head, and Letterbox/NMS waste"></canvas></div><figcaption>Detector Pipeline Budget: trimming P3/Letterbox waste &amp; NMS recovers huge edge frame-rate headroom.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s5-k">Thresholded Scene Boxes K</label><output id="s5-k-o"></output></div><input type="range" id="s5-k" min="10" max="1000" step="10" value="250"></div>
+        <div class="ctrl"><div class="top"><label for="s5-nms">Mode (0=CPU NMS, 1=GPU NMS, 2=NMS-Free)</label><output id="s5-nms-o"></output></div><input type="range" id="s5-nms" min="0" max="2" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s5-p3">Pyramid Neck (1=P3+P4+P5, 0=P4+P5)</label><output id="s5-p3-o"></output></div><input type="range" id="s5-p3" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s5-k1"></div><div class="k">Post-Proc ms</div></div>
+          <div class="stat"><div class="v" id="s5-k2"></div><div class="k">Backbone+Neck</div></div>
+          <div class="stat"><div class="v" id="s5-k3"></div><div class="k">Total Frame ms</div></div>
+          <div class="stat"><div class="v" id="s5-k4"></div><div class="k">Stream FPS</div></div>
+        </div>
+        <p class="note" id="s5-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>Pyramid Neck Trade-Offs, Letterbox Aspect Waste &amp; Post-Processing Determinism:</strong> Stripping latency waste cleanly from real-time detectors spans input geometry directly through final box extraction. Squaring native <code>16:9</code> high-definition camera streams inside <code>640&times;640</code> padded tensors burns over forty percent of inference multiply-accumulates across empty top and bottom black borders cleanly; compiling dedicated static rectangular shapes like <code>640&times;384</code> immediately accelerates frame rates without accuracy degradation. Simultaneously, replacing variable-time greedy CPU <code>NMS</code> scans with <code>YOLOv10 / RT-DETR</code> one-to-one inference assignments guarantees rock-solid bounded detection runtime across crowded city streets cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 6 -->
+<section class="chap" id="edge-segmentation-temporal-flow">
+  <div class="wrap">
+    <div class="tag">Section 06 &middot; Real-Time Pixel Segmentation &amp; Temporal Keyframe Feature Propagation</div>
+    <h2>Edge segmentation (<code>BiSeNet</code>) &amp; temporal optical-flow feature reuse</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Extending <a href="../semantic-instance-panoptic-segmentation/">Semantic &amp; Panoptic Segmentation (Ch. 13.3)</a> onto high-resolution <code>1024x512</code> autonomous driving or drone navigation cameras challenges edge silicon acutely: predicting dense per-pixel class maps across half a million spatial locations inflates U-Net skip-connection decoder bandwidth dramatically! High-resolution downsampling (<code>shrinking by 32x cleanly for speed</code>) erases sharp curb and lane edges, whereas preserving full-scale feature pyramids (<code>UNet / DeepLab</code>) stalls edge NPUs down to <code>4–8 FPS</code> cleanly.</p>
+      <p><strong>BiSeNet</strong> (<code>Yu et al., ECCV 2018</code>) and modern lightweight Transformer decoders (<code>SegFormer-B0</code>) decouple spatial boundary precision from semantic context width via two parallel lanes: a fast shallow <span class="tip" tabindex="0" data-tip="The Spatial Path retains crisp high resolution (1/8 frame size) using just 3 strided convolutions with narrow channels to preserve fine pixel edges cleanly at low compute cost."><strong>Spatial Path</strong></span> (<code>3 convolutions down to 1/8 scale</code>) runs concurrently beside a deep narrow <span class="tip" tabindex="0" data-tip="The Context Path runs an ultra-lightweight backbone down to 1/32 scale with Global Average Pooling to capture broad scene semantics efficiently."><strong>Context Path</strong></span> (<code>down to 1/32 resolution</code>), uniting through one compact Feature Fusion Module (<code>FFM</code>) prior to fast bilinear upsampling—delivering real-time <code>60+ FPS</code> lane/obstacle segmentation cleanly without heavy U-Net skip decoders!</p>
+      <p>Beyond single-frame optimization, real camera video exhibits vast temporal continuity across consecutive <code>30–60 FPS</code> frames! Rather than evaluating heavy deep convolutional backbones blindly from scratch every 16 milliseconds, <strong>Temporal Keyframe Propagation</strong> runs the full heavyweight backbone solely every \(K_{\mathrm{key}}\) keyframes (e.g. every <code>5th</code> frame), propagating spatial feature tensors across intermediate frames via tiny cheap <a href="../optical-flow-motion-estimation/">Optical Flow warping (Ch. 13.8)</a> or lightweight delta-update heads (<code>cutting average compute per frame by nearly 3x–4x</code> while smoothly updating newly occluded scene regions cleanly!).</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[C_{\mathrm{avg}}^{\mathrm{Video}} = \frac{1}{K_{\mathrm{key}}}\,C_{\mathrm{Backbone}} + \frac{K_{\mathrm{key}} - 1}{K_{\mathrm{key}}}\,\Big(C_{\mathrm{Flow}} + C_{\mathrm{Warp}}\Big) + C_{\mathrm{Head}}\]</div>
+        <div class="read"><b>Temporal Keyframe Feature Propagation Amortization:</b> amortizes heavy full-frame encoder FLOPs across \(K_{\mathrm{key}}\) frames using ultra-cheap flow fields and bilinear grid sampling!</div>
+        <div class="eq-say"><b>Monitor Frame-to-Frame Scene Motion Before Extending \(K_{\mathrm{key}}\)!</b> <em>Sudden camera panning or emerging obstacles require optical-flow occlusion masks triggering adaptive early keyframe refreshes cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Cost}_{\mathrm{Up}}^{\mathrm{Transp}} \approx 9\,H_{\mathrm{out}}W_{\mathrm{out}}C_{\mathrm{in}}C_{\mathrm{out}} \;\;\gg\;\; \mathrm{Cost}_{\mathrm{Up}}^{\mathrm{Bilin}+1\times 1} \approx H_{\mathrm{out}}W_{\mathrm{out}}\big(4C_{\mathrm{out}} + C_{\mathrm{in}}C_{\mathrm{out}}\big)\]</div>
+        <div class="read"><b>Bilinear Interpolation + Pointwise vs Transposed Deconvolution Cost:</b> replaces strided checkerboard deconvolution artifacts (<code>9x</code> math) cleanly with fast linear interpolation plus projection!</div>
+        <div class="eq-say"><b>Run <code>ArgMax</code> Directly On Downsampled <code>1/4</code> Mask Before Upsampling Or Exporting!</b> <em>Copying <code>512x1024x19</code> class logits off NPU SRAM burns <code>40 MB/frame</code>, whereas writing crisp 1-byte <code>argmax</code> indices shrinks transfers <code>76x</code>!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathcal{F}_{\mathrm{FFM}} = \mathcal{F}_{\mathrm{cat}} + \mathcal{F}_{\mathrm{cat}} \odot \sigma\Big(W_2\,\mathrm{ReLU}\big(W_1\,\mathrm{GAP}(\mathcal{F}_{\mathrm{cat}})\big)\Big), \qquad \mathcal{F}_{\mathrm{cat}} = [\mathcal{F}_{\mathrm{sp}} \parallel \mathcal{F}_{\mathrm{ctx}}]\]</div>
+      <div class="read"><b>BiSeNet Feature Fusion Channel Reweighting:</b> calibrates mismatched semantics between shallow spatial edges and deep context features smoothly with minuscule parameter cost.</div>
+      <div class="eq-say"><b>Check <code>TransposeConv</code> Alignment Support On Fixed-Function NPUs!</b> <em>Many edge NPUs degrade <code>ConvTranspose2d</code> with uneven kernel/stride ratios to slow CPU fallback—prefer explicit <code>ResizeNearest/Bilinear + Conv</code> cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Writing Per-Pixel Softmax Logits Destroys Edge Segmentation Frame Rate</summary>
+      <div>
+        <p>Consider <code>Cityscapes</code> 19-class semantic segmentation at <code>1024x512</code> resolution: outputting full <code>FP32</code> class probabilities before <code>argmax</code> generates \(1024 \times 512 \times 19 \times 4\;\mathrm{bytes} = \mathbf{39.85\;\mathrm{MB}}\) per frame—over <code>1.2 GB/s</code> of raw write bandwidth at <code>30 FPS</code> solely to transmit redundant floats that get discarded instantly! Appending an explicit hardware <code>ArgMax</code> operator cleanly inside the exported ONNX/TensorRT graph writes a single compact <code>INT8/UINT8</code> segmentation ID map (<code>0.52 MB</code>) straight to display DMA cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Conditional Delta Feature Updates (<code>Token Merging / Motion Masking</code>) On Fixed Surveillance Streams</summary>
+      <div>
+        <p>Surveillance or warehouse monitoring cameras observe mostly static backgrounds (<code>85%–95%</code> unchanged walls and floors between frames!). Computing fast pixel intensity frame differences or block motion masks restricts expensive convolutional updates strictly onto active moving bounding patches (<code>sparse block execution</code>), cutting sustained edge inference watts dramatically when the scene rests idle cleanly.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv1" aria-label="Average per-frame latency ms vs Keyframe Interval K_key comparing full per-frame inference against optical flow propagation"></canvas></div><figcaption>Temporal Propagation Gains: interleaving lightweight warp updates drops average latency sharply.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv2" aria-label="Output memory traffic MB/frame comparing FP32 19-class Softmax export vs on-device INT8 ArgMax class map"></canvas></div><figcaption>On-Device ArgMax Export: slashes output memory bandwidth by 76x cleanly at full resolution.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s6-k">Keyframe Interval K_key</label><output id="s6-k-o"></output></div><input type="range" id="s6-k" min="1" max="10" step="1" value="4"></div>
+        <div class="ctrl"><div class="top"><label for="s6-cls">Segmentation Classes C_cls</label><output id="s6-cls-o"></output></div><input type="range" id="s6-cls" min="2" max="40" step="2" value="19"></div>
+        <div class="ctrl"><div class="top"><label for="s6-arg">On-Device ArgMax (0=Off, 1=On)</label><output id="s6-arg-o"></output></div><input type="range" id="s6-arg" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s6-k1"></div><div class="k">Avg Backbone ms</div></div>
+          <div class="stat"><div class="v" id="s6-k2"></div><div class="k">Output MB/frame</div></div>
+          <div class="stat"><div class="v" id="s6-k3"></div><div class="k">Flow Drift Risk</div></div>
+          <div class="stat"><div class="v" id="s6-k4"></div><div class="k">Effective FPS</div></div>
+        </div>
+        <p class="note" id="s6-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 7 -->
+<section class="chap" id="camera-isp-zero-copy-dma">
+  <div class="wrap">
+    <div class="tag">Section 07 &middot; Hardware Camera ISP Integration, DMA-BUF &amp; Pre-Processing</div>
+    <h2>Zero-copy camera <code>ISP</code> pipelines, <code>DMA-BUF</code> &amp; rolling-shutter sync</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Benchmarks bragging <code>3.2 ms</code> TensorRT detector latency frequently conceal an ugly systems truth: reading OpenCV <code>cv2.VideoCapture</code> frames in Python, decompressing MJPEG/YUV over CPU threads, transposing <code>HWC -> NCHW</code> RGB normals with NumPy <code>float32</code> scaling, and calling <code>cudaMemcpy</code> easily burns <strong><code>14–22 ms</code> of hidden CPU overhead per frame</strong>—five times slower than the neural network itself! Eliminating host memory round-trips turns high-throughput edge vision from CPU-bound sluggishness into sleek hardware streaming cleanly.</p>
+      <p>Tracing silicon data paths from CMOS lens sensor into NPU registers exposes the clean solution: camera frames arrive via <strong>MIPI CSI-2</strong> serial lanes straight into hardware <span class="tip" tabindex="0" data-tip="The Image Signal Processor (ISP) executes fixed-function hardware debayering, dead-pixel correction, white balance, lens shading, and YUV/NV12 scaling inside silicon before touching CPU cores."><strong>Image Signal Processors (ISPs)</strong></span> writing directly into physically contiguous kernel memory handles called Linux <span class="tip" tabindex="0" data-tip="DMA-BUF (Direct Memory Access Buffer) exposes an opaque physical memory descriptor across V4L2 camera drivers, GPU/NPU hardware mappers, and Vulkan/CUDA engines without CPU memory copies."><strong>DMA-BUF Rings</strong></span>! Rather than downloading RGB bytes into pageable user-space Python arrays, GStreamer / V4L2 / DeepStream maps that physical DMA handle directly into an NPU/GPU surface pointer (<code>cudaImportExternalMemory</code> or <code>NvBufSurface</code>), firing fused GPU resize, YUV-to-RGB normalization, and mean subtraction inside <strong>one single CUDA pre-processing kernel</strong> right inside device SRAM (<code>under 0.25 ms</code>)!</p>
+      <p>Critically, camera-driven robotics and drone vision also require sub-millisecond sensor timing hygiene: global-shutter monochrome stereo cameras demand deterministic hardware trigger pulses tied synchronously onto IMU timestamps (<a href="../robots-sensors-localisation/">Ch. 10.1</a>), whereas low-cost <strong>rolling-shutter</strong> CMOS consumer modules scan pixel rows sequentially over <code>12–28 ms</code>—skewing high-speed visual tracking or barcode edges laterally unless calibrated against IMU angular velocity vectors cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[T_{\mathrm{e2e}}^{\mathrm{naive}} = T_{\mathrm{decode}} + T_{\mathrm{CPU\text{-}prep}} + T_{\mathrm{H2D}} + T_{\mathrm{NPU}} \;\longrightarrow\; T_{\mathrm{e2e}}^{\mathrm{zero\text{-}copy}} = T_{\mathrm{DMA\text{-}sync}} + T_{\mathrm{GPU\text{-}prep}} + T_{\mathrm{NPU}}\]</div>
+        <div class="read"><b>End-to-End Camera Glass-to-Decision Latency Budget:</b> deleting CPU pixel copy, OS page cache bounce, and OpenCV channel transposes slashes pipeline latency by <code>3x–6x</code> cleanly!</div>
+        <div class="eq-say"><b>Embed Mean-Std Normalisation Inside Layer 0 Of Your ONNX/TensorRT Graph!</b> <em>Quantising <code>(x - mean) / std</code> inside an explicit network Conv stem lets camera ISP feed raw <code>UINT8</code> frames straight into the engine!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\Delta u_{\mathrm{skew}}(y) = \omega_{\mathrm{pan}} \cdot f_{\mathrm{px}} \cdot \Big(\frac{y}{H}\Big)\,t_{\mathrm{readout}}, \qquad \text{MemCopy}_{\mathrm{4K}} = 3840 \times 2160 \times 3 \approx \mathbf{24.9\;\mathrm{MB/frame}}\]</div>
+        <div class="read"><b>Rolling-Shutter Skew &amp; 4K CPU Copy Traffic:</b> shows why copying raw 4K frames across CPU memory stalls LPDDR buses while rolling readout distorts fast panoramic targets linearly by scanline \(y\)!</div>
+        <div class="eq-say"><b>Wait-Free Triple-Buffered DMA Rings Eliminate Frame Drop Contention!</b> <em>Allocating 3 DMA slots lets ISP write slot A while GPU reads slot B cleanly without blocking sensor interrupts!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Pwr}_{\mathrm{ISP\text{-}Wake}} = d_{\mathrm{ROI}}\,P_{\mathrm{NPU}} + (1 - d_{\mathrm{ROI}})\,P_{\mathrm{ISP\text{-}motion}} \;\ll\; P_{\mathrm{full\text{-}GPU\text{-}always}}\]</div>
+      <div class="read"><b>Motion-Gated Edge Camera Duty Cycling:</b> delegating low-power motion ROI detection inside ISP statistics blocks keeps heavy vision Transformers dormant during static background intervals cleanly.</div>
+      <div class="eq-say"><b>Watch Out For Automatic Exposure (<code>AE</code>) Flickering NPU Calibration Scales!</b> <em>Sudden auto-exposure jumps alter input luminance rapidly—freeze hardware AE response rates cleanly across indoor/outdoor safety zones!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Folding Mean-Subtraction &amp; BGR-to-RGB Swaps Into Model Weights Saves <code>ms</code> Per Frame</summary>
+      <div>
+        <p>Many PyTorch scripts execute <code>(img[:, :, ::-1] / 255.0 - mean) / std</code> in NumPy before invoking ONNX/TensorRT! Swapping RGB columns offline directly across Layer-1 convolutional weight kernels \(W[:, [2,1,0], :, :]\) and multiplying \(W\) by \(1 / (255\,\sigma_c)\) while adjusting bias \(b - \sum \mu_c W_c / \sigma_c\) completely eliminates FP32 image scaling kernels—feeding native camera <code>UINT8</code> bytes straight into INT8 Tensor Cores at zero preprocessing cost!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Hardware ISP Gamma Compression vs Raw Linear Sensor Dynamic Range On Night Vision</summary>
+      <div>
+        <p>Human-tuned camera ISPs apply aggressive logarithmic Gamma/sRGB curves and aggressive edge sharpening optimized for human eyes rather than CNN classifiers! In dimly lit industrial inspection or night driving (<code>HDR 120 dB</code> sensors), feeding uncompressed linear 12-bit RAW/log-HDR frames straight to trained networks retains crucial shadow defects lost permanently inside clipped 8-bit JPEG/sRGB tone curves.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv1" aria-label="End-to-end glass-to-decision frame latency ms comparing Python OpenCV CPU copy path vs GStreamer DMA-BUF zero-copy pipeline"></canvas></div><figcaption>Glass-to-Decision Latency Stack: zero-copy DMA removes over 75% of hidden CPU time.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv2" aria-label="Rolling shutter vertical scan skew pixels vs camera panning angular velocity for global vs 20ms CMOS readout"></canvas></div><figcaption>Rolling Shutter Geometry Distortion: fast camera yaw shears vertical edges proportionally by row.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s7-mp">Stream Resolution (MP)</label><output id="s7-mp-o"></output></div><input type="range" id="s7-mp" min="1" max="8" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s7-zc">Pipeline (0=OpenCV CPU, 1=DMA Zero-Copy)</label><output id="s7-zc-o"></output></div><input type="range" id="s7-zc" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s7-pan">Camera Yaw Rate (deg/s)</label><output id="s7-pan-o"></output></div><input type="range" id="s7-pan" min="0" max="180" step="15" value="60"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s7-k1"></div><div class="k">Frame Mem MB</div></div>
+          <div class="stat"><div class="v" id="s7-k2"></div><div class="k">Prep Overhead</div></div>
+          <div class="stat"><div class="v" id="s7-k3"></div><div class="k">Total E2E ms</div></div>
+          <div class="stat"><div class="v" id="s7-k4"></div><div class="k">RS Skew Pixels</div></div>
+        </div>
+        <p class="note" id="s7-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>Folding Sensor Normalization Directly Into First Convolutional Stems:</strong> Inspecting raw camera frame ingestion pipelines uncovers how easily host CPU pre-processing steals upward of 75% of wall-clock execution across light neural backbones. Replacing separate OpenCV channel swaps, <code>float32</code> division, and ImageNet mean-variance subtraction with baked algebraic adjustments directly across Layer-1 convolutional weights lets raw camera <code>UINT8</code> bytes flow directly off hardware ISP DMA-BUF descriptors into accelerated Tensor Cores with negligible pre-processing overhead cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 8 -->
+<section class="chap" id="hardware-aware-nas-latency-luts">
+  <div class="wrap">
+    <div class="tag">Section 08 &middot; Hardware-Aware Neural Architecture Search &amp; Latency Lookup Tables</div>
+    <h2>Hardware-aware vision NAS: <code>FBNet</code> latency LUTs &amp; <code>Once-for-All</code></h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Choosing between <code>MobileNetV3</code>, <code>RepVGG</code>, and <code>FastViT</code> by hand treats hardware constraints coarsely across fixed canonical presets, ignoring that identical layers exhibit dramatically contrasting timing profiles across an Apple Neural Engine, Qualcomm Hexagon DSP, and NVIDIA Orin GPU! Modern <span class="tip" tabindex="0" data-tip="Hardware-Aware Neural Architecture Search (HW-NAS) replaces abstract FLOP penalties cleanly with physical wall-clock millisecond predictions measured directly on target edge boards."><strong>Hardware-Aware Neural Architecture Search (HW-NAS)</strong></span> co-optimizes validation accuracy directly against empirical silicon latency across elastic depth, width, kernel size, and expansion choices.</p>
+      <p>How does <code>FBNet</code> (<code>Wu et al., CVPR 2019</code>) avoid deploying 10,000 candidate sub-networks onto physical boards individually during training? Because neural network execution flows sequentially stage-by-stage without arbitrary cross-layer pipelining on single-stream accelerators, total network latency is closely <strong>additive</strong> across discrete block types (<code>T_net ~ sum_i LUT[op_i, H_i, W_i, C_in, C_out]</code>)! Benchmarking ~2,000 candidate layer blocks once directly inside target hardware populates an exact differentiable <span class="tip" tabindex="0" data-tip="A Latency Lookup Table (LUT) stores exact benchmarked wall-clock runtime (ms) for each atomic candidate block on specific target hardware, turning real latency into a differentiable penalty term."><strong>Latency Lookup Table (LUT)</strong></span> allowing continuous Gumbel-Softmax architecture gradients \(\nabla_\alpha \big(\mathcal{L}_{\mathrm{CE}} + \lambda\,\mathbb{E}[T_{\mathrm{LUT}}]\big)\) to sculpt architectures specifically around that exact chip&rsquo;s systolic/SRAM thresholds!</p>
+      <p>Extending HW-NAS across heterogeneous deployment fleets, <strong>Once-for-All (OFA)</strong> (<code>Cai et al., ICLR 2020</code>) trains <strong>one single weight-shared super-network</strong> cleanly via progressive shrinking across elastic depths, widths, and \(3\times 3 / 5\times 5 / 7\times 7\) kernels—after which evolutionary search extracts specialized optimal sub-networks instantaneously (<code>at zero GPU retraining cost!</code>) tailored cleanly to any edge target spanning a <code>50 mW</code> microcontroller (<code>MCUNet</code> <a href="../tinyml/">Ch. 20.3</a>) all the way up to a <code>25 W</code> Jetson Orin camera array!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\min_{\alpha, W}\; \mathcal{L}_{\mathrm{val}}(\alpha, W) + \lambda \sum_{l=1}^{L} \sum_{k \in \mathcal{O}} m_{l,k}\,\mathrm{LUT}_{\mathrm{dev}}\!\big(\mathrm{op}_k,\, s_l\big), \qquad m_{l,k} = \frac{\exp((\alpha_{l,k} + g_k)/\tau)}{\sum_j \exp((\alpha_{l,j} + g_j)/\tau)}\]</div>
+        <div class="read"><b>FBNet Differentiable Latency-LUT Architecture Search:</b> multiplies continuous Gumbel-Softmax architectural weights against exact empirical device latency measurements cleanly during gradient training!</div>
+        <div class="eq-say"><b>LUT Predicts Real Edge Latency Within <code>~3–5%</code> Without Cross-Compilation Loops!</b> <em>Note: ensure LUT entries reflect compiler-fused blocks (<code>e.g. Conv+BN+ReLU</code>) rather than isolated raw PyTorch layers cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Cost}_{\mathrm{retrain}}^{\mathrm{Fleet}}(N_{\mathrm{devs}}) = \mathcal{O}(N_{\mathrm{devs}}\,T_{\mathrm{train}}) \;\;\xrightarrow{\text{Once-for-All}}\;\; \mathcal{O}(T_{\mathrm{train}}^{\mathrm{super}}) + N_{\mathrm{devs}}\,\mathcal{O}(T_{\mathrm{eval}})\]</div>
+        <div class="read"><b>Once-for-All Weight-Sharing Amortisation:</b> replaces linear \(O(N_{\mathrm{devs}})\) full training runs cleanly with one progressive supernet plus instant evolutionary sub-net specialization!</div>
+        <div class="eq-say"><b>Target Memory Ceilings Must Appear Alongside Latency In Edge NAS!</b> <em>An evolutionary search optimizing latency alone often selects high-expansion <code>7x7</code> kernels exceeding microcontroller SRAM limits!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Score}_{\mathrm{Pareto}}(\mathcal{M}) = \mathrm{Acc}(\mathcal{M}) \cdot \left(\frac{T_{\mathrm{target}}}{T_{\mathrm{dev}}(\mathcal{M})}\right)^{\!\gamma} \quad (\gamma = 0.07\;\text{MnasNet Tradeoff})\]</div>
+      <div class="read"><b>MnasNet Multi-Objective Pareto Scalarisation (Tan et al., 2019):</b> balances ImageNet accuracy gain cleanly against hard latency budget ratios across realistic device fleets.</div>
+      <div class="eq-say"><b>Hardware-Co-Designed Models Discover Unintuitive Silicon Preferences!</b> <em>On DSPs favoring large <code>5x5</code> receptive caches vs GPUs preferring dense <code>3x3</code>, LUT NAS converges smoothly to entirely different topologies!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Avoiding Supernet Weight Co-Adaptation Interference During Progressive Shrinking</summary>
+      <div>
+        <p>When training a large weight-shared super-network across multiple widths (<code>0.5x, 0.75x, 1.0x</code>) simultaneously, small narrow sub-nets pull gradient updates incompatibly against wide channels—degrading extracted small sub-models! Ordering channels cleanly by <code>L1</code> weight importance before progressive shrinking (<code>Elastic Width/Kernel Ordering</code>) guarantees narrow inner cores retain the highest-salience visual features cleanly while outer channels specialize cleanly onto subtle tails.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Why FLOP-Based Search Penalizes Fast Hardware-Friendly Operations Wrongly</summary>
+      <div>
+        <p>Running NAS guided purely by FLOPs consistently shrinks channel counts aggressively and inserts sprawling <code>7x7</code> dilated depthwise groups everywhere—creating fragmented sub-networks that score great paper FLOPs while stalling real Tensor Core engines badly! Replacing analytical FLOPs squarely with measured on-device LUT timings guides search straight toward dense wide-kernel fusion (<code>like MobileNetV3 / EfficientNet-EdgeTPU</code>) automatically cleanly.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv1" aria-label="Pareto frontier of Top-1 Accuracy vs NPU Latency comparing naive FLOP-optimal networks vs Latency-LUT Hardware NAS winners"></canvas></div><figcaption>Edge Pareto Frontier: Latency-LUT NAS dominates FLOP-optimal networks at equal hardware budget.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv2" aria-label="Cumulative LUT predicted latency vs real measured latency bar verification across N=10 candidate vision blocks"></canvas></div><figcaption>Additive Block LUT Verification: compiled layer LUT predicts real E2E ms within 4% error.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s8-bud">Latency Budget T_max (ms)</label><output id="s8-bud-o"></output></div><input type="range" id="s8-bud" min="1.5" max="15.0" step="0.5" value="5.0"></div>
+        <div class="ctrl"><div class="top"><label for="s8-gam">Penalty Exponent gamma</label><output id="s8-gam-o"></output></div><input type="range" id="s8-gam" min="0.02" max="0.20" step="0.02" value="0.07"></div>
+        <div class="ctrl"><div class="top"><label for="s8-sram">Max SRAM Limit (KB)</label><output id="s8-sram-o"></output></div><input type="range" id="s8-sram" min="256" max="4096" step="256" value="1024"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s8-k1"></div><div class="k">LUT Net Time</div></div>
+          <div class="stat"><div class="v" id="s8-k2"></div><div class="k">Peak SRAM KB</div></div>
+          <div class="stat"><div class="v" id="s8-k3"></div><div class="k">Est Top-1 %</div></div>
+          <div class="stat"><div class="v" id="s8-k4"></div><div class="k">Selected Mix</div></div>
+        </div>
+        <p class="note" id="s8-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>Constraining Peak Tensor Footprint Alongside Measured Latency During Fleet NAS:</strong> Successful hardware-aware search across diverse deployment targets pairs measured latency lookup tables with tight spatial peak memory ceilings. Whenever evolutionary search evaluates candidate networks solely for aggregate NPU speed, wider early expansion kernels creep upward until exceeding compact microcontroller SRAM constraints unexpectedly; enforcing explicit activation arena caps inside progressive weight-sharing super-networks (<code>Once-for-All</code>) extracts specialized sub-models fitting arbitrary hardware targets seamlessly without costly retraining loops.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 9 -->
+<section class="chap" id="project">
+  <div class="wrap">
+    <div class="tag">Section 09 &middot; Integrated RepVGG Structural Folding, Peak SRAM &amp; E2E Vision Lab</div>
+    <h2>Project: verify <code>RepVGG</code> re-parameterisation, <code>MBConv</code> SRAM &amp; detector jitter</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Synthesize Edge Computer Vision principles directly inside our interactive workbench paired with an exact standalone pure-NumPy proof of RepVGG multi-branch collapse! Adjust input dimensions, BN scale diversity, MBConv expansion ratio <code>t</code>, and post-processing <code>NMS</code> strategies interactively to observe exact algebraic branch parity (<code>8.88e-15</code> max error across all <code>(2, 16, 14, 14)</code> random feature tensors!), monitor early-stage <code>t=6</code> SRAM expansion ceilings, and eliminate scene clutter jitter cleanly via NMS-free assignment heads!</p>
+    </div>
+
+    <div class="lab">
+      <div class="three">
+        <figure><div class="plot ar-4x3"><canvas id="p-cv1" aria-label="RepVGG 3-branch output parity error magnitude alongside DRAM tensor write reduction upon folding into one 3x3 layer"></canvas></div><figcaption>RepVGG Folding Proof: 3 branches fuse into 1 dense 3x3 layer with 8.88e-15 exact parity!</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv2" aria-label="Memory peak footprint across early spatial block widths showing MBConv expansion spike vs SRAM budget"></canvas></div><figcaption>MBConv SRAM Peak Guard: monitors t=6 intermediate tensor allocation against on-chip SRAM limits.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv3" aria-label="End-to-end camera glass-to-decision frame latency separating ISP zero-copy DMA, backbone inference, and NMS-free head"></canvas></div><figcaption>E2E Vision Frame Breakdown: zero-copy DMA + NMS-free heads hit deterministic real-time bounds.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="btns">
+          <button class="btn primary" id="p-run" type="button">Execute RepVGG &amp; Vision Audit</button>
+          <button class="btn" id="p-def" type="button">Reset Worked Benchmark (C=16, t=6, Zero-Copy+NMS-Free)</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="p-t">MBConv Expansion t (6 Worked)</label><output id="p-t-o"></output></div><input type="range" id="p-t" min="1" max="8" step="1" value="6"></div>
+        <div class="ctrl"><div class="top"><label for="p-box">Scene Objects K (250 Worked)</label><output id="p-box-o"></output></div><input type="range" id="p-box" min="10" max="800" step="10" value="250"></div>
+        <div class="ctrl"><div class="top"><label for="p-opt">Optimize (0=Raw, 1=Rep+ZeroCopy+1to1)</label><output id="p-opt-o"></output></div><input type="range" id="p-opt" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="p-k1"></div><div class="k">RepVGG Error</div></div>
+          <div class="stat"><div class="v" id="p-k2"></div><div class="k">Peak SRAM MB</div></div>
+          <div class="stat"><div class="v" id="p-k3"></div><div class="k">Glass-to-Box ms</div></div>
+          <div class="stat"><div class="v" id="p-k4"></div><div class="k">Sustained FPS</div></div>
+        </div>
+        <p class="note" id="p-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>End-to-End Structural Parity, Memory Spikes &amp; Clutter Determinism:</strong> Connecting RepVGG algebraic collapsing (<code>8.88e-15</code> exact parity across folded <code>3&times;3 + 1&times;1 + Identity</code> weights), <code>t=6</code> inverted residual SRAM peak limits, zero-copy <span class="tip" tabindex="0" data-tip="Physical Buffer Sharing exports camera ISP outputs directly onto unified GPU/NPU memory surfaces via Linux kernel file descriptors without user-space RAM duplication."><strong>DMA-BUF</strong></span> ingestion, and dual-assigned <span class="tip" tabindex="0" data-tip="One-to-One Label Assignment enforces single unique matching targets per ground-truth instance during training, enabling deterministic NMS-free edge inference directly cleanly."><strong>NMS-free detection</strong></span> eliminates all three classic embedded bottlenecks simultaneously cleanly. Keeping branch structures folded, memory pipes uncopied, and post-processing strictly constant-time unlocks consistent camera throughput even through dense scene bursts.</p>
+    </div>
+
+    <div class="tbl-wrap"><table class="hand" aria-label="Edge Vision Architecture Trade-Offs Across Microcontrollers, Mobile NPUs &amp; Jetson Orin">
+      <thead><tr><th>Edge Vision Family</th><th>Dominant Silicon Match</th><th>Primary Design Win</th><th>Critical Deployment Caution</th></tr></thead>
+      <tbody>
+        <tr><td><code>MCUNet / MobileNetV2-Patch</code></td><td>Microcontrollers (<code>Ethos-U</code>, <code>STM32</code>)</td><td>Patch-scheduled SRAM under <code>512 KB</code></td><td>Eliminate Squeeze-Excite global pools blocking spatial tiles</td></tr>
+        <tr><td><code>RepVGG / QARepVGG</code></td><td>NVIDIA Jetson / Tensor Core GPUs</td><td>Plain <code>3x3+ReLU</code> saturates Winograd/MMA</td><td>Never naive PTQ INT8 without QARepVGG identity normalization</td></tr>
+        <tr><td><code>MobileOne / FastViT</code></td><td>Mobile NPUs (<code>ANE</code>, <code>Hexagon</code>)</td><td>Depthwise + <code>RepMixer</code> sub-ms classification</td><td>Export folded deploy graph cleanly; audit LN/Reshape cost</td></tr>
+        <tr><td><code>YOLOv10 / RT-DETR</code></td><td>Robotics Multi-Camera Streams</td><td>Consistent 1-to-1 NMS-free deterministic latency</td><td>Drop stride-8 <code>P3</code> head &amp; match <code>16:9</code> aspect without square padding</td></tr>
+        <tr><td><code>BiSeNet + Flow Warp</code></td><td>High-Res Navigation &amp; Drones</td><td>Dual spatial/context paths + temporal reuse</td><td>Export on-device <code>INT8 ArgMax</code> rather than bloated <code>FP32</code> logit maps</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="prose">
+      <p>Use the comparative architecture matrix above when designing vision pipelines cleanly from sub-watt microcontrollers up to multi-stream autonomous vehicles! Notice how architectural success depends strictly on target hardware affinity: Tensor Core GPUs extract extraordinary speedups from plain dense <code>RepVGG</code> blocks cleanly once properly calibrated with <code>QARepVGG</code>, mobile NPUs thrive on folded <code>MobileOne / FastViT</code> mixers without dynamic LayerNorm barriers, real-time object streams discard unpredictable CPU <code>NMS</code> jitter permanently via dual-assigned <code>YOLOv10 / RT-DETR</code> heads, and video streams couple zero-copy <code>DMA-BUF</code> ISP capture with on-device <code>ArgMax</code> exports! Inspect and execute our standalone pure-NumPy RepVGG exactness verification below confirming that algebraic folding of <code>3x3 + 1x1 + Identity</code> with independent BatchNorm paths preserves forward feature equivalence cleanly within exact <code>8.88e-15</code> floating-point precision!</p>
+    </div>
+
+    <div class="prose">
+      <p><strong>Translating Theoretical Parity Proofs Into Real-Time Edge Camera Throughput:</strong> Verifying <code>RepVGG</code> three-branch folding cleanly down to machine precision (<code>8.88e-15</code>) illustrates an essential theme spanning the entire modern vision pipeline: representational capacity and deployment efficiency do not require awkward trade-offs when training graphs exploit linear algebra cleanly before export. Merging parallel residual branches into unified planar kernels frees intermediate scratchpad memory directly alongside cutting memory-bandwidth stalls, while matching native rectangular sensor crops avoids burning forty percent of frame budgets across dead letterbox padding.</p>
+      <p><strong>Field Calibration &amp; Post-Processing Determinism Under Crowd Bursts:</strong> Evaluating camera systems across quiet laboratory rooms misrepresents safety-critical autonomous urban driving where dense pedestrian intersections push candidate anchor counts into thousands simultaneously. Enforcing consistent one-to-one training heads (<code>YOLOv10 / RT-DETR</code>) or hardware-accelerated GPU top-K NMS sorting alongside on-device <code>INT8 ArgMax</code> segmentation masks locks frame completion latency cleanly under tight vehicle loop bounds regardless of visual scene density cleanly.</p>
+    </div>
+    <div class="prose">
+      <p><strong>Multi-Camera Synchronization, Quantisation Tolerance &amp; Bandwidth Parity:</strong> Integrating folded backbones smoothly into physical camera streams demands testing hardware clock synchronization alongside numerical precision across lighting extrema. Auditing pixel-level DMA pointer bindings and guaranteeing native rectangular sensor framing protects scarce embedded DRAM bandwidth against unnecessary zero-border waste across continuous deployments cleanly.</p>
+    </div>
+    <div class="code-top">
+      <span>Python verification script &middot; Exact RepVGG Algebraic Re-Parameterisation Proof</span>
+      <button class="btn" id="copy-py" type="button">Copy Python Verification Script</button>
+    </div>
+<pre class="code" id="py-code">
+import numpy as np
+
+def conv2d_pad1(x, w, b):
+    N, Ci, Hi, Wi = x.shape
+    Co, _, kH, kW = w.shape
+    pad = kH // 2
+    xp = np.pad(x, ((0,0),(0,0),(pad,pad),(pad,pad))) if pad &gt; 0 else x
+    out = np.zeros((N, Co, Hi, Wi))
+    for i in range(Hi):
+        for j in range(Wi):
+            patch = xp[:, :, i:i+kH, j:j+kW]
+            out[:, :, i, j] = np.tensordot(patch, w, axes=([1,2,3],[1,2,3])) + b
+    return out
+
+def bn_fold(w, gamma, beta, mean, var, eps=1e-5):
+    std = np.sqrt(var + eps)
+    scale = gamma / std
+    return w * scale[:, None, None, None], beta - mean * scale
+
+def verify_repvgg_fold():
+    rng = np.random.default_rng(2027)
+    Cin, Cout = 16, 16
+    X = rng.standard_normal((2, Cin, 14, 14))
+    W3 = rng.standard_normal((Cout, Cin, 3, 3)) * 0.2
+    W1 = rng.standard_normal((Cout, Cin, 1, 1)) * 0.2
+    g3, b3, m3, v3 = rng.uniform(0.5,1.5,Cout), rng.normal(0,0.1,Cout), rng.normal(0,0.2,Cout), rng.uniform(0.5,1.5,Cout)
+    g1, b1, m1, v1 = rng.uniform(0.5,1.5,Cout), rng.normal(0,0.1,Cout), rng.normal(0,0.2,Cout), rng.uniform(0.5,1.5,Cout)
+    gi, bi, mi, vi = rng.uniform(0.5,1.5,Cout), rng.normal(0,0.1,Cout), rng.normal(0,0.2,Cout), rng.uniform(0.5,1.5,Cout)
+
+    y3 = (conv2d_pad1(X, W3, 0.0) - m3[None,:,None,None]) / np.sqrt(v3[None,:,None,None]+1e-5) * g3[None,:,None,None] + b3[None,:,None,None]
+    y1 = (conv2d_pad1(X, W1, 0.0) - m1[None,:,None,None]) / np.sqrt(v1[None,:,None,None]+1e-5) * g1[None,:,None,None] + b1[None,:,None,None]
+    yi = (X - mi[None,:,None,None]) / np.sqrt(vi[None,:,None,None]+1e-5) * gi[None,:,None,None] + bi[None,:,None,None]
+    Y_train = y3 + y1 + yi
+
+    Wi_3x3 = np.zeros((Cout, Cin, 3, 3))
+    for c in range(Cout):
+        Wi_3x3[c, c, 1, 1] = 1.0
+    W1_3x3 = np.pad(W1, ((0,0),(0,0),(1,1),(1,1)))
+    w3f, bf3 = bn_fold(W3, g3, b3, m3, v3)
+    w1f, bf1 = bn_fold(W1_3x3, g1, b1, m1, v1)
+    wif, bfi = bn_fold(Wi_3x3, gi, bi, mi, vi)
+    Y_infer = conv2d_pad1(X, w3f + w1f + wif, bf3 + bf1 + bfi)
+    max_err = float(np.max(np.abs(Y_train - Y_infer)))
+    assert max_err &lt; 1e-12
+    print(f"RepVGG Re-Param Max Parity Error = {max_err:.2e}")
+
+if __name__ == "__main__":
+    verify_repvgg_fold()
+</pre>
+  </div>
+</section>
+
+<!-- SECTION 10 -->
+<section class="chap" id="summary">
+  <div class="wrap">
+    <div class="tag">Section 10 &middot; Chapter Summary &amp; Authoritative References</div>
+    <h2>Summary, camera pipeline checklists &amp; primary literature</h2>
+
+
+
+
+
+    <div class="prose">
+      <p><strong>Edge Computer Vision</strong> unifies modern convolutional design, Vision Transformer scaling, real-time detection heads, and kernel-level camera I/O cleanly under the physical Memory Wall! Replacing naive FLOP counts with <code>ShuffleNetV2</code> Memory Access Cost equations (<code>Rule G1–G4</code>), auditing <code>t=6</code> inverted residual activation spikes inside on-chip SRAM limits, folding rich <code>3x3 + 1x1 + Identity</code> training paths into single-branch <code>RepVGG</code> / <code>MobileOne</code> deploy engines down to machine epsilon (<code>8.88e-15</code>), suppressing quadratic attention &amp; Transpose waste via <code>MobileViTv2 / FastViT</code>, eliminating <code>O(K^2)</code> CPU <code>NMS</code> clutter spikes permanently via dual-assigned <code>YOLOv10 / RT-DETR</code>, exporting compact <code>INT8 ArgMax</code> masks, binding camera CSI sensors via zero-copy <code>DMA-BUF</code>, and sculpting architectures around target <code>Latency LUTs</code> converts brittle vision prototypes into responsive production streams. Distributing heavy multi-stage perception cleanly across networked edge devices and clouds continues next inside <em class="term">Distributed Edge Intelligence (Ch. 20.9)</em>!</p>
+      <p>Apply five non-negotiable engineering safeguards across every production edge vision pipeline: validate structural channel symmetry and drop un-fused branching depth before training begins; verify <code>QARepVGG</code> / quantisation range scaling explicitly before lowering re-parameterised weights to <code>INT8</code>; strip CPU OpenCV image copies permanently in favour of hardware ISP <code>DMA-BUF</code> handles with pre-baked weight input scaling; match <code>16:9</code> or sensor native rectangles directly instead of square padding waste; and test frame-time stability under dense cluttered peak workloads rather than empty laboratory scenes cleanly!</p>
+      <p>Before scaling intelligence upward across collaborative wireless edge swarms in the next chapter, remember the core unity linking every computer vision hardware optimization covered here: real-time intelligence lives inside <strong>memory continuity</strong>, not isolated MAC density! Every pixel copied over host user-space memory, every oversized intermediate <code>t=6</code> expansion tensor evicted out to DRAM, and every quadratic CPU sorting tail steals thermal headroom away from inference fidelity—making system-wide dataflow minimalism from optical glass right through final bounding-box coordinates the defining trait of world-class edge vision engineering.</p>
+      <ul>
+        <li><strong>Optimise Memory Access Cost (Rule G1–G4) Over Theoretical Paper FLOPs:</strong> balance channels &amp; minimise fragment splits!</li>
+        <li><strong>Use Linear Structural Re-Parameterisation Safely:</strong> deploy clean planar blocks paired with <code>QARepVGG</code> INT8 protections!</li>
+        <li><strong>Keep High-Res Stages Convolutional &amp; Attention Deep (<code>Stride &ge; 16</code>):</strong> eliminate quadratic token explosions cleanly!</li>
+        <li><strong>Deploy Deterministic NMS-Free Heads &amp; On-Device ArgMax Exports:</strong> stamp out scene clutter tail latency jitter permanently!</li>
+        <li><strong>Eliminate CPU Image Scaling &amp; Copies via Hardware ISP <code>DMA-BUF</code>:</strong> slash glass-to-decision frame latency by 3x–6x!</li>
+      </ul>
+    </div>
+    <div class="prose">
+      <p><strong>Field Calibration Under Varying Lighting, Optics &amp; Sensor Temperatures:</strong> Moving high-accuracy edge vision pipelines from clean indoor benches out onto outdoor industrial vehicles uncovers subtle visual-hardware interactions often ignored in benchmark suites. Sudden automatic exposure jumps inside camera ISPs shift pixel luminance histograms rapidly, destabilising overly aggressive per-tensor INT8 activation thresholds unless stratified dusk, glare, and shadow frames populate calibration sets ahead of deployment. Similarly, verifying camera rolling-shutter skew alongside IMU angular rates and locking physical autofocus optics mechanically ensures geometric bounding boxes stay accurate across bumpy terrain cleanly.</p>
+      <p><strong>Quantitative Deployment Readiness Checklist Across Embedded Camera Nodes:</strong> Prior to freezing firmware images onto autonomous drones or factory inspection gateways, validate four hardware-software invariants jointly: verify folded RepVGG / MobileOne kernels preserve cosine parity under target quantisation modes (<code>QARepVGG</code> guards enabled); benchmark full glass-to-box latency under worst-case dense 250+ object clutter checking <code>P99</code> jitter bounds; monitor physical thermal equilibrium under realistic enclosure convection flows; and verify zero CPU RGB conversion copies persist in Nsight or kernel DMA-BUF traces cleanly.</p>
+    </div>
+    <div class="prose">
+      <p><strong>Hardware-Specific Deployment Matrix &amp; Camera Pipeline Audit Discipline:</strong> Selecting optimal edge vision backbones requires pairing silicon capabilities rigorously with operational workflow physics: bare-metal microcontrollers thrive on spatial patch-scheduled <code>MCUNet / MobileNetV2</code> blocks minimizing peak activation buffers cleanly; Tensor Core SoCs extract dramatic speedups from dense <code>RepVGG / Fused-MBConv</code> stacks once guarded cleanly by <code>QARepVGG</code> range regularisation; and mobile DSPs shine under folded <code>MobileOne / FastViT</code> token mixers decoupled cleanly from slow LayerNorm reductions.</p>
+      <p><strong>Final Reliability Safeguards Across Live Camera Pipelines:</strong> Enforce automated pre-release audits verifying three end-to-end metrics across real hardware camera rigs cleanly: confirm zero host CPU color-conversion copies sit between MIPI ISP descriptors and neural input buffers; verify geometric rolling-shutter compensation against high angular chassis turns; and monitor stratified bright-glare, backlit, and low-light validation recall following integer quantization calibration cleanly before field rollout.</p>
+    </div>
+    <div class="prose">
+      <p><strong>Production Edge Vision Reliability Benchmark Discipline:</strong> Beyond frame-rate medians inside quiet benchmarks, production vision stacks require strict worst-case verification across cluttered pedestrian zones, fast camera yaw oscillations, and dim shadow exposures. Combining one-to-one NMS-free bounding predictors, on-device integer class-map exports, folded linear depthwise operators, and latency lookup table NAS ensures deterministic sub-millisecond camera control across diverse edge platforms cleanly.</p>
+    </div>
+    <div class="prose">
+      <p><strong>Video Stream Integration &amp; Optical Calibration Discipline:</strong> Sustaining 30 to 120 FPS perception across outdoor edge robotics requires treating CMOS exposure timing, DMA ring allocation, and neural feature extraction as one single coupled pipeline cleanly. Locking hardware auto-exposure ramps conservatively shields post-training <code>INT8</code> calibration ranges against abrupt brightness flips cleanly, while folding channel mean-subtraction scaling directly inside first-layer filters converts raw <code>UINT8</code> camera textures straight into inference-ready buffers cleanly. Verifying end-to-end bounding precision under fast rotational turns and peak scene clutter guarantees dependable visual behavior across real-world conditions cleanly.</p>
+    </div>
+    <div class="prose">
+      <p><strong>Interoperable Vision Runtime Verification Across Heterogeneous Camera Silicons:</strong> Validating real-time detectors cleanly across ARM Mali, Qualcomm Hexagon, and NVIDIA Orin targets demands cross-checking memory-access footprints, quantized scale spreads, and sensor synchronization offsets uniformly within automated regression suites before deploying firmware field updates cleanly. Maintaining unified structural re-parameterisation checks and bounded memory ceilings keeps camera frame rates rock-steady across changing edge thermal environments cleanly.</p>
+    </div>
+    <h3>Authoritative References &amp; Foundational Sources</h3>
+    <ol class="refs">
+      <li>N. Ma, X. Zhang, H.-T. Zheng, and J. Sun, &ldquo;ShuffleNet V2: Practical guidelines for efficient CNN architecture design,&rdquo; <em>ECCV</em>, pp. 116&ndash;131, 2018.</li>
+      <li>M. Sandler, A. Howard, M. Zhu, A. Zhmoginov, and L.-C. Chen, &ldquo;MobileNetV2: Inverted residuals and linear bottlenecks,&rdquo; <em>CVPR</em>, pp. 4510&ndash;4520, 2018.</li>
+      <li>A. Howard, M. Sandler, G. Chu, L.-C. Chen, B. Chen, M. Tan, et al., &ldquo;Searching for MobileNetV3,&rdquo; <em>ICCV</em>, pp. 1314&ndash;1324, 2019.</li>
+      <li>X. Ding, X. Zhang, N. Ma, J. Han, G. Ding, and J. Sun, &ldquo;RepVGG: Making VGG-style ConvNets great again,&rdquo; <em>CVPR</em>, pp. 13733&ndash;13742, 2021.</li>
+      <li>X. Chu, L. Li, and B. Zhang, &ldquo;Make RepVGG greater again: A quantization-aware approach,&rdquo; <em>AAAI</em>, 2024.</li>
+      <li>P. K. A. Vasu, J. Gabriel, J. Zhu, O. Tuzel, and A. Ranjan, &ldquo;MobileOne: An improved one millisecond mobile backbone,&rdquo; <em>CVPR</em>, pp. 7907&ndash;7917, 2023.</li>
+      <li>P. K. A. Vasu, J. Gabriel, J. Zhu, O. Tuzel, and A. Ranjan, &ldquo;FastViT: A fast hybrid vision transformer using structural reparameterization,&rdquo; <em>ICCV</em>, pp. 5785&ndash;5795, 2023.</li>
+      <li>S. Mehta and M. Rastegari, &ldquo;Separable self-attention for mobile vision transformers,&rdquo; <em>Transactions on Machine Learning Research (TMLR)</em>, 2023.</li>
+      <li>A. Wang, H. Chen, L. Liu, K. Chen, Z. Lin, J. Han, and G. Ding, &ldquo;YOLOv10: Real-time end-to-end object detection,&rdquo; <em>NeurIPS</em>, 2024.</li>
+      <li>Y. Zhao, W. Lv, S. Xu, J. Wei, G. Wang, Q. Dang, Y. Liu, and J. Chen, &ldquo;DETRs beat YOLOs on real-time object detection,&rdquo; <em>CVPR</em>, pp. 16965&ndash;16974, 2024.</li>
+      <li>C. Yu, J. Wang, C. Peng, C. Gao, G. Yu, and N. Sang, &ldquo;BiSeNet: Bilateral segmentation network for real-time semantic segmentation,&rdquo; <em>ECCV</em>, pp. 325&ndash;341, 2018.</li>
+      <li>E. Xie, W. Wang, Z. Yu, A. Anandkumar, J. M. Alvarez, and P. Luo, &ldquo;SegFormer: Simple and efficient design for semantic segmentation with transformers,&rdquo; <em>NeurIPS</em>, 2021.</li>
+      <li>B. Wu, X. Dai, P. Zhang, Y. Wang, F. Sun, Y. Wu, et al., &ldquo;FBNet: Hardware-aware efficient ConvNet design via differentiable neural architecture search,&rdquo; <em>CVPR</em>, pp. 10734&ndash;10742, 2019.</li>
+      <li>H. Cai, C. Gan, T. Wang, Z. Zhang, and S. Han, &ldquo;Once-for-All: Train one network and specialize it for efficient deployment,&rdquo; <em>ICLR</em>, 2020.</li>
+      <li>K. Han, Y. Wang, Q. Tian, J. Guo, C. Xu, and C. Xu, &ldquo;GhostNet: More features from cheap operations,&rdquo; <em>CVPR</em>, pp. 1580&ndash;1589, 2020.</li>
+    </ol>
+    <div class="chap-nav">
+      <a href="../tensorrt-hardware-acceleration/">&larr; Previous: TensorRT and Hardware Acceleration (Ch. 20.7)</a>
+      <span>Part XX &middot; Edge AI, TinyML &amp; Intelligent IoT &middot; Chapter 20.8</span>
+      <a href="../distributed-edge-intelligence/">Next: Distributed Edge Intelligence (Ch. 20.9) &rarr;</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="ft">
+  <div class="wrap">
+    <div><strong>Dr. Anubha Parashar</strong> &middot; AI Interactive Lecture Book &middot; Ch. 20.8 Edge Computer Vision</div>
+    <div><a href="../">&uarr; Full Curriculum Index</a></div>
+  </div>
+</footer>
+
+<nav class="lx" aria-label="Chapter quick index">
+  <a href="#shufflenet-memory-access-laws"><i>01</i>MAC vs Memory Cost</a>
+  <a href="#inverted-residuals-sram-bloat"><i>02</i>Inverted Residuals</a>
+  <a href="#repvgg-structural-reparam"><i>03</i>RepVGG Re-Param</a>
+  <a href="#hybrid-edge-vision-transformers"><i>04</i>Edge ViTs</a>
+  <a href="#nms-free-edge-detection"><i>05</i>Edge Detectors &amp; NMS</a>
+  <a href="#edge-segmentation-temporal-flow"><i>06</i>Seg &amp; Video Flow</a>
+  <a href="#camera-isp-zero-copy-dma"><i>07</i>Zero-Copy ISP Rings</a>
+  <a href="#hardware-aware-nas-latency-luts"><i>08</i>Latency-LUT NAS</a>
+  <a href="#project"><i>09</i>Vision Lab</a>
+  <a href="#summary"><i>10</i>Summary</a>
+</nav>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const C = { bg: '#ffffff', fg: '#16202A', muted: '#586572', line: '#D6DCE1', soft: '#E8ECEF', ink: '#2747C9', lda: '#166534', cA: '#0F8278', cB: '#CF7F12', cC: '#BE2F48', purple: '#7848A4' };
+  const DPR = () => Math.min(2, window.devicePixelRatio || 1);
+  function prep(id) {
+    const cv = document.getElementById(id); if (!cv) return null;
+    const rc = cv.getBoundingClientRect(), d = DPR();
+    const w = Math.max(280, Math.round(rc.width || cv.parentElement?.clientWidth || 640));
+    const h = Math.max(190, Math.round(rc.height || w * 0.625));
+    if (cv.width !== w * d || cv.height !== h * d) { cv.width = w * d; cv.height = h * d; }
+    const ctx = cv.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || C.bg;
+    ctx.fillRect(0, 0, w, h);
+    return { ctx, w, h };
+  }
+  function grid(ctx, p, x0, x1, y0, y1, xl, yl, ny = 4) {
+    const { l, r, t, b } = p;
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1;
+    for (let i = 0; i <= ny; i++) {
+      const yy = t + (b - t) * (i / ny);
+      ctx.beginPath(); ctx.moveTo(l, yy); ctx.lineTo(r, yy); ctx.stroke();
+      const val = y1 - (y1 - y0) * (i / ny);
+      ctx.fillStyle = C.muted; ctx.font = '10px "IBM Plex Mono", monospace'; ctx.textAlign = 'right';
+      ctx.fillText(Math.abs(val) >= 100 ? val.toFixed(0) : val.toFixed(2), l - 6, yy + 3.5);
+    }
+    ctx.beginPath(); ctx.moveTo(l, t); ctx.lineTo(l, b); ctx.lineTo(r, b); ctx.strokeStyle = C.muted; ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10.5px "IBM Plex Sans", sans-serif'; ctx.textAlign = 'right'; ctx.fillText(xl, r, b + 20);
+    ctx.textAlign = 'left'; ctx.fillText(yl, l + 4, t - 6);
+  }
+  const mapX = (x, x0, x1, p) => p.l + ((x - x0) / (x1 - x0 || 1)) * (p.r - p.l);
+  const mapY = (y, y0, y1, p) => p.b - ((y - y0) / (y1 - y0 || 1)) * (p.b - p.t);
+
+
+  const K = { pri: '#1765a3', sec: '#0f766e', warn: '#b45309', acc: '#b91c1c', mut: '#64748b', gri: '#d8e0eb', dark: '#0f172a' };
+  const el = id => document.getElementById(id);
+  function seg(cvId, fn) {
+    const btns = $$('#top .seg button');
+    const st = { value: btns[0] ? btns[0].dataset.hm : '' };
+    btns.forEach(b => b.addEventListener('click', () => {
+      btns.forEach(z => z.classList.remove('active'));
+      b.classList.add('active');
+      st.value = b.dataset.hm;
+      fn(st.value);
+    }));
+    const hStep = el('hero-step');
+    if (hStep && btns.length) hStep.addEventListener('click', () => {
+      const idx = (btns.findIndex(b => b.classList.contains('active')) + 1) % btns.length;
+      btns[idx].click();
+    });
+    return st;
+  }
+
+  function drawAxes(ctx, w, h, pad, xl, yl) {
+    ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(pad, pad); ctx.lineTo(pad, h - pad); ctx.lineTo(w - pad, h - pad); ctx.stroke();
+    ctx.fillStyle = K.mut; ctx.font = '11px Inter, sans-serif'; ctx.textAlign = 'center';
+    if (xl) ctx.fillText(xl, w / 2, h - 8);
+    if (yl) { ctx.save(); ctx.translate(14, h / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(yl, 0, 0); ctx.restore(); }
+  }
+
+  function renderHero(mode) {
+    const { ctx, w, h } = prep('hero-cv'); ctx.clearRect(0, 0, w, h);
+    const pad = 42, pw = w - 2 * pad, ph = h - 2 * pad;
+    drawAxes(ctx, w, h, pad, mode === 'inv' ? 'Network Spatial Stages' : (mode === 'isp' ? 'Camera Data Pipeline Stage' : 'Training vs Deployment Topology'), mode === 'inv' ? 'Activation SRAM MB' : (mode === 'isp' ? 'Latency ms' : 'Branch Tensor Buffers'));
+    if (mode === 'rep' || !mode) {
+      [['Train 3-Branch (3 Buffers + Add)', 1.0, K.acc], ['2-Branch Skip', 0.68, K.warn], ['RepVGG Single 3x3 (1 Buffer)', 0.34, K.sec]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 5.2, x = pad + 26 + idx * (pw / 3.1), bh = v * ph;
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 9.5px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm, x + bw / 2, h - pad - bh - 6);
+      });
+    } else if (mode === 'inv') {
+      [['Standard ResNet', 0.32, K.pri], ['MBConv t=6 Spike', 0.96, K.acc], ['Patch-Tiled MBConv', 0.24, K.sec]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 5.2, x = pad + 26 + idx * (pw / 3.1), bh = v * ph;
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 9.5px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm, x + bw / 2, h - pad - bh - 6);
+      });
+    } else {
+      [['OpenCV CPU Copy (18 ms)', 0.92, K.acc], ['Mapped Pinned (8 ms)', 0.45, K.warn], ['DMA-BUF + NPU (3.4 ms)', 0.22, K.sec]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 5.2, x = pad + 26 + idx * (pw / 3.1), bh = v * ph;
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 9.5px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm, x + bw / 2, h - pad - bh - 6);
+      });
+    }
+  }
+  const heroSeg = seg('hero-cv', renderHero);
+
+  function updS1() {
+    const r = +el('s1-rat').value, g = +el('s1-g').value, br = +el('s1-br').value;
+    el('s1-rat-o').value = r.toFixed(2) + ':1'; el('s1-g-o').value = 'g=' + g; el('s1-br-o').value = br + ' paths';
+    const macRatio = (0.5 * (Math.sqrt(r) + 1 / Math.sqrt(r))) * Math.sqrt(g);
+    const brOver = (br - 1) * 18, effI = Math.max(4, 180 / macRatio), ms = (1.8 * macRatio) * (1 + brOver / 100);
+    el('s1-k1').textContent = macRatio.toFixed(2) + 'x'; el('s1-k2').textContent = '+' + brOver + '%'; el('s1-k3').textContent = effI.toFixed(0) + ' ops/B'; el('s1-k4').textContent = ms.toFixed(2) + ' ms';
+    el('s1-say').textContent = 'Channel ratio ' + r.toFixed(2) + ' with g=' + g + ' groups & ' + br + ' branches incurs ' + macRatio.toFixed(2) + 'x MAC_mem penalty (' + ms.toFixed(2) + ' ms)!';
+
+    const pad = 34;
+    const c1 = prep('s1-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Channel Ratio C_out / C_in', 'Rel MAC_mem');
+    c1.ctx.strokeStyle = K.pri; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let i = 0; i <= 30; i++) { const rv = 0.25 + (i / 30) * 3.75, mv = 0.5 * (Math.sqrt(rv) + 1 / Math.sqrt(rv)), x = pad + (i / 30) * pw, y = c1.h - pad - Math.min(1, (mv - 0.85) / 0.85) * ph; i ? c1.ctx.lineTo(x, y) : c1.ctx.moveTo(x, y); }
+    c1.ctx.stroke();
+    c1.ctx.fillStyle = K.acc; c1.ctx.beginPath(); c1.ctx.arc(pad + ((r - 0.25) / 3.75) * pw, c1.h - pad - Math.min(1, (0.5 * (Math.sqrt(r) + 1 / Math.sqrt(r)) - 0.85) / 0.85) * ph, 5, 0, Math.PI * 2); c1.ctx.fill();
+
+    const c2 = prep('s1-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Same-FLOP Topologies', 'Latency ms');
+    [['Balanced 1:1', 1.8, K.sec], ['Current Config', ms, K.warn], ['High g+Split', 5.2, K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.8, x = pad + 18 + idx * (pw2 / 3.1), bh = Math.min(1, v / 8.0) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(1), x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS2() {
+    const t = +el('s2-t').value, hw = +el('s2-hw').value, p = +el('s2-tile').value;
+    el('s2-t-o').value = 't=' + t; el('s2-hw-o').value = hw + 'x' + hw; el('s2-tile-o').value = p + ' strips';
+    const cIn = 24, expC = cIn * t, peakKB = ((hw * hw * expC) / p) / 1024;
+    const pwMac = (2 * cIn * expC) / (2 * cIn * expC + 9 * expC) * 100, risk = peakKB > 512 ? 'High (Spills)' : 'Safe In SRAM';
+    el('s2-k1').textContent = expC + ' ch'; el('s2-k2').textContent = peakKB.toFixed(0) + ' KB'; el('s2-k3').textContent = pwMac.toFixed(0) + '%'; el('s2-k4').textContent = risk;
+    el('s2-say').textContent = 'MBConv t=' + t + ' at ' + hw + 'x' + hw + ' across ' + p + ' spatial stripes requires ' + peakKB.toFixed(0) + ' KB SRAM (' + risk + ')!';
+
+    const pad = 34;
+    const c1 = prep('s2-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Memory Mode vs 512 KB Limit', 'Peak KB');
+    c1.ctx.strokeStyle = K.acc; c1.ctx.setLineDash([4, 4]); const yLim = c1.h - pad - (512 / 3500) * ph; c1.ctx.beginPath(); c1.ctx.moveTo(pad, yLim); c1.ctx.lineTo(pad + pw, yLim); c1.ctx.stroke(); c1.ctx.setLineDash([]);
+    [['Full Tensor', hw * hw * expC / 1024, K.acc], ['Tiled (' + p + 'x)', peakKB, peakKB <= 512 ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4, x = pad + 32 + idx * (pw / 2.2), bh = Math.min(1, v / 3500) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9.5px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm, x + bw / 2, c1.h - pad - bh - 5);
+    });
+
+    const c2 = prep('s2-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Input x (-4..4)', 'Activation y');
+    c2.ctx.strokeStyle = K.pri; c2.ctx.lineWidth = 2; c2.ctx.beginPath();
+    for (let i = 0; i <= 40; i++) { const vx = -4 + (i / 40) * 8, sw = vx / (1 + Math.exp(-vx)), x = pad + (i / 40) * pw2, y = c2.h - pad - ((sw + 0.4) / 4.4) * ph2; i ? c2.ctx.lineTo(x, y) : c2.ctx.moveTo(x, y); }
+    c2.ctx.stroke();
+    c2.ctx.strokeStyle = K.sec; c2.ctx.setLineDash([4, 3]); c2.ctx.beginPath();
+    for (let i = 0; i <= 40; i++) { const vx = -4 + (i / 40) * 8, hsw = vx * Math.max(0, Math.min(6, vx + 3)) / 6, x = pad + (i / 40) * pw2, y = c2.h - pad - ((hsw + 0.4) / 4.4) * ph2; i ? c2.ctx.lineTo(x, y) : c2.ctx.moveTo(x, y); }
+    c2.ctx.stroke(); c2.ctx.setLineDash([]);
+  }
+
+  function updS3() {
+    const k = +el('s3-k').value, dep = +el('s3-dep').value, sig = +el('s3-sig').value;
+    el('s3-k-o').value = k + ' branches'; el('s3-dep-o').value = dep ? 'Folded 3x3' : 'Live Train'; el('s3-sig-o').value = sig + 'x Ratio';
+    const liveBuf = dep ? 1 : k + 1, sav = dep ? ((k - 1) / k) * 66 : 0, npu = dep ? (1.35 + k * 0.25) : 1.0;
+    const ptqDrop = sig > 4 ? ((sig - 4) * 1.4).toFixed(1) + '% Q-err' : '<0.3% Clean';
+    el('s3-k1').textContent = '8.88e-15'; el('s3-k2').textContent = liveBuf + ' buf'; el('s3-k3').textContent = sav.toFixed(0) + '%'; el('s3-k4').textContent = npu.toFixed(2) + 'x';
+    el('s3-say').textContent = (dep ? 'Folded RepVGG 3x3 keeps exact 8.88e-15 numerical parity with ' + liveBuf + ' buffer & ' + npu.toFixed(2) + 'x NPU speedup! (' + ptqDrop + ')' : 'Unfolded training graph materialises ' + liveBuf + ' parallel tensors!');
+
+    const pad = 34;
+    const c1 = prep('s3-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Topology Mode', 'Rel Runtime');
+    [['Multi-Branch Train', 1.0, K.acc], ['Selected (' + (dep ? 'Folded' : 'Live') + ')', 1 / npu, dep ? K.sec : K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4, x = pad + 32 + idx * (pw / 2.2), bh = v * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9.5px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm, x + bw / 2, c1.h - pad - bh - 5);
+    });
+
+    const c2 = prep('s3-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Identity Spike Scale', 'INT8 Accuracy %');
+    c2.ctx.strokeStyle = K.pri; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let s = 1; s <= 12; s++) { const acc = 72.5 - Math.max(0, s - 3) * 1.4, x = pad + ((s - 1) / 11) * pw2, y = c2.h - pad - ((acc - 50) / 25) * ph2; s === 1 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+    c2.ctx.fillStyle = K.acc; c2.ctx.beginPath(); c2.ctx.arc(pad + ((sig - 1) / 11) * pw2, c2.h - pad - ((72.5 - Math.max(0, sig - 3) * 1.4 - 50) / 25) * ph2, 5, 0, Math.PI * 2); c2.ctx.fill();
+  }
+
+  function updS4() {
+    const res = +el('s4-res').value, str = +el('s4-str').value, lin = +el('s4-typ').value;
+    el('s4-res-o').value = res + 'px'; el('s4-str-o').value = 'stride ' + str; el('s4-typ-o').value = lin ? 'Linear SepAttn' : 'Quad MHSA';
+    const toks = Math.round((res / str) * (res / str)), matMB = lin ? (toks * 64 * 2) / 1e6 : (toks * toks * 4 * 4) / 1e6;
+    const normPct = lin ? 12 : 34, ms = lin ? 0.6 + toks * 0.0028 : 0.7 + (toks * toks) * 0.000012;
+    el('s4-k1').textContent = toks + ' tok'; el('s4-k2').textContent = matMB.toFixed(2) + ' MB'; el('s4-k3').textContent = normPct + '%'; el('s4-k4').textContent = ms.toFixed(2) + ' ms';
+    el('s4-say').textContent = 'At ' + res + 'px / stride ' + str + ' (' + toks + ' tokens), ' + (lin ? 'Separable Linear Attn avoids N^2 allocation cleanly (' + ms.toFixed(2) + ' ms)!' : 'Full quadratic MHSA requires ' + matMB.toFixed(2) + ' MB (' + ms.toFixed(2) + ' ms)!');
+
+    const pad = 34;
+    const c1 = prep('s4-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Input px (224..768)', 'Latency ms');
+    [0, 1].forEach(tp => {
+      c1.ctx.strokeStyle = tp ? K.sec : K.acc; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+      for (let r2 = 224; r2 <= 768; r2 += 64) { const tk = Math.pow(r2 / str, 2), tm = tp ? 0.6 + tk * 0.0028 : 0.7 + tk * tk * 0.000012, x = pad + ((r2 - 224) / 544) * pw, y = c1.h - pad - Math.min(1, tm / 45) * ph; r2 === 224 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+      c1.ctx.stroke();
+    });
+
+    const c2 = prep('s4-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Execution Component', '% Share');
+    [['Conv/GEMM', lin ? 0.68 : 0.42, K.pri], ['Softmax/LN', lin ? 0.14 : 0.34, K.acc], ['Reshape/DMA', lin ? 0.18 : 0.24, K.warn]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 5, x = pad + 18 + idx * (pw2 / 3.1), bh = v * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm, x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS5() {
+    const Kdet = +el('s5-k').value, md = +el('s5-nms').value, p3 = +el('s5-p3').value;
+    el('s5-k-o').value = Kdet + ' boxes'; el('s5-nms-o').value = ['CPU NMS', 'GPU EfficientNMS', 'NMS-Free 1to1'][md]; el('s5-p3-o').value = p3 ? 'P3+P4+P5' : 'P4+P5 Only';
+    const post = md === 2 ? 0.08 : (md === 1 ? 0.35 : 0.4 + 0.000018 * Kdet * Kdet);
+    const body = p3 ? 4.8 : 2.6, tot = body + post, fps = 1000 / tot;
+    el('s5-k1').textContent = post.toFixed(2) + ' ms'; el('s5-k2').textContent = body.toFixed(1) + ' ms'; el('s5-k3').textContent = tot.toFixed(2) + ' ms'; el('s5-k4').textContent = fps.toFixed(0) + ' FPS';
+    el('s5-say').textContent = (md === 2 ? 'NMS-free 1-to-1 head stays pinned at 0.08 ms regardless of ' + Kdet + ' objects (' + fps.toFixed(0) + ' FPS)!' : 'Greedy NMS scales with ' + Kdet + ' detections adding ' + post.toFixed(2) + ' ms post-processing!');
+
+    const pad = 34;
+    const c1 = prep('s5-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Scene Crowd Boxes K', 'NMS Time ms');
+    c1.ctx.strokeStyle = K.acc; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let k = 10; k <= 1000; k += 30) { const yv = 0.4 + 0.000018 * k * k, x = pad + (k / 1000) * pw, y = c1.h - pad - Math.min(1, yv / 20) * ph; k === 10 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    c1.ctx.strokeStyle = K.sec; c1.ctx.beginPath(); c1.ctx.moveTo(pad, c1.h - pad - 4); c1.ctx.lineTo(pad + pw, c1.h - pad - 4); c1.ctx.stroke();
+
+    const c2 = prep('s5-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Pipeline Components', 'ms');
+    [['Backbone', 2.0, K.pri], ['Neck ' + (p3 ? 'P3-5' : 'P4-5'), p3 ? 2.8 : 0.6, K.warn], ['Post NMS', post, K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 5, x = pad + 18 + idx * (pw2 / 3.1), bh = Math.min(1, v / 15) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(1), x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS6() {
+    const kk = +el('s6-k').value, cls = +el('s6-cls').value, arg = +el('s6-arg').value;
+    el('s6-k-o').value = 'K_key=' + kk; el('s6-cls-o').value = cls + ' cls'; el('s6-arg-o').value = arg ? 'INT8 ArgMax' : 'FP32 Logits';
+    const avgMs = (1 / kk) * 14.0 + ((kk - 1) / kk) * 3.2 + 1.8;
+    const outMB = arg ? (1024 * 512) / 1e6 : (1024 * 512 * cls * 4) / 1e6;
+    const drift = kk > 5 ? 'High Occlusion' : (kk > 2 ? 'Moderate' : 'Minimal');
+    el('s6-k1').textContent = avgMs.toFixed(2) + ' ms'; el('s6-k2').textContent = outMB.toFixed(2) + ' MB'; el('s6-k3').textContent = drift; el('s6-k4').textContent = (1000 / avgMs).toFixed(0) + ' FPS';
+    el('s6-say').textContent = 'Keyframe interval K=' + kk + ' cuts avg inference to ' + avgMs.toFixed(2) + ' ms; on-device ArgMax outputs ' + outMB.toFixed(2) + ' MB vs full logits!';
+
+    const pad = 34;
+    const c1 = prep('s6-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Keyframe Period K (1..10)', 'Avg ms');
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let k = 1; k <= 10; k++) { const m = (1 / k) * 14 + ((k - 1) / k) * 3.2 + 1.8, x = pad + ((k - 1) / 9) * pw, y = c1.h - pad - (m / 18) * ph; k === 1 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    c1.ctx.fillStyle = K.acc; c1.ctx.beginPath(); c1.ctx.arc(pad + ((kk - 1) / 9) * pw, c1.h - pad - (avgMs / 18) * ph, 5, 0, Math.PI * 2); c1.ctx.fill();
+
+    const c2 = prep('s6-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Output Format', 'Export MB');
+    const fpMB = (1024 * 512 * cls * 4) / 1e6;
+    [['FP32 (' + cls + ' ch)', fpMB, K.acc], ['ArgMax UINT8', 0.52, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4, x = pad + 32 + idx * (pw2 / 2.2), bh = Math.min(1, v / 85) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(1), x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS7() {
+    const mp = +el('s7-mp').value, zc = +el('s7-zc').value, pan = +el('s7-pan').value;
+    el('s7-mp-o').value = mp + ' MP'; el('s7-zc-o').value = zc ? 'DMA-BUF ZeroCopy' : 'OpenCV CPU Copy'; el('s7-pan-o').value = pan + ' deg/s';
+    const mb = mp * 3, prepMs = zc ? 0.25 : 4.2 + mp * 4.5, tot = prepMs + 3.4, skew = (pan * 18 * 0.020);
+    el('s7-k1').textContent = mb.toFixed(1) + ' MB'; el('s7-k2').textContent = prepMs.toFixed(2) + ' ms'; el('s7-k3').textContent = tot.toFixed(2) + ' ms'; el('s7-k4').textContent = skew.toFixed(1) + ' px';
+    el('s7-say').textContent = (zc ? 'DMA-BUF eliminates CPU buffer copy leaving only 0.25 ms GPU resize (' + tot.toFixed(2) + ' ms E2E)!' : 'OpenCV CPU resize/copy burns ' + prepMs.toFixed(1) + ' ms per ' + mp + 'MP frame!');
+
+    const pad = 34;
+    const c1 = prep('s7-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Ingestion Method', 'E2E Frame ms');
+    [['OpenCV CPU', 4.2 + mp * 4.5 + 3.4, K.acc], ['Zero-Copy DMA', 3.65, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4, x = pad + 32 + idx * (pw / 2.2), bh = Math.min(1, v / 45) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9.5px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v.toFixed(1), x + bw / 2, c1.h - pad - bh - 5);
+    });
+
+    const c2 = prep('s7-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Scanline y (Top->Bottom)', 'Skew px');
+    c2.ctx.strokeStyle = K.warn; c2.ctx.lineWidth = 2.4; c2.ctx.beginPath(); c2.ctx.moveTo(pad, c2.h - pad); c2.ctx.lineTo(pad + pw2, c2.h - pad - Math.min(1, skew / 70) * ph2); c2.ctx.stroke();
+  }
+
+  function updS8() {
+    const bud = +el('s8-bud').value, gam = +el('s8-gam').value, sram = +el('s8-sram').value;
+    el('s8-bud-o').value = bud.toFixed(1) + ' ms'; el('s8-gam-o').value = gam.toFixed(2); el('s8-sram-o').value = sram + ' KB';
+    const lutMs = Math.min(bud, bud * 0.94), estAcc = Math.min(81.5, 62 + 8.4 * Math.log(lutMs + 0.6) - (sram < 512 ? 2.1 : 0));
+    const mix = bud < 3 ? '3x3 Slim DW' : (sram < 768 ? 'Patch RepVGG' : '5x5 + FastViT');
+    el('s8-k1').textContent = lutMs.toFixed(2) + ' ms'; el('s8-k2').textContent = Math.min(sram, Math.round(bud * 140)) + ' KB'; el('s8-k3').textContent = estAcc.toFixed(1) + '%'; el('s8-k4').textContent = mix;
+    el('s8-say').textContent = 'Target budget ' + bud.toFixed(1) + ' ms under ' + sram + ' KB SRAM selects ' + mix + ' achieving ~' + estAcc.toFixed(1) + '% ImageNet Top-1!';
+
+    const pad = 34;
+    const c1 = prep('s8-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'NPU Time (ms)', 'Top-1 %');
+    c1.ctx.strokeStyle = K.mut; c1.ctx.setLineDash([4, 3]); c1.ctx.beginPath();
+    for (let t = 1.5; t <= 15; t += 1) { const a = 59 + 7.5 * Math.log(t + 0.6), x = pad + ((t - 1.5) / 13.5) * pw, y = c1.h - pad - ((a - 55) / 28) * ph; t === 1.5 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke(); c1.ctx.setLineDash([]);
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.4; c1.ctx.beginPath();
+    for (let t = 1.5; t <= 15; t += 1) { const a = 62 + 8.4 * Math.log(t + 0.6), x = pad + ((t - 1.5) / 13.5) * pw, y = c1.h - pad - ((a - 55) / 28) * ph; t === 1.5 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+
+    const c2 = prep('s8-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'LUT vs Silicon Measured', 'ms');
+    [['LUT Pred', lutMs, K.pri], ['Board Real', lutMs * 1.03, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4, x = pad + 32 + idx * (pw2 / 2.2), bh = Math.min(1, v / 16) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(2), x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updProj() {
+    const t = +el('p-t').value, Kbox = +el('p-box').value, opt = +el('p-opt').value;
+    el('p-t-o').value = 't=' + t; el('p-box-o').value = Kbox + ' obj'; el('p-opt-o').value = opt ? 'Full Edge Opt' : 'Baseline Raw';
+    const peakMB = (112 * 112 * 24 * t) / (opt ? 4e6 : 1e6);
+    const nmsMs = opt ? 0.08 : 0.4 + 0.000018 * Kbox * Kbox;
+    const ispMs = opt ? 0.25 : 8.5, netMs = opt ? 2.6 : 5.2, totMs = ispMs + netMs + nmsMs, fps = 1000 / totMs;
+    el('p-k1').textContent = '8.88e-15'; el('p-k2').textContent = peakMB.toFixed(2) + ' MB'; el('p-k3').textContent = totMs.toFixed(2) + ' ms'; el('p-k4').textContent = fps.toFixed(0) + ' FPS';
+    el('p-say').textContent = 'RepVGG 8.88e-15 parity | Peak t=' + t + ' buffer=' + peakMB.toFixed(2) + ' MB | Glass-to-Box=' + totMs.toFixed(2) + ' ms (' + fps.toFixed(0) + ' FPS across ' + Kbox + ' boxes)!';
+
+    const pad = 34;
+    const p1 = prep('p-cv1'); p1.ctx.clearRect(0, 0, p1.w, p1.h);
+    const pw1 = p1.w - 2 * pad, ph1 = p1.h - 2 * pad; drawAxes(p1.ctx, p1.w, p1.h, pad, 'RepVGG Fold Parity', 'Buffers');
+    [['Train 3-Path', 3, K.acc], ['Deploy 3x3', 1, K.sec]].forEach(([nm, v, c], idx) => {
+      const bw = pw1 / 4, x = pad + 24 + idx * (pw1 / 2.2), bh = (v / 3.5) * ph1;
+      p1.ctx.fillStyle = c; p1.ctx.fillRect(x, p1.h - pad - bh, bw, bh);
+      p1.ctx.fillStyle = K.dark; p1.ctx.font = 'bold 9.5px Inter,sans-serif'; p1.ctx.textAlign = 'center'; p1.ctx.fillText(nm, x + bw / 2, p1.h - pad - bh - 5);
+    });
+
+    const p2 = prep('p-cv2'); p2.ctx.clearRect(0, 0, p2.w, p2.h);
+    const pw2 = p2.w - 2 * pad, ph2 = p2.h - 2 * pad; drawAxes(p2.ctx, p2.w, p2.h, pad, 'Expansion t', 'Peak SRAM MB');
+    p2.ctx.fillStyle = peakMB <= 1.0 ? K.sec : K.warn; p2.ctx.fillRect(pad + pw2 * 0.35, p2.h - pad - Math.min(1, peakMB / 2.6) * ph2, pw2 * 0.3, Math.min(1, peakMB / 2.6) * ph2);
+
+    const p3 = prep('p-cv3'); p3.ctx.clearRect(0, 0, p3.w, p3.h);
+    const pw3 = p3.w - 2 * pad, ph3 = p3.h - 2 * pad; drawAxes(p3.ctx, p3.w, p3.h, pad, 'Latency Split', 'ms');
+    [['ISP/Prep', ispMs, K.pri], ['Backbone', netMs, K.sec], ['Post NMS', nmsMs, K.warn]].forEach(([nm, v, c], idx) => {
+      const bw = pw3 / 5, x = pad + 16 + idx * (pw3 / 3.1), bh = Math.min(1, v / 15) * ph3;
+      p3.ctx.fillStyle = c; p3.ctx.fillRect(x, p3.h - pad - bh, bw, bh);
+      p3.ctx.fillStyle = K.dark; p3.ctx.font = 'bold 9px Inter,sans-serif'; p3.ctx.textAlign = 'center'; p3.ctx.fillText(nm, x + bw / 2, p3.h - pad - bh - 5);
+    });
+  }
+
+  [
+    [['s1-rat','s1-g','s1-br'], updS1], [['s2-t','s2-hw','s2-tile'], updS2], [['s3-k','s3-dep','s3-sig'], updS3],
+    [['s4-res','s4-str','s4-typ'], updS4], [['s5-k','s5-nms','s5-p3'], updS5], [['s6-k','s6-cls','s6-arg'], updS6],
+    [['s7-mp','s7-zc','s7-pan'], updS7], [['s8-bud','s8-gam','s8-sram'], updS8], [['p-t','p-box','p-opt'], updProj]
+  ].forEach(([ids, fn]) => ids.forEach(i => el(i).addEventListener('input', fn)));
+
+  el('p-run').addEventListener('click', updProj);
+  el('p-def').addEventListener('click', () => { el('p-t').value = 6; el('p-box').value = 250; el('p-opt').value = 1; updProj(); });
+
+  function drawAll() {
+    renderHero(heroSeg.value);
+    updS1(); updS2(); updS3(); updS4(); updS5(); updS6(); updS7(); updS8(); updProj();
+  }
+
+
+  $('#copy-py').addEventListener('click', () => { try { navigator.clipboard?.writeText($('#py-code').textContent)?.catch(() => {}); } catch {} });
+  const secs = [...document.querySelectorAll('section.chap')];
+  const obs = new IntersectionObserver(es => {
+    for (const e of es) if (e.isIntersecting) {
+      const id = e.target.id;
+      $$('#navlinks a, .lx a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + id));
+    }
+  }, { rootMargin: '-45% 0px -45% 0px' });
+  secs.forEach(s => obs.observe(s));
+  window.addEventListener('scroll', () => {
+    const h = document.documentElement.scrollHeight - window.innerHeight;
+    $('#progress').style.width = (h > 0 ? Math.min(100, (window.scrollY / h) * 100) : 0) + '%';
+  }, { passive: true });
+  window.addEventListener('resize', drawAll);
+  drawAll();
+})();
+</script>
+</body>
+</html>

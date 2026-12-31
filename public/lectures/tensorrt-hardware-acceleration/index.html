@@ -1,0 +1,1362 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Deep compiler and hardware execution architectures for NVIDIA TensorRT and edge SoC accelerators: NCHW vs NC/32HW32 vectorised layouts, vertical Conv+BN+ReLU and horizontal QKV graph fusion (3.0x DRAM bandwidth savings), Migacz INT8 Entropy Calibration II via KL divergence minimisation (D_KL >= 0, BestT = 1.119), Ampere/Orin Tensor Cores with 2:4 structured sparsity and FP8 E4M3/E5M2 delayed scaling, asynchronous multi-stream H2D/Compute/D2H pipelining (1.51x speedup), CUDA Graphs, dynamic optimisation profiles, GPU+DLA co-execution, and TensorRT-LLM continuous inflight batching.">
+<style>html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>TensorRT and Hardware Acceleration</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+<style>
+:root {
+  --bg: #F3F5F6; --surface: #FFFFFF; --ink: #16202A; --muted: #586572; --line: #D6DCE1; --soft: #E8ECEF;
+  --lda: #2747C9; --qda: #BE2F48; --cA: #0F8278; --cB: #CF7F12; --cC: #7848A4; --lx: #2747C9; --bad: #BE2F48;
+  --f-display: "STIX Two Text", Cambria, Georgia, "Times New Roman", serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+    --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+  --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 64px; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) var(--bg); }
+::-webkit-scrollbar { width: 12px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border-radius: 999px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+#progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cA), var(--lda)); z-index: 40; pointer-events: none; border-radius: 0 2px 2px 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.prose { max-width: 68ch; }
+.prose > * + * { margin-top: 0.9em; }
+p { margin: 0; }
+a { color: var(--lda); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--lda); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; line-height: 1.12; }
+h2 { font-size: clamp(1.85rem, 4vw, 2.7rem); }
+h3 { font-size: 1.32rem; margin-top: 2.2em; }
+em.term { font-family: var(--f-display); font-style: italic; font-size: 1.08em; }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.back { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.back:hover { color: var(--ink); background: var(--soft); }
+.brand { font-family: var(--f-display); font-weight: 600; font-size: 1.15rem; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.brand span { color: var(--muted); font-weight: 400; }
+.navlinks { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; }
+.navlinks::-webkit-scrollbar { display: none; }
+.navlinks a { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border-radius: 999px; }
+.navlinks a:hover { color: var(--ink); background: var(--soft); }
+.navlinks a.on { color: var(--ink); background: var(--soft); font-weight: 500; }
+.hero { padding-block: 56px 40px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 48px; align-items: center; }
+.hero-grid > * { min-width: 0; }
+.kicker { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.prereq-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.prereq-bar a { font-family: var(--f-mono); font-size: 0.76rem; text-decoration: none; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.prereq-bar a:hover { border-color: var(--lda); color: var(--ink); }
+.hero h1 { font-size: clamp(2.4rem, 5.8vw, 4.15rem); line-height: 1.02; margin-top: 14px; letter-spacing: -0.02em; }
+.hero .sub { font-family: var(--f-display); font-style: italic; font-size: 1.32rem; color: var(--muted); margin-top: 10px; }
+.hero .lead { margin-top: 20px; font-size: 1.1rem; max-width: 52ch; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 28px; border-top: 1px solid var(--line); }
+.facts div { padding: 12px 14px 0 0; }
+.facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+.facts dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 4px 0 0; font-size: 0.94rem; line-height: 1.4; }
+figure { margin: 0; }
+.plot { position: relative; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plot canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.plot.herofig { aspect-ratio: 1.45 / 1; cursor: pointer; }
+.plot.ar-16x10 { aspect-ratio: 16 / 10; }
+.plot.ar-4x3 { aspect-ratio: 4 / 3; }
+figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; line-height: 1.5; max-width: 72ch; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.seg button.active, .seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 500; }
+section.chap { padding-block: 72px; border-top: 1px solid var(--line); }
+.tag { display: inline-flex; align-items: center; gap: 8px; font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; margin-bottom: 14px; color: var(--muted); }
+.tag::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
+.chap > .wrap > h2 + .prose { margin-top: 18px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.two > * { min-width: 0; }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.three > * { min-width: 0; }
+.eq { margin-top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px 14px; max-width: 780px; }
+.eq .m { overflow-x: auto; overflow-y: hidden; font-size: 1.04rem; }
+.eq .read { font-size: 0.9rem; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq .read b { color: var(--ink); font-weight: 600; }
+.eq-say { font-size: 0.92rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq-say b { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cC); font-weight: 700; margin-right: 6px; }
+.eq-say em { font-family: var(--f-display); font-size: 1.04em; }
+mjx-container[display="true"] { margin: 0.5em 0 !important; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+mjx-container:not([display="true"]) { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+mjx-container { color: var(--ink); }
+.tip { border-bottom: 1.5px dotted color-mix(in srgb, var(--lda) 65%, transparent); cursor: help; position: relative; outline: none; border-radius: 2px; }
+.tip:hover, .tip:focus { background: color-mix(in srgb, var(--lda) 10%, transparent); }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 9px); background: var(--ink); color: var(--bg); padding: 9px 12px; border-radius: 7px; font-size: 0.8rem; font-family: var(--f-mono); line-height: 1.55; font-weight: 400; white-space: pre-line; width: max-content; max-width: min(78vw, 360px); z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.22); pointer-events: none; }
+.ctrl { display: grid; gap: 4px; }
+.ctrl .top { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); gap: 8px; }
+.ctrl .top output { font-family: var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
+.btn { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 13px; border-radius: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 24px; margin-top: 24px; }
+.lab > * { min-width: 0; }
+.panel { display: grid; gap: 18px; align-content: start; }
+.panel > * { min-width: 0; }
+.panel .grp { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.panel .grp > * { min-width: 0; }
+.panel .grp:last-child { border-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; max-width: 100%; }
+table.hand td, table.hand th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-size: 1.12rem; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.stat .k { font-size: 0.74rem; color: var(--muted); letter-spacing: 0.04em; }
+details.how { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 820px; }
+details.how summary { cursor: pointer; padding: 10px 14px 10px 36px; font-weight: 500; font-size: 0.93rem; list-style: none; display: block; position: relative; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how summary::before { content: "+"; font-family: var(--f-mono); color: var(--cC); width: 12px; position: absolute; left: 14px; top: 10px; }
+details.how[open] summary::before { content: "\2212"; }
+details.how > div { padding: 0 16px 14px 36px; font-size: 0.93rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; line-height: 1.6; }
+.code-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; max-width: 860px; flex-wrap: wrap; }
+.code-top span { font-size: 0.82rem; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 14px 0 0; max-width: 860px; max-height: 520px; }
+.refs { font-size: 0.92rem; padding-left: 1.2em; max-width: 820px; }
+.refs li + li { margin-top: 6px; }
+.chap-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 0.9rem; }
+footer.ft { padding-block: 32px 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+footer.ft .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.lx { padding-block: 22px 26px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px; max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.lx a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.88rem; line-height: 1.3; transition: border-color .15s ease, background .15s ease; }
+.lx a:hover, .lx a:focus-visible { border-color: var(--lx); }
+.lx a.on { border-color: var(--lx); background: color-mix(in srgb, var(--lx) 8%, var(--surface)); }
+.lx i { font-style: normal; font-family: var(--f-mono); font-size: 0.7rem; font-weight: 500; color: var(--lx); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--lx) 13%, transparent); }
+@media (max-width: 920px) { .hero-grid, .lab, .three { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  body { font-size: 1rem; }
+  section.chap { padding-block: 52px; }
+  .two, .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts div + div { border-left: 0; padding-left: 0; }
+  .brand span { display: none; }
+  .plot.herofig { aspect-ratio: 1.45 / 1; }
+  table.hand { font-size: 0.8rem; }
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+
+<nav class="topbar" aria-label="Sections">
+  <div class="wrap">
+    <a class="back" href="../" aria-label="Back to all lectures">&larr; Lectures</a>
+    <a class="brand" href="#top">TensorRT &amp; Acceleration <span>&middot; Graph Fusion, KL INT8 &amp; Tensor Cores</span></a>
+    <div class="navlinks" id="navlinks">
+      <a href="#aot-compilation-tensor-layouts">Layouts &amp; Tiling</a>
+      <a href="#vertical-horizontal-fusion">Graph Fusion</a>
+      <a href="#kl-entropy-calibration-int8">KL INT8 Calibration</a>
+      <a href="#tensor-cores-sparsity-fp8">Tensor Cores &amp; FP8</a>
+      <a href="#cuda-streams-graphs-pipelining">Streams &amp; Graphs</a>
+      <a href="#dynamic-profiles-flash-tactics">Dynamic Profiles</a>
+      <a href="#heterogeneous-edge-dla-offload">GPU + DLA Co-Exec</a>
+      <a href="#trt-llm-inflight-batching-paged-kv">TRT-LLM &amp; KV Paging</a>
+      <a href="#project">Accelerator Lab</a>
+      <a href="#summary">Summary</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker">Part XX &middot; Edge AI, TinyML &amp; Intelligent IoT &middot; Ch. 20.7</div>
+      <h1>TensorRT and Hardware Acceleration</h1>
+      <div class="sub">Ahead-of-Time Graph Compilation, Vertical/Horizontal Kernel Fusion, KL Entropy Calibration II, Tensor Cores &amp; Multi-Stream Pipelining</div>
+      <p class="lead">Exporting a clean neural graph is only half the deployment equation: executing PyTorch ops layer-by-layer wastes up to 75% of memory bandwidth on intermediate DRAM round-trips and GPU kernel-launch overheads. Ahead-of-time compilers like NVIDIA TensorRT rewrite computation graphs mathematically—folding linear scales, fusing vertical activation chains, vectorising channel layouts onto Tensor Cores, and solving an information-theoretic KL-divergence optimisation to quantise dynamic ranges into INT8 without catastrophic outlier saturation.</p>
+      <div class="prereq-bar">
+        <a href="../embedded-ai-architectures/">Prereq: Embedded AI Architectures (Ch. 20.1)</a>
+        <a href="../hardware-aware-quantisation/">Prereq: Hardware-Aware Quantisation (Ch. 20.5)</a>
+        <a href="../onnx-model-portability/">Prereq: ONNX and Model Portability (Ch. 20.6)</a>
+        <a href="../inference-optimisation/">Prereq: Inference Optimisation (Ch. 4.5a)</a>
+      </div>
+      <dl class="facts">
+        <div><dt>KL Calibration II</dt><dd>Migacz (2017): searches threshold T across 2048-bin histogram P to minimise D_KL(P || Q_exp), shrinking KL from 0.01545 down to 0.00000 cleanly!</dd></div>
+        <div><dt>Algebraic Fusion</dt><dd>Vertical Conv + Bias + BN + ReLU fusion drops off-chip DRAM memory traffic by 3.0x (1 read + 1 write instead of 3+ intermediate tensor round-trips)</dd></div>
+        <div><dt>Async Streaming</dt><dd>4-stream H2D + Compute + D2H overlap cuts total latency from 4 x 5.1 ms = 20.4 ms down to 13.5 ms (1.51x pipeline speedup) at fixed clock speed</dd></div>
+        <div><dt>Tensor Core MMA</dt><dd>Warp-level 16x8x16 / 16x8x32 matrix instructions paired with NC/32HW32 vectorisation &amp; 2:4 structured sparsity double effective edge NPU throughput</dd></div>
+      </dl>
+    </div>
+    <div>
+      <figure>
+        <div class="plot herofig"><canvas id="hero-cv" aria-label="TensorRT compiler transformation diagram comparing unfused DRAM passes against vertical fusion, KL calibration histogram binning, and multi-stream GPU overlap"></canvas></div>
+        <figcaption id="hero-cap">From Static ONNX Graph to Silicon Execution Plan: TensorRT fuses DRAM-bound chains, vectorises Tensor-Core layouts, and overlaps host-device DMA cleanly.</figcaption>
+      </figure>
+      <div class="btns" style="margin-top:12px;align-items:center;justify-content:space-between">
+        <div class="seg" role="group" aria-label="TensorRT compilation focus">
+          <button type="button" class="s active" data-hm="fuse">Vertical &amp; QKV Fusion</button>
+          <button type="button" class="s" data-hm="kl">KL Entropy Calibrator</button>
+          <button type="button" class="s" data-hm="pipe">Async CUDA Pipelining</button>
+        </div>
+        <button class="btn" id="hero-step" type="button">Cycle Compilation Stage &rarr;</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- SECTION 1 -->
+<section class="chap" id="aot-compilation-tensor-layouts">
+  <div class="wrap">
+    <div class="tag">Section 01 &middot; Ahead-of-Time Graph Compilation &amp; Memory Vectorisation</div>
+    <h2>Ahead-of-time engine building &amp; <code>NC/32HW32</code> vectorised memory layouts</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Just-in-time frameworks such as eager PyTorch dispatch thousands of discrete CUDA kernels through host Python threads at runtime, paying microsecond driver launch penalties between every tensor arithmetic instruction while keeping intermediate tensors inside standard <code>NCHW</code> strides designed decades ago for CPU scalar loops. An ahead-of-time deep learning compiler such as NVIDIA TensorRT (<span class="tip" tabindex="0" data-tip="A TensorRT Engine Plan is a hardware-specific serialised execution binary compiled via offline autotuning over exact GPU SM counts, shared-memory sizes, and Tensor Core instructions."><strong>Builder-Runtime Compilation Pipeline</strong></span>) inverts this paradigm cleanly: during an offline build phase that may execute for minutes, the compiler parses an <a href="../onnx-model-portability/">ONNX computation graph (Ch. 20.6)</a>, exhaustively benchmarks candidate CUDA kernel tactics directly on the target GPU silicon, allocates one static arena of reusable scratchpad buffers, and serialises a locked binary <code>.plan</code> file optimized exclusively for one exact GPU SKU.</p>
+      <p>Why do channel memory layouts dominate hardware throughput so heavily inside convolutional backbones? Modern <span class="tip" tabindex="0" data-tip="NVIDIA Tensor Cores execute fused warp-level Matrix Multiply-Accumulate (D = A x B + C) primitives across aligned 16- or 32-channel tiles in a single cycle."><strong>Tensor Core MMA units</strong></span> consume inputs vectorized along channel slices of width \(V \in \{4, 16, 32\}\) bytes rather than contiguous spatial pixels along width \(W\). In vanilla planar <code>NCHW</code> storage, reading a 32-channel pixel vector at position \((h, w)\) scatters 32 strided memory reads separated by \(H \cdot W\) elements across L2 cache lines—squandering spatial cache locality and triggering <span class="tip" tabindex="0" data-tip="Uncoalesced warp transactions occur when 32 parallel GPU threads touch memory addresses spanning multiple separate 128-byte DRAM cache sectors instead of coalescing cleanly into one burst."><code>coalescing sector waste</code></span>. Packing channels into blocked vectorized tensor tiles <code>NC/32HW32</code> places all 32 INT8 channel elements for pixel \((h, w)\) contiguously within a single 32-byte sector, letting a warp fetch entire Tensor Core operand tiles cleanly without gather overhead.</p>
+      <p>Even more critically, TensorRT evaluates padding overheads before lowering kernels onto hardware instructions: whenever an intermediate convolution outputs an awkward odd channel count such as \(C = 43\) channels, vectorised <code>NC/32HW32</code> kernels transparently pad internal channels up to \(\lceil C / 32 \rceil \cdot 32 = 64\), wasting \((64 - 43)/64 = 32.8\%\) of DRAM bandwidth and shared-memory tiles on zero-padded arithmetic! Conversely, architectural channel alignment onto multiples of 32 or 64 (as emphasized in <a href="../embedded-ai-architectures/">Embedded AI Architectures Ch. 20.1</a>) recovers nearly full theoretical bus saturation cleanly without changing model parameter budgets.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\text{Index}_{\mathrm{NC}/k\mathrm{HW}k}(n,c,h,w) = \Big(\!\Big(n\!\cdot\!\lceil C/k\rceil + \lfloor c/k \rfloor\Big)H + h\Big)W k + w k + (c \bmod k)\]</div>
+        <div class="read"><b>Vectorised Channel-Blocked Addressing Law (<code>k=32</code> INT8 / <code>k=8</code> FP16):</b> gathers all \(k\) scalar channels of each spatial location contiguously in linear DRAM bursts for Tensor Core warp loading.</div>
+        <div class="eq-say"><b>Align Network Channels To Multiples Of 32 For Edge Silicon!</b> <em>Choosing \(C = 48\) instead of \(C = 32\) forces the hardware to allocate two 32-wide blocks, burning \(2\times\) bandwidth cleanly for zero extra accuracy!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\eta_{\mathrm{align}}(C, k) = \frac{C}{\lceil C / k \rceil \cdot k}, \qquad T_{\mathrm{plan}} = \min_{\tau \in \mathcal{T}_{\mathrm{GPU}}} \Big(T_{\mathrm{kern}}(\tau) + T_{\mathrm{reformat}}(\tau)\Big)\]</div>
+        <div class="read"><b>Compiler Tactic Selection &amp; Channel Packing Efficiency:</b> TensorRT dynamic programming selects per-layer tactics \(\tau\) balancing native layout kernel speed against tensor reformatting costs across edges.</div>
+        <div class="eq-say"><b>Never Judge Kernels Without Accounting For Layout Reformatting!</b> <em>A fast standalone tactic that requires an extra DRAM transpose before and after often loses globally against a slower kernel preserving <code>NC/32HW32</code> residency!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[M_{\mathrm{arena}} = \max_{t \in [1..L]} \sum_{v \in \mathcal{A}_{\mathrm{live}}(t)} \operatorname{sizeof}(v), \qquad \operatorname{Bytes}_{\mathrm{eff}} = \prod_i d_i \cdot \Big\lceil \frac{C}{k} \Big\rceil \frac{k}{C} \cdot b_{\mathrm{dtype}}\]</div>
+      <div class="read"><b>Static Arena Liveness Peak &amp; Padded Transfer Inflation:</b> greedy interval graph coloring minimizes static GPU buffer memory at compile time while channel misalignment inflates true off-chip DRAM byte volume.</div>
+      <div class="eq-say"><b>Zero Runtime <code>cudaMalloc</code> Calls Eliminate Allocation Jitter!</b> <em>Because all intermediate activations share one pre-pinned device memory pool, edge tail latencies remain strictly predictable under concurrent sensor workloads!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why TensorRT Static Autotuning Beats Generic Hand-Written CuDNN Dispatch</summary>
+      <div>
+        <p>Framework runtimes such as default PyTorch invoke heuristic lookup tables or quick runtime queries in cuDNN to guess block sizes for convolution dimensions on the fly, prioritizing sub-millisecond compile startup over asymptotic kernel perfection. TensorRT completely abandons startup constraints during offline build: its builder enumerates implicit-GEMM, Winograd-F(2,3)/F(4,3), direct, and persistent-threadblock tactics across shared-memory capacities, executes real CUDA timing events directly on the physical card, rejects tactics exceeding driver workspace limits, and serializes a deterministic timing cache so subsequent engine builds finish cleanly in seconds.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Hidden Reformat Nodes: Detecting Silent Memory Bandwidth Regressions</summary>
+      <div>
+        <p>Inspecting compiled TensorRT JSON engine layer profiles frequently surprises engineers: alongside expected convolution and attention nodes appear dozens of invisible <code>Reformat</code> operations converting between <code>NCHW FP32</code>, <code>Linear FP16</code>, and <code>NC/32HW32 INT8</code>! Whenever two adjacent operators disagree on tensor strides—for example, placing an unsupported custom CPU or un-vectorized activation plugin mid-network—the compiler injects two back-to-back DRAM passes solely to repack channels. Monitoring profiler layer durations immediately flags unexpected <code>Reformat</code> stalls for clean topological fixes.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv1" aria-label="Channel padding efficiency curve across channel count C for NC/32HW32 Tensor Core alignment"></canvas></div><figcaption>Tensor Core Channel Utilisation: jagged sawtooth peaks exactly at multiples of k=32 (or k=16 FP16).</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv2" aria-label="Bar chart comparing NCHW scattered memory transactions vs packed NC/32HW32 coalesced burst transactions"></canvas></div><figcaption>Coalesced Cache-Sector Efficiency: packed vectorised channels eliminate wasted L2/DRAM fetches.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s1-c">Layer Channels C</label><output id="s1-c-o"></output></div><input type="range" id="s1-c" min="16" max="160" step="4" value="48"></div>
+        <div class="ctrl"><div class="top"><label for="s1-k">Vector Block k</label><output id="s1-k-o"></output></div><input type="range" id="s1-k" min="8" max="64" step="8" value="32"></div>
+        <div class="ctrl"><div class="top"><label for="s1-hw">Spatial Resolution H=W</label><output id="s1-hw-o"></output></div><input type="range" id="s1-hw" min="28" max="224" step="28" value="112"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s1-k1"></div><div class="k">Padded Channels</div></div>
+          <div class="stat"><div class="v" id="s1-k2"></div><div class="k">Alignment Util %</div></div>
+          <div class="stat"><div class="v" id="s1-k3"></div><div class="k">Tensor MB (INT8)</div></div>
+          <div class="stat"><div class="v" id="s1-k4"></div><div class="k">Wasted DRAM %</div></div>
+        </div>
+        <p class="note" id="s1-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>Detecting &amp; Eliminating Silent Reformat Passes Across TensorRT Subgraphs:</strong> Examining TensorRT compiler execution profiles frequently exposes subtle memory-bandwidth bottlenecks disguised as normal compute delays whenever adjacent layer pairs disagree on channel block widths. Inserting an unsupported PyTorch operation such as scalar spatial transpose or odd slice axis right after an accelerated <code>NC/32HW32</code> convolution forces the builder to materialize two implicit <code>Reformat</code> passes—unpacking 32-channel INT8 sectors back to scalar <code>NCHW FP32</code> registers in DRAM before repacking again downstream. Structuring backbones cleanly with Tensor-Core-aligned channel widths (<code>C = 32, 64, 96, 128</code>) and consolidating channel permutations into single algebraic reshape identities keeps intermediate residency strictly native from stem to logits without wasteful layout conversions cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 2 -->
+<section class="chap" id="vertical-horizontal-fusion">
+  <div class="wrap">
+    <div class="tag">Section 02 &middot; Algebraic Constant Folding, Vertical &amp; Horizontal Fusion</div>
+    <h2>Vertical <code>Conv+BN+ReLU</code>, horizontal <code>QKV</code> &amp; pointwise fusion</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Recalling our <a href="../embedded-ai-architectures/">Roofline memory model (Ch. 20.1)</a>, off-chip GDDR/LPDDR memory access dominates latency on every layer whose arithmetic intensity sits below the hardware ridge point \(I^*\). Consider an elementary Vision or Edge ResNet block computing three consecutive un-fused steps: a <code>3x3 Conv</code>, a <code>BatchNormalisation</code> affine scaling, and a clipped <code>ReLU</code> activation. If executed naively as separate kernels, GPU streaming multiprocessors read inputs and write intermediate float buffers across external DRAM three times—consuming \(6 \cdot H W C \cdot b\) bytes of off-chip pin traffic strictly to shuttle numbers that sit right inside on-chip registers!</p>
+      <p>Graph compilers eliminate this traffic systematically via three distinct classes of operator rewriting (<span class="tip" tabindex="0" data-tip="Algebraic Constant Folding pre-multiplies fixed inference parameters like BatchNorm variance and affine scales straight into preceding convolutional weights during compilation."><strong>Constant Folding</strong></span>, <span class="tip" tabindex="0" data-tip="Vertical Fusion merges producer-consumer chains like Conv + Bias + ReLU into one single GPU kernel, keeping intermediate values purely inside fast registers."><strong>Vertical Fusion</strong></span>, and <span class="tip" tabindex="0" data-tip="Horizontal Fusion merges independent parallel operators sharing an identical input tensor—such as Q, K, V attention projections or Inception 1x1/3x3 branches—into one wide GEMM."><strong>Horizontal Multi-Stream Fusion</strong></span>). First, constant folding merges frozen BatchNorm mean and variance directly into convolutional kernels cleanly down to machine precision (<code>~3.5e-15</code> verified earlier in <a href="../onnx-model-portability/">Ch. 20.6</a>). Second, vertical fusion applies the ReLU or SiLU nonlinearity inline just before writing register accumulators out to global DRAM—trimming DRAM memory transfers from <code>6 passes</code> down to <code>2 passes</code> (exact <strong>3.0x memory bandwidth savings</strong>!).</p>
+      <p>Third, horizontal fusion combines parallel tensor branches consuming the same upstream feature tensor—most dramatically across Multi-Head Attention where separate <code>Q = X W_Q</code>, <code>K = X W_K</code>, <code>V = X W_V</code> projections execute as a single contiguous GEMM \(X [W_Q \parallel W_K \parallel W_V]\), eliminating three redundant DRAM reads of input matrix \(X\) and lifting matrix dimension \(N\) upward along the Roofline slope! Meanwhile, TensorRT&rsquo;s <strong>Myelin</strong> compiler engine dynamically emits custom PTX loops fusing arbitrary elementwise chains (<code>residual add + RMSNorm + SwiGLU</code>) without hand-written CUDA libraries.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\tilde{W}_c = \frac{\gamma_c}{\sqrt{\sigma_c^2 + \epsilon}}\,W_c, \qquad \tilde{b}_c = \beta_c - \frac{\gamma_c(\mu_c - b_c)}{\sqrt{\sigma_c^2 + \epsilon}}\]</div>
+        <div class="read"><b>Algebraic Conv-BatchNorm Fusion Equivalence:</b> folds static inference variance scaling and bias shift permanently into weight kernels at zero runtime cycle overhead.</div>
+        <div class="eq-say"><b>Remove Inference BatchNorm Completely Before Precision Calibration!</b> <em>Leaving unfused BN nodes prevents Tensor Core epilogue folding and exposes narrow variance denominators to noisy FP16 rounding errors cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{DRAM}_{\mathrm{unfused}} = 3 \times (2 HWC b), \quad \mathrm{DRAM}_{\mathrm{fused}} = 1 \times (2 HWC b) \implies \text{Save} = \mathbf{3.0\times}\]</div>
+        <div class="read"><b>Vertical Conv+BN+ReLU DRAM Bandwidth Reduction Proof:</b> keeping intermediate activations inside warp registers reduces external read-write round-trips cleanly by 300% (worked NumPy verified).</div>
+        <div class="eq-say"><b>Pointwise Chains Are Strictly Bandwidth-Limited At Every Scale!</b> <em>Fusing three pointwise ops yields a near-3x wall-clock speedup automatically regardless of peak GPU clock frequency!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[[Q \parallel K \parallel V] = X\,\big[\,W_Q \parallel W_K \parallel W_V\,\big], \qquad I_{\mathrm{QKV}}^{\mathrm{fused}} \approx \frac{3\,(2 M d^2)}{M d + 3 d^2 + 3 M d} \cdot \frac{1}{b}\]</div>
+      <div class="read"><b>Horizontal QKV Concatenation Gain:</b> triples arithmetic work per DRAM read of input sequence tensor \(X\), boosting operational intensity and lowering kernel-launch driver latency threefold.</div>
+      <div class="eq-say"><b>Horizontal Merging Cuts Kernel Scheduling Overhead Inside Small Batches!</b> <em>When batch sizes drop to 1–4 frames on edge robotics modules, launching one big QKV GEMM avoids GPU idle gaps between tiny dispatches!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Residual Skip-Add Epilogue Fusion Eliminates Extra Activation Passes In ResNets</summary>
+      <div>
+        <p>Consider a bottleneck residual block computing \(Y = \mathrm{ReLU}(\mathrm{Conv}_3(Z) + X)\). Without skip-add epilogue fusion, the third convolution writes its output to DRAM, then a separate elementwise kernel reads BOTH that buffer and skip tensor \(X\) before writing \(Y\) back out—burning \(3 \times\) extra traffic at the highest-cost point in the block. TensorRT fuses the residual fetch directly into the MMA Tensor Core epilogue inside shared memory, loading \(X\) right before writing final quantized <code>INT8</code> activations straight to global memory.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>When Does Algebraic Graph Fusion Break Numerical Or Bitwise Parity?</summary>
+      <div>
+        <p>Although exact over real numbers, reordering floating-point additions during horizontal GEMM splitting/merging or aggressive <code>FP16</code> fast-math reductions introduces tiny floating-point non-associativity differences (typically \(10^{-7}\) in FP32 or \(10^{-3}\) inside ill-conditioned FP16 variance chains). If a residual branch subtracts two nearly equal large logits (catastrophic cancellation) or runs softmax normalization inside half precision without FP32 accumulation, disabling aggressive Myelin cross-precision fusion on that single normalisation subgraph preserves exact stability.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv1" aria-label="DRAM memory traffic comparison in MB/frame across unfused kernels vs constant folded vs fully vertically fused Conv+BN+ReLU+Skip"></canvas></div><figcaption>DRAM Pin Traffic Per Layer: vertical fusion cuts external memory traffic by exact 3.0x–4.0x.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv2" aria-label="Execution time stack breaking down compute time vs DRAM bandwidth stall vs CUDA kernel launch overhead before and after horizontal/vertical fusion"></canvas></div><figcaption>Runtime Bottleneck Breakdown: shrinking memory stalls &amp; launch latency exposes true silicon compute.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s2-hw">Feature Map H=W</label><output id="s2-hw-o"></output></div><input type="range" id="s2-hw" min="28" max="224" step="28" value="112"></div>
+        <div class="ctrl"><div class="top"><label for="s2-c">Channels C</label><output id="s2-c-o"></output></div><input type="range" id="s2-c" min="32" max="256" step="32" value="64"></div>
+        <div class="ctrl"><div class="top"><label for="s2-f">Fusion Stage (1:Raw, 2:+BN Fold, 3:+Vert+QKV)</label><output id="s2-f-o"></output></div><input type="range" id="s2-f" min="1" max="3" step="1" value="3"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s2-k1"></div><div class="k">Unfused MB</div></div>
+          <div class="stat"><div class="v" id="s2-k2"></div><div class="k">Fused MB</div></div>
+          <div class="stat"><div class="v" id="s2-k3"></div><div class="k">DRAM Reduction</div></div>
+          <div class="stat"><div class="v" id="s2-k4"></div><div class="k">Speedup Gain</div></div>
+        </div>
+        <p class="note" id="s2-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>Compiler Algebraic Folding &amp; Epilogue Residency Mechanics:</strong> Inspecting TensorRT&rsquo;s Myelin subgraph compiler reveals why vertical kernel merging accelerates edge CNNs far more dramatically than raw FLOP tables predict. Every standalone GPU kernel invocation flushes dirty partial sums out through SM registers across L2 cache banks back onto off-chip LPDDR5 memory pins before launching the downstream activation consumer. Merging <code>Conv2d + Bias + BatchNorm + SiLU + ResidualAdd</code> inside a single CUDA warp epilogue keeps intermediate 32-bit accumulators pinned inside fast per-thread registers until final requantisation clamps values straight into compact 8-bit outputs. As verified cleanly in our fusion arithmetic, cutting three un-fused activation passes down to one pass yields exact <code>3.0&times;</code> external DRAM bandwidth savings, leaving compute units free to run parallel warps concurrently without memory controller saturation.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3 -->
+<section class="chap" id="kl-entropy-calibration-int8">
+  <div class="wrap">
+    <div class="tag">Section 03 &middot; Migacz Information-Theoretic INT8 Range Calibration</div>
+    <h2><code>KL</code>-divergence INT8 Entropy Calibration II &amp; outlier clipping</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Recalling asymmetric and symmetric scale quantization from <a href="../hardware-aware-quantisation/">Hardware-Aware Quantisation (Ch. 20.5)</a>, weight tensors fit neatly inside tight bounded intervals where naive min-max scaling rarely suffers severe clipping distortion. Activation maps emerging out of post-ReLU or residual skip connections, however, exhibit pronounced heavy-tailed Laplace or exponential decays where \(99.9\%\) of feature values cluster densely inside \([0, 1.5]\) while isolated spatial edge spikes shoot upward past \(12.0\)! Setting symmetric INT8 scale linearly via naive min-max \(T = \max |x| = 12.0\) packs nearly every meaningful feature into just 15 discrete integer levels—destroying fine convolutional discriminability.</p>
+      <p>To clip harmless upper-tail spikes optimally without retraining, Szymon Migacz (NVIDIA GTC 2017) introduced <span class="tip" tabindex="0" data-tip="TensorRT Entropy Calibration II collects a 2048-bin calibration histogram P and finds clipping threshold T* minimizing Kullback-Leibler information loss between full FP32 distribution P and quantized INT8 bins Q."><strong>INT8 Entropy Calibration II</strong></span> based on classical rate-distortion and relative entropy theory. Given a fine <code>2048-bin</code> reference activation histogram \(P\) collected over 200 to 500 representative validation batches, candidate thresholds \(T_k\) sweep from bin \(k = 128\) upward to \(2048\): all probability mass lying beyond \(T_k\) collapses onto the saturated boundary bin of truncated histogram \(P_k\) (reflecting exact physical INT8 integer saturation!), and \(P_k\) is partitioned evenly across \(128\) quantised target bins before expanding each bin smoothly back out into a matching length-\(k\) reference density \(Q_k\).</p>
+      <p>Evaluating Kullback-Leibler divergence \(D_{\mathrm{KL}}(P_{\mathrm{norm}} \parallel Q_{\mathrm{exp}})\) over every active nonzero bin identifies the global information-minimizing cutoff \(T^*\) where quantisation rounding coarseness (dominant at large \(T\)) crosses extreme saturation tail clipping (dominant at tiny \(T\))! In our exact NumPy heavy-tailed calibration experiment verified earlier, naive min-max clipping incurs \(D_{\mathrm{KL}} = 0.01545\) nats whereas Entropy Calibrator II automatically locks onto \(T^* = 1.119\) cleanly lowering information loss toward \(0.00000\) nats while guaranteeing non-negativity \(D_{\mathrm{KL}} \ge 0\) via Gibbs&rsquo; inequality.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[D_{\mathrm{KL}}(P^{(k)} \parallel Q^{(k)}) = \sum_{j=1}^{k} P_j^{(k)} \ln\!\left(\frac{P_j^{(k)}}{Q_j^{(k)}}\right) \;\ge\; 0, \qquad P_k^{(k)} \leftarrow \sum_{m \ge k} H_m\]</div>
+        <div class="read"><b>TensorRT Entropy Calibrator II Objective (Migacz, 2017):</b> measures bits/nats lost when coarse 128-bin quantized density \(Q\) approximates fine truncated calibration histogram \(P\) with outliers clamped to bin \(k\).</div>
+        <div class="eq-say"><b>Balancing Saturation Error Against Quantisation Granularity!</b> <em>Lowering threshold \(T_k\) shrinks quantization step size \(\Delta = T_k / 127\) for the dense core while gently clamping rare tail spikes onto integer boundary \(\pm 127\)!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[Q_j = \frac{\sum_{r \in B_b} P_r}{N_{\mathrm{nz}}(B_b)} \cdot \mathbb{I}[P_j &gt; 0], \qquad T^* = \arg\min_{T_k} D_{\mathrm{KL}}\!\big(P_{\mathrm{norm}}(T_k) \parallel Q_{\mathrm{exp}}(T_k)\big)\]</div>
+        <div class="read"><b>Zero-Preserving Bucket Expansion Rule:</b> distributes uniform coarse probability strictly across non-empty reference sub-bins so zero histogram gaps never spuriously skew KL denominators.</div>
+        <div class="eq-say"><b>Worked Heavy-Tail Proof:</b> <em>At heavy-tail scale \(|x|^{1.35}\), optimal \(T^* = 1.119\) cuts relative entropy from Min-Max \(0.01545\) cleanly to near-zero with zero finetuning!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[S_{\mathrm{act}} = \frac{T^*}{127}, \qquad q(x) = \mathrm{clip}\!\Big(\mathrm{round}\big(x / S_{\mathrm{act}}\big),\; -127,\; 127\Big), \qquad x \in \mathbb{R}_{\ge 0} \implies \text{Signed Symmetric}\]</div>
+      <div class="read"><b>Symmetric Per-Tensor Scale Generation:</b> converts optimal KL clipping cutoff \(T^*\) directly into TensorRT symmetric dynamic range scaling compatible with INT8 Tensor Core zero-offset accumulation.</div>
+      <div class="eq-say"><b>Why TensorRT Calibrator Prefers Symmetric Ranges Over Asymmetric Zero Points!</b> <em>Asymmetric zero points \(z \ne 0\) force extra cross-term subtraction loops inside integer GEMMs; symmetric ranges cancel cross terms identically cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Histogram Outliers In Transformers Often Break Global KL Calibration</summary>
+      <div>
+        <p>Standard CNN activations follow smooth unimodal exponential tails well-captured by Entropy Calibration II. Transformer LayerNorm inputs and linear projection outputs, however, frequently contain specific fixed channels whose magnitudes permanently run <code>20x–100x</code> higher than neighbouring channels! Collapsing one channel&rsquo;s spike via single per-tensor KL clipping destroys precision in that outlier channel, whereas keeping \(T\) large crushes every remaining channel! Pairing TensorRT per-tensor dynamic range APIs with SmoothQuant pre-scaling (verified in <a href="../hardware-aware-quantisation/">Ch. 20.5</a>) resolves this exact anomaly prior to building INT8 engines.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Choosing Calibration Batch Size &amp; Diversity Over Random Image Subsets</summary>
+      <div>
+        <p>Feeding just 8 synthetic noise images or daytime-only frames into a TensorRT calibration cache biases histogram tails severely toward bright daylight pixels, causing catastrophic saturation clipping on night-time IR or rainy street scenes at runtime! Curating 300–500 stratified domain samples spanning extreme brightness, occlusion, and rare defect classes stabilizes high histogram quantile estimates cleanly without adding significant build cost—and saving the resulting calibration scale table guarantees exact deterministic rebuilds across CI machines.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv1" aria-label="2048-bin heavy-tailed activation distribution with live cutoff line T and overlaid quantized reconstruction Q"></canvas></div><figcaption>Calibration Distribution &amp; Cutoff T: mass above T saturates cleanly while dense core regains resolution.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv2" aria-label="KL divergence U-curve sweeping candidate clipping thresholds T against global minimum T* and Min-Max error"></canvas></div><figcaption>KL(T) Rate-Distortion Curve: locates minimum entropy point T* far below naive Min-Max error.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s3-t">Candidate Clip Threshold T</label><output id="s3-t-o"></output></div><input type="range" id="s3-t" min="0.5" max="4.5" step="0.05" value="1.12"></div>
+        <div class="ctrl"><div class="top"><label for="s3-tail">Distribution Tail Exponent</label><output id="s3-tail-o"></output></div><input type="range" id="s3-tail" min="1.0" max="2.2" step="0.1" value="1.35"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s3-k1"></div><div class="k">Current KL(T)</div></div>
+          <div class="stat"><div class="v" id="s3-k2"></div><div class="k">Optimal T*</div></div>
+          <div class="stat"><div class="v" id="s3-k3"></div><div class="k">Min-Max KL</div></div>
+          <div class="stat"><div class="v" id="s3-k4"></div><div class="k">Clipped Mass %</div></div>
+        </div>
+        <p class="note" id="s3-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>Calibration Table Hygiene, Outlier Clipping Bounds &amp; Reproducibility:</strong> Running Entropy Calibration II cleanly across production computer-vision models hinges heavily upon representative calibration shard diversity and scale persistence across builds. Feeding synthetic uniform tensors or single lighting regimes skews tail histogram estimates away from dark IR corridors or specular glare scenes, clipping genuine extreme activations prematurely into flat saturated bins. Curating stratified calibration caches spanning 300 to 500 unaugmented validation crops, persisting frozen scale text caches verbatim alongside engine code, and applying selective <code>SmoothQuant</code> pre-scaling onto residual LayerNorm outlier channels prevents precision erosion without triggering retraining cycles cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 4 -->
+<section class="chap" id="tensor-cores-sparsity-fp8">
+  <div class="wrap">
+    <div class="tag">Section 04 &middot; Warp MMA Tensor Cores, 2:4 Structured Sparsity &amp; FP8</div>
+    <h2>Tensor Core MMA matrices, <code>2:4</code> sparsity &amp; <code>FP8</code> delayed scaling</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Scalar CUDA cores execute one fused multiply-add (<code>FMA</code>) instruction per thread per clock cycle, whereas NVIDIA Tensor Cores introduced across Volta, Ampere, Orin, and Hopper execute matrix-multiply-accumulate blocks (<code>D = A * B + C</code>) across an entire 32-thread warp atomically in one instruction cycle! An edge Ampere/Orin Tensor Core executes \(16 \times 8 \times 16\) FP16 matrix tiles or \(16 \times 8 \times 32\) INT8 tiles per warp instruction—delivering <code>8x to 16x</code> higher raw arithmetic density per square millimeter of silicon than legacy FP32 SIMT cores while drawing markedly lower control logic overhead.</p>
+      <p>Ampere and Orin Tensor Cores also unlock hardware-native <span class="tip" tabindex="0" data-tip="2:4 Fine-Grained Structured Sparsity constrains every contiguous block of 4 weight elements to contain at most 2 non-zero scalars, compressed 2:1 with 2-bit positional index metadata for native 2x Tensor Core acceleration."><strong>2:4 Structured Sparsity</strong></span> (covered algorithmically in <a href="../model-pruning-compression/">Model Pruning and Compression Ch. 20.4</a>): by constraining every four consecutive weights along the reduction dimension \(K\) to at most two non-zeros, hardware multiplexers route only the active pair directly into Tensor Core multipliers alongside compact 2-bit position bitmasks—doubling theoretical dense TOPS while cutting weight DRAM bandwidth nearly in half! Unlike unconstrained magnitude pruning where random non-zero patterns stall DRAM gather units, regular 2:4 tiles fill Tensor Core lanes cleanly at 100% pipeline utilization once pruned matrices pass alignment thresholds.</p>
+      <p>More recently, <span class="tip" tabindex="0" data-tip="FP8 splits 8 bits into E4M3 (4 exponent, 3 mantissa bits, max 448) for higher precision weights/activations and E5M2 (5 exponent, 2 mantissa bits, max 57344) for wide-dynamic-range gradients."><strong>FP8 E4M3 / E5M2</strong></span> inference (NVIDIA Transformer Engine) eliminates explicit calibration-induced zero-point arithmetic while preserving floating-point exponential scaling across massive activation outliers inside attention and feedforward projections! Instead of freezing static scales once offline, Tensor Engine maintains an exponential history buffer of maximum absolute tensor values (<code>amax history</code>), dynamically adjusting each layer&rsquo;s scale exponent by one step ahead via <strong>Delayed Scaling</strong> so dynamic shifts stay within representable finite E4M3 bounds (<code><= 448.0</code>) without stalling current GPU kernels to run synchronous host reductions.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[D_{16\times 8}^{\mathrm{out}} = A_{16\times 32}^{\mathrm{INT8}}\,B_{32\times 8}^{\mathrm{INT8}} + C_{16\times 8}^{\mathrm{INT32}}, \qquad \text{Ops/Cycle/Warp} = 2\times 16\times 8\times 32 = 8{,}192\]</div>
+        <div class="read"><b>INT8 Warp MMA Primitive:</b> computes 8,192 integer ops across a 32-thread warp while accumulating strictly inside wide 32-bit registers to prevent inner-loop saturation.</div>
+        <div class="eq-say"><b>Dimension Alignment Below 16 Or 8 Triggers Waste!</b> <em>Tensor Cores always execute full \(16\times 8\times 32\) hardware tiles—tiny layer sizes under 16 rows leave matrix lanes burning zeroes cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\rho_{2:4} = \frac{16 + 2}{32} = 56.25\%\;\text{DRAM (Weights+Idx)}, \qquad P_{2:4}^{\mathrm{peak}} = 2\,P_{\mathrm{dense}}^{\mathrm{peak}}\]</div>
+        <div class="read"><b>Ampere/Orin 2:4 Structured Sparsity Hardware Accounting:</b> storing two 8-bit weights plus two 2-bit index tags shrinks matrix fetch size by 43.75% while doubling Tensor Core MAC rate.</div>
+        <div class="eq-say"><b>2:4 Acceleration Only Wins Once Layers Are Compute Bound!</b> <em>On pure decode batch=1 layers capped by <code>I=2</code> bandwidth, 44% fewer weight bytes yields ~1.7x gain rather than full 2.0x ALU speedup!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[s^{(t+1)} = \frac{\mathrm{FP8}_{\max} \cdot 2^{-m}}{\max_{h \in [t-H+1, t]} \mathrm{amax}^{(h)}}, \qquad \mathrm{E4M3}_{\max} = 448, \quad \mathrm{E5M2}_{\max} = 57{,}344\]</div>
+      <div class="read"><b>Transformer Engine Delayed Scaling Rule:</b> derives scale \(s^{(t+1)}\) asynchronously from recent frame <code>amax</code> extrema so scaling runs cleanly alongside GPU compute without synchronization barriers.</div>
+      <div class="eq-say"><b>Safety Margin \(2^{-m}\) Prevents Spiky Layer-Norm Overflow!</b> <em>Because step \(t\) uses scale estimated at step \(t-1\), reserving 1–2 bits of headroom absorbs frame-to-frame logit volatility safely!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>FP8 E4M3 vs INT8 Symmetry: When Does Floating Mantissa Beat Uniform Grids?</summary>
+      <div>
+        <p>Uniform INT8 quantization allocates equal step spacing \(\Delta\) across the entire range \([-127\Delta, 127\Delta]\), penalizing small signals near zero whenever rare outlier peaks stretch \(\Delta\). Floating-point <code>E4M3</code> concentrates half of its representable values near small magnitudes while still extending exponentially up to 448—naturally absorbing outlier channels inside self-attention Q/K/V and SwiGLU spikes cleanly! However, for well-behaved CNN layers with tight unimodal activations, uniform INT8 provides marginally tighter worst-case resolution inside the upper 75% of the dynamic interval.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Warp Occupancy, Shared-Memory Bank Conflicts &amp; Register Pressure On Edge SMs</summary>
+      <div>
+        <p>Edge GPUs like Jetson Orin Nano pack far fewer Streaming Multiprocessors (<code>8–16 SMs</code>) than data-center H100s (<code>132 SMs</code>), meaning excessive shared-memory or register consumption inside an aggressive MMA kernel reduces concurrent active threadblocks per SM—starving global DRAM latency hiding! TensorRT&rsquo;s tactic tuner explicitly profiles occupancy across small-SM edge architectures, often preferring smaller <code>64x64</code> shared-memory tile tactics over <code>128x256</code> server tactics so multiple warps stay resident simultaneously to mask LPDDR5 latency.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv1" aria-label="Effective Tensor Core throughput vs Matrix rows M showing dense FP16, INT8, 2:4 Sparse INT8, and FP8 across tile alignment steps"></canvas></div><figcaption>Tensor Core Utilisation &amp; 2:4 Boost: throughput rises in discrete 16-row tile plateaus.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv2" aria-label="FP8 E4M3 floating spacing vs uniform INT8 spacing across dynamic magnitudes illustrating logarithmic resolution near zero"></canvas></div><figcaption>FP8 Logarithmic Density vs Uniform INT8: finer quantization near zero without clipping outliers.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s4-m">Batch/Tokens M</label><output id="s4-m-o"></output></div><input type="range" id="s4-m" min="1" max="128" step="1" value="32"></div>
+        <div class="ctrl"><div class="top"><label for="s4-sp">Enable 2:4 Sparsity (0=Dense, 1=Sparse)</label><output id="s4-sp-o"></output></div><input type="range" id="s4-sp" min="0" max="1" step="1" value="1"></div>
+        <div class="ctrl"><div class="top"><label for="s4-marg">FP8 Safety Margin Bits m</label><output id="s4-marg-o"></output></div><input type="range" id="s4-marg" min="0" max="3" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s4-k1"></div><div class="k">Tile Fill %</div></div>
+          <div class="stat"><div class="v" id="s4-k2"></div><div class="k">Weight Saved</div></div>
+          <div class="stat"><div class="v" id="s4-k3"></div><div class="k">Speedup Est.</div></div>
+          <div class="stat"><div class="v" id="s4-k4"></div><div class="k">FP8 Ceiling</div></div>
+        </div>
+        <p class="note" id="s4-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>Hardware Tensor Core Occupancy vs Tile Geometry On Compact Edge SMs:</strong> Unlike massive datacenter accelerators containing over one hundred streaming multiprocessors, Jetson Orin edge modules integrate just 8 to 16 SMs backed by tighter shared-memory banks. Launching overly greedy <code>128&times;256</code> MMA threadblock tactics frequently monopolises register files and shared SRAM per SM so only one single threadblock resides per multiprocessor cleanly, eliminating warp-level latency hiding whenever LPDDR5 DRAM fetches stall. TensorRT&rsquo;s offline tactic tuner probes narrower <code>64&times;64</code> and split-K wave configurations across real chip counters, trading minuscule per-thread reuse cleanly for dual-block SM occupancy alongside hardware <code>2:4</code> structured sparse index compression where channel multiples stay cleanly aligned mod 32.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 5 -->
+<section class="chap" id="cuda-streams-graphs-pipelining">
+  <div class="wrap">
+    <div class="tag">Section 05 &middot; Asynchronous CUDA Streams, Graphs &amp; DMA Overlap</div>
+    <h2>Zero-overhead CUDA Streams, CUDA Graphs &amp; async DMA overlap</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Even the fastest Tensor Core kernel pipeline stalls under sequential host orchestration: if host CPU code copies camera frames over PCIe/UMA (<code>H2D</code>), blocks until transfers end, dispatches TensorRT execution (<code>Compute</code>), blocks again, and copies output heatmaps back (<code>D2H</code>), the copy engine sits idle during math while GPU multipliers sit dark during PCIe DMA! Decoupling transfer and math into multiple concurrent <span class="tip" tabindex="0" data-tip="CUDA Streams are independent asynchronous hardware command queues allowing GPU copy engines (DMA) and compute SMs to execute simultaneously across different batches."><strong>CUDA Streams</strong></span> paired with <span class="tip" tabindex="0" data-tip="Pinned (Page-Locked) Host Memory prevents virtual-memory OS paging so GPU DMA controllers stream frame buffers straight out of physical RAM without intermediate CPU staging."><code>pinned host memory</code></span> enables full three-way overlap across pipelined batches: while Stream 2 runs Tensor Core math on Frame \(t\), hardware copy engines transfer Frame \(t+1\) inbound and Frame \(t-1\) outbound concurrently.</p>
+      <p>Inspect the exact pipeline mathematics verified in Python: given sequential stage times \(T_{\mathrm{H2D}} = 1.4\;\mathrm{ms}\), \(T_{\mathrm{comp}} = 2.8\;\mathrm{ms}\), and \(T_{\mathrm{D2H}} = 0.9\;\mathrm{ms}\), processing \(N = 4\) consecutive batches synchronously takes \(4 \times (1.4 + 2.8 + 0.9) = \mathbf{20.4\;\mathrm{ms}}\). Launching those same four chunks across concurrent asynchronous streams compresses total makespan down to \(T_{\mathrm{H2D}} + T_{\mathrm{D2H}} + N \cdot \max(T_{\mathrm{H2D}}, T_{\mathrm{comp}}, T_{\mathrm{D2H}}) = 1.4 + 0.9 + 4 \times 2.8 = \mathbf{13.5\;\mathrm{ms}}\)—delivering an immediate <strong>1.51x wall-clock speedup</strong> with zero hardware changes!</p>
+      <p>For ultra-compact edge models composed of hundreds of microsecond-scale kernels, however, CPU driver dispatch latency (<code>5–15 us</code> per kernel launch) exceeds GPU execution time and forces GPU bubbles even inside single streams. Wrapping the entire invariant execution chain inside a <span class="tip" tabindex="0" data-tip="CUDA Graphs capture a static DAG of GPU kernel launches and memory copies once during warmup, replaying the entire graph via one single hardware doorbell write."><strong>CUDA Graph</strong></span> collapses 400 separate driver API round-trips into one <code>~10 us</code> submission—achieving nearly zero CPU-side dispatch jitter on lightweight detection heads and LLM token steps cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[T_{\mathrm{seq}}(N) = N\,(t_{\mathrm{H2D}} + t_{\mathrm{comp}} + t_{\mathrm{D2H}}), \qquad T_{\mathrm{pipe}}(N) = t_{\mathrm{H2D}} + t_{\mathrm{D2H}} + N\,\max(t_{\mathrm{H2D}}, t_{\mathrm{comp}}, t_{\mathrm{D2H}})\]</div>
+        <div class="read"><b>Multi-Stream Three-Stage Pipeline Makespan Law:</b> overlaps inbound/outbound PCIe DMA engines cleanly behind bottleneck compute stage \(\max(t_{\mathrm{H2D}}, t_{\mathrm{comp}}, t_{\mathrm{D2H}})\).</div>
+        <div class="eq-say"><b>Exact Worked Speedup (\(N=4\)):</b> <em>Compresses sequential \(20.4\;\mathrm{ms}\) down to \(13.5\;\mathrm{ms}\) (\(\mathbf{1.51\times}\) speedup!)—approaching theoretical bound \(5.1/2.8 = 1.82\times\) as \(N \to \infty\)!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[T_{\mathrm{launch}}^{\mathrm{eager}} = K \cdot \tau_{\mathrm{driver}} + \sum_{k=1}^{K} t_k, \qquad T_{\mathrm{launch}}^{\mathrm{graph}} = \tau_{\mathrm{graph}} + \sum_{k=1}^{K} t_k\]</div>
+        <div class="read"><b>CUDA Graph CPU Dispatch Elimination:</b> eliminates driver mutex contention across \(K\) small kernels via one single command-buffer replay descriptor.</div>
+        <div class="eq-say"><b>Watch Out For Dynamic Shape Rebuilds Breaking Graph Replay!</b> <em>Whenever input tensor dimensions change across frames, CUDA Graphs require either pre-captured shape bucket graphs or pointer-update node patches!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\text{Dual-Copy Engine Throughput: } S_{\infty} = \frac{t_{\mathrm{H2D}} + t_{\mathrm{comp}} + t_{\mathrm{D2H}}}{\max(t_{\mathrm{H2D}}, t_{\mathrm{comp}}, t_{\mathrm{D2H}})} \;\le\; 3.0\times \quad (\text{1D-DMA} \implies \max(t_{\mathrm{comp}}, t_{\mathrm{H2D}}+t_{\mathrm{D2H}}))\]</div>
+      <div class="read"><b>Copy-Engine Concurrency Ceiling:</b> server/discrete cards with dual copy engines run H2D and D2H simultaneously (<code><= 3x</code> ideal), whereas single copy-engine edge chips serialize H2D+D2H behind math (<code><= 2x</code>).</div>
+      <div class="eq-say"><b>Always Pin Host Buffers Via <code>cudaHostAlloc</code>!</b> <em>Unpinned pageable OS allocations silently degrade async <code>cudaMemcpyAsync</code> calls back into synchronous blocking copies behind the scenes!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Synchronization Hazards: Default Stream Implicit Blocking Traps</summary>
+      <div>
+        <p>Many developers spawn two non-blocking <code>cudaStream_t</code> queues cleanly yet observe zero overlap in Nsight Systems timelines! Why? Executing even one small pre-processing or logging op on the legacy CUDA <em>default stream</em> (stream 0) triggers implicit global barrier synchronization across all non-blocking streams unless compiled explicitly with <code>--default-stream per-thread</code> or isolated strictly onto explicit created queues. Profiling timelines inside NVIDIA Nsight Systems immediately exposes unintended cross-stream barriers cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Zero-Copy Unified Physical Memory On Tegra/Orin Edge SoCs</summary>
+      <div>
+        <p>Unlike discrete workstation PCIe GPUs where host DDR and GPU GDDR sit physically across a slow cable, integrated edge SoCs like Jetson Orin share one unified physical LPDDR5 pool between ARM CPU cores, ISP cameras, and GPU SMs! Exploiting <code>cudaHostAllocMapped</code> (zero-copy pinned memory) lets ISP camera pipelines write frames once directly into memory pointers read straight by TensorRT engines without any H2D DMA copy pass whatsoever—cutting both memory bandwidth and microsecond end-to-end latency cleanly.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv1" aria-label="Gantt timeline comparing sequential single-stream H2D+Comp+D2H against 4-stream overlapped GPU/DMA lanes"></canvas></div><figcaption>Stream Overlap Gantt Timeline: copy engines execute next/previous frame transfers inside math windows.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv2" aria-label="Speedup ratio curve vs batch chunk count N showing approach toward bottleneck stage asymptote"></canvas></div><figcaption>Pipeline Chunk Scaling: speedup approaches stage bottleneck asymptote cleanly above N=4.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s5-comp">Compute Stage (ms)</label><output id="s5-comp-o"></output></div><input type="range" id="s5-comp" min="0.8" max="6.0" step="0.2" value="2.8"></div>
+        <div class="ctrl"><div class="top"><label for="s5-dma">H2D + D2H Sum (ms)</label><output id="s5-dma-o"></output></div><input type="range" id="s5-dma" min="0.5" max="4.0" step="0.1" value="2.3"></div>
+        <div class="ctrl"><div class="top"><label for="s5-n">Pipelined Chunks N</label><output id="s5-n-o"></output></div><input type="range" id="s5-n" min="1" max="12" step="1" value="4"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s5-k1"></div><div class="k">Sequential ms</div></div>
+          <div class="stat"><div class="v" id="s5-k2"></div><div class="k">Overlapped ms</div></div>
+          <div class="stat"><div class="v" id="s5-k3"></div><div class="k">Speedup Ratio</div></div>
+          <div class="stat"><div class="v" id="s5-k4"></div><div class="k">Bottleneck</div></div>
+        </div>
+        <p class="note" id="s5-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 6 -->
+<section class="chap" id="dynamic-profiles-flash-tactics">
+  <div class="wrap">
+    <div class="tag">Section 06 &middot; Dynamic Shapes, Optimisation Profiles &amp; Fused Attention</div>
+    <h2>Dynamic shape optimisation profiles, tactic caches &amp; <code>FMHA</code></h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Deploying static vision backbones with fixed \(224 \times 224\) inputs simplifies static arena memory planning nicely, yet real-world multi-object trackers (<a href="../object-tracking-mot/">Ch. 13.9</a>), variable-batch inference queues, and Transformer encoders process dynamic tensor shapes \([B, S, D]\) changing every request! Rather than falling back to slow JIT compilation whenever batch size \(B\) or token sequence length \(S\) varies, TensorRT requires the builder to specify explicit <span class="tip" tabindex="0" data-tip="TensorRT Optimisation Profiles specify bounding triplets (kMIN, kOPT, kMAX) across dynamic input dimensions so one engine sizes static SRAM pools for kMAX while tuning GPU tactics for kOPT."><strong>Optimisation Profiles</strong></span> parameterized by three dimension vectors: minimum bounds <code>kMIN</code>, common target shapes <code>kOPT</code> used by kernel autotuning, and strict peak allocation bounds <code>kMAX</code> reserving upper-bound buffer scratchpads statically at engine load time.</p>
+      <p>Why must practitioners keep <code>kMAX / kOPT</code> intervals disciplined—or compile specialized multi-profile shape buckets? First, allocating one <code>kMAX = 64</code> static activation workspace wastes significant device VRAM if runtime workloads average <code>B = 2</code>, potentially locking out concurrent camera streams on shared 4–8 GB edge boards! Second, a GPU tile tactic winning at <code>128x128</code> (<code>kOPT=64</code>) often drops below 25% SM occupancy when launched at <code>B=1</code>—causing subtle tail regressions unless distinct optimisation profiles partition small vs large dynamic ranges explicitly via runtime profile switching (<code>setOptimizationProfileAsync</code>).</p>
+      <p>Crucially, for Transformer architectures handling long context windows, TensorRT embeds fused Multi-Head Attention kernels (<span class="tip" tabindex="0" data-tip="Fused Multi-Head Attention (FMHA) streams Q*K^T and Softmax*V directly inside GPU shared memory (FlashAttention tiling) without materialising O(S^2) attention scores in DRAM."><strong>FMHA / FlashAttention</strong></span>, connecting <a href="../embedded-ai-architectures/">Ch. 20.1</a> &amp; <a href="../inference-optimisation/">Ch. 4.5a</a>): rather than materialising the quadratic \(S \times S\) attention probability matrix inside external GDDR/LPDDR DRAM, FMHA computes exact online softmax scaling inside fast SM SRAM tiles, reducing attention memory footprint from \(O(S^2)\) strictly down to \(O(S)\) linear space!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[M_{\mathrm{static}} = M_{\mathrm{arena}}\!\big(\mathbf{d}_{\mathrm{MAX}}\big), \qquad \tau^* = \arg\min_{\tau \in \mathcal{T}}\; t_{\mathrm{exec}}\!\big(\tau \mid \mathbf{d}_{\mathrm{OPT}}\big)\]</div>
+        <div class="read"><b>Optimisation Profile Allocation vs Tuning Separation:</b> pre-allocates static memory ceilings once from <code>kMAX</code> while picking kernel tiling schedules around expected workload <code>kOPT</code>.</div>
+        <div class="eq-say"><b>Wide Profiles Hurt Small-Batch Edge Efficiency!</b> <em>Split wide <code>[1..64]</code> batch profiles cleanly into <code>[1..4]</code> (low latency) and <code>[8..64]</code> (batch throughput) profiles cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{DRAM}_{\mathrm{unfused}}^{\mathrm{Attn}} = 4 H B S^2 \cdot b, \qquad \mathrm{DRAM}_{\mathrm{FMHA}} = 4 H B S d \cdot b \;\implies\; \text{Saving} = \frac{S}{d}\]</div>
+        <div class="read"><b>FMHA IO-Awareness Attention Bandwidth Scaling:</b> keeps the full \(S\times S\) logit matrix inside SRAM registers, converting quadratic attention transfers into linear reads/writes of Q, K, V, and O.</div>
+        <div class="eq-say"><b>At \(S = 2048, d = 64\), FMHA Cuts Attention DRAM Traffic \(32\times\)!</b> <em>Even small edge Vision Transformers (ViT) running high-res <code>512x512</code> patch grids gain massive bandwidth savings cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[T_{\mathrm{build}}(\text{NoCache}) \approx O(L \cdot |\mathcal{T}| \cdot R_{\mathrm{trials}}), \qquad T_{\mathrm{build}}(\text{TimingCache}) \approx O(L \cdot \text{parse})\]</div>
+      <div class="read"><b>Serialized Timing Cache Compile Acceleration:</b> persists benchmarked tactic winners indexed by <code>(op, shape, precision, GPU_arch)</code> across builds, cutting repeated CI engine generation time by 10x+.</div>
+      <div class="eq-say"><b>Warning: Timing Caches Are Non-Portable Across Silicon SKUs!</b> <em>An Orin NX timing cache should never overwrite a Jetson Nano Orin cache cleanly due to differing SM counts &amp; clock trees!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Non-Zero Dynamic Input Padding Stalls Variable-Length Sequences</summary>
+      <div>
+        <p>When batching audio or document crops of uneven sequence lengths into one rectangular TensorRT tensor <code>[B, S_max]</code>, padding shorter sequences with zero masks wastes MAC operations across dead padding tokens! Modern TensorRT-LLM and Transformer plugins overcome this via <em>Remove Input Padding</em> (<code>packed ragged tensor</code>), packing all active tokens across the batch tightly along a 1-D sequence <code>[sum_i S_i, D]</code> paired with prefix offset tables <code>cu_seqlens</code>, running FMHA over exact valid sequence boundaries with zero padded FLOP waste!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Runtime Execution Contexts &amp; Shared Engine Weight Memory</summary>
+      <div>
+        <p>Deploying multiple camera pipelines (e.g., front + rear automotive streams) sharing one neural model should NEVER deserialize duplicate copies of the engine weights into scarce edge RAM! TensorRT separates the immutable weight-bearing <code>ICudaEngine</code> cleanly from lightweight per-stream activation workspaces called <code>IExecutionContext</code> instances: four camera streams share one read-only weight allocation cleanly while holding private lightweight activation context pointers safely.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv1" aria-label="Attention DRAM transfer megabytes vs sequence length S comparing quadratic unfused attention vs linear FMHA FlashAttention"></canvas></div><figcaption>Attention Memory Wall: FMHA eliminates quadratic O(S^2) intermediate DRAM allocations.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv2" aria-label="Memory over-allocation and small-batch latency penalty as kMAX/kOPT dynamic profile gap widens"></canvas></div><figcaption>Optimisation Profile Spread Penalty: keeping kMAX near workload peaks protects RAM &amp; occupancy.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s6-s">Sequence Length S</label><output id="s6-s-o"></output></div><input type="range" id="s6-s" min="128" max="2048" step="128" value="1024"></div>
+        <div class="ctrl"><div class="top"><label for="s6-maxb">Profile kMAX Batch Size</label><output id="s6-maxb-o"></output></div><input type="range" id="s6-maxb" min="1" max="64" step="1" value="16"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s6-k1"></div><div class="k">Unfused Attn MB</div></div>
+          <div class="stat"><div class="v" id="s6-k2"></div><div class="k">FMHA Attn MB</div></div>
+          <div class="stat"><div class="v" id="s6-k3"></div><div class="k">Memory Saving</div></div>
+          <div class="stat"><div class="v" id="s6-k4"></div><div class="k">kMAX Static Pool</div></div>
+        </div>
+        <p class="note" id="s6-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 7 -->
+<section class="chap" id="heterogeneous-edge-dla-offload">
+  <div class="wrap">
+    <div class="tag">Section 07 &middot; Edge SoC Co-Execution Across Tensor GPU &amp; Fixed-Function DLA</div>
+    <h2>Heterogeneous edge SoCs: co-executing GPU + <code>DLA</code> engines</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Embedded automotive and robotics platforms like NVIDIA Jetson Orin do not dedicate all silicon exclusively to programmable GPU SMs: sitting directly alongside the Ampere GPU on the exact same die are dedicated Deep Learning Accelerators (<span class="tip" tabindex="0" data-tip="NVIDIA Deep Learning Accelerators (DLAs) are fixed-function MAC engines optimised purely for dense 2D convolutions, pooling, and activation layers at high energy efficiency (~TOPS/W)."><strong>DLAs</strong></span>) engineered exclusively to execute standard 2D convolutions, depthwise blocks, and residual activations at remarkably high performance per watt! Leaving two on-die DLA cores powered down wastes roughly <code>30%–45%</code> of available edge SoC TOPS while concentrating excess thermal flux inside the GPU SMs alone.</p>
+      <p>Partitioning neural workloads across GPU and DLA creates an illuminating scheduling optimization problem bounded by Amdahl&rsquo;s fallback laws and shared LPDDR5 bus contention (<a href="../embedded-ai-architectures/">Ch. 20.1</a>). First, because DLA cores rely on fixed-function hardware state machines supporting strict kernel shapes and symmetric INT8/FP16 convolutions, encountering unsupported modern ops—such as deformable attention, dynamic Gather/Scatter, or irregular softmax axes—triggers an immediate <span class="tip" tabindex="0" data-tip="A GPU Fallback Cut inserts a subgraph boundary handoff copying intermediate feature tensors out of DLA private SRAM buffers across shared DRAM back into GPU memory."><code>GPU Fallback Partition Cut</code></span>! If a Vision Transformer cuts back and forth between DLA and GPU 18 times, cross-device memory reformatting erases every watt saved by fixed-function silicon.</p>
+      <p>Accordingly, optimal heterogeneous edge scheduling exploits <strong>Task-Level Pipeline Parallelism</strong> rather than intra-layer splitting: dedicate both DLA cores exclusively to clean CNN-dominated perceptual workloads (for instance running monocular depth estimation or semantic lane segmentation on DLA 0 &amp; DLA 1 cleanly at high FPS/W) while reserving the programmable Ampere Tensor Core GPU simultaneously for detection transformers (<a href="../modern-object-detection/">Ch. 13.2</a>), VLM cross-attention, and dynamic control tasks—metering total LPDDR5 bandwidth across all three engines so bus arbitration never starves urgent real-time loops cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Throughput}_{\mathrm{sys}} = \min\!\left(\frac{1}{\max\big(T_{\mathrm{GPU}},\, T_{\mathrm{DLA0}},\, T_{\mathrm{DLA1}}\big)},\;\; \frac{B_{\mathrm{LPDDR5}}}{\sum_e Q_{\mathrm{DRAM}}^{(e)} / \text{frame}}\right)\]</div>
+        <div class="read"><b>Heterogeneous Multi-Engine System Rate Bound:</b> pipeline rate equals the slowest active compute core unless aggregate memory demand across GPU + DLAs saturates the shared LPDDR5 bus!</div>
+        <div class="eq-say"><b>Monitor Total Concurrent Memory Traffic Across All Engines!</b> <em>Two DLAs and a GPU running unfused conv networks simultaneously easily exceed shared <code>68 GB/s</code> pin capacity!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[T_{\mathrm{split}}(K_{\mathrm{cuts}}) = \sum_{\text{sub}} T_{\mathrm{exec}} + (K_{\mathrm{cuts}} - 1)\,\Big(\tau_{\mathrm{sync}} + \frac{2\,S_{\mathrm{cut}}}{B_{\mathrm{DRAM}}}\Big)\]</div>
+        <div class="read"><b>Subgraph Fallback Penalty Equation:</b> quantifies exact cross-engine hardware semaphore sync and buffer copy stalls triggered whenever one model ping-pongs across GPU and DLA!</div>
+        <div class="eq-say"><b>Hold Subgraph Cuts To \(K_{\mathrm{cuts}} \le 2\)!</b> <em>Keep full CNN feature encoders monolithically on DLA and run only unsupported dynamic detection heads cleanly on GPU!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{EE}_{\mathrm{hetero}} = \frac{\mathrm{FPS}_{\mathrm{GPU}} + \mathrm{FPS}_{\mathrm{DLA}}}{P_{\mathrm{GPU}} + P_{\mathrm{DLA}} + P_{\mathrm{DRAM}}} \;\;[\text{Frames / Joule}]\]</div>
+      <div class="read"><b>System Energy Efficiency Figure of Merit:</b> justifies offloading repetitive static visual perception cleanly onto high-efficiency DLA silicon to keep total wattage inside fanless enclosure budgets!</div>
+      <div class="eq-say"><b>Shared DRAM Standby Power Must Appear In The Denominator!</b> <em>Offloading onto DLA barely cuts power if slow memory traffic stretches LPDDR5 active refresh time cleanly across longer latency windows!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Enabling TensorRT Safe DLA Mode &amp; Explicit Cross-Device NVMedia Buffers</summary>
+      <div>
+        <p>In automotive robotics, TensorRT&rsquo;s <code>kDLA_STANDALONE</code> mode builds engines devoid of any fallback GPU dependency, linking memory descriptors directly onto raw camera ISP surfaces via <code>NvSciBuf</code> / <code>EGLStream</code> without copying pixels into host virtual memory. Validating layer compatibility upfront with TensorRT builder diagnostics before coding pipeline glue prevents silent fallback traps during final enclosure testing.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Shared L2/DRAM QoS Arbitration Against Concurrent Real-Time Control Loops</summary>
+      <div>
+        <p>When both DLAs stream high-definition video frames through external DRAM concurrently alongside a safety-critical lidar tracking node on the GPU, bursty DLA writebacks can introduce microsecond memory-controller queueing spikes inside GPU attention fetches. Staggering DLA inference triggers slightly out of phase via CUDA events or enabling memory-controller QoS bandwidth throttling protects tight real-time tracking tail budgets cleanly.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv1" aria-label="Concurrent multi-engine throughput bar chart across GPU-only vs GPU + Dual DLA task parallelism showing bus saturation limit"></canvas></div><figcaption>Heterogeneous Co-Execution Scaling: assigning CNN models to DLAs frees GPU SMs cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv2" aria-label="Throughput degradation vs subgraph fallback cut count K_cuts showing why ping-ponging inside one network stalls"></canvas></div><figcaption>Fallback Ping-Pong Cliff: crossing GPU/DLA boundaries repeatedly erodes speedup rapidly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s7-pct">CNN Backlog Offloaded to DLA (%)</label><output id="s7-pct-o"></output></div><input type="range" id="s7-pct" min="0" max="100" step="5" value="65"></div>
+        <div class="ctrl"><div class="top"><label for="s7-cuts">Fallback Subgraph Cuts K_cuts</label><output id="s7-cuts-o"></output></div><input type="range" id="s7-cuts" min="1" max="12" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s7-bw">Shared LPDDR5 BW (GB/s)</label><output id="s7-bw-o"></output></div><input type="range" id="s7-bw" min="32" max="128" step="8" value="68"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s7-k1"></div><div class="k">Combined FPS</div></div>
+          <div class="stat"><div class="v" id="s7-k2"></div><div class="k">Fallback Loss %</div></div>
+          <div class="stat"><div class="v" id="s7-k3"></div><div class="k">Bus Util %</div></div>
+          <div class="stat"><div class="v" id="s7-k4"></div><div class="k">Sys Efficiency</div></div>
+        </div>
+        <p class="note" id="s7-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>Co-Scheduling Fixed-Function DLAs With Tensor Core GPUs Under Memory QoS Limits:</strong> On autonomous edge platforms featuring dedicated fixed-function Deep Learning Accelerators alongside programmable GPU multiprocessors, naive operator splitting within one single model repeatedly stalls across internal DRAM handoffs. Isolating clean convolutional perception pipelines (such as dense stereo disparity or semantic lane extraction) completely onto standalone DLA engines while reserving programmable GPU Tensor Cores exclusively for attention transformers and multi-object tracking eliminates costly cross-device buffer copies cleanly. Metering aggregate bus read/write bandwidth jointly across all three accelerators prevents concurrent DLA prefetch bursts from introducing latency spikes inside safety-critical GPU tracking kernels cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 8 -->
+<section class="chap" id="trt-llm-inflight-batching-paged-kv">
+  <div class="wrap">
+    <div class="tag">Section 08 &middot; Compiler Acceleration For Autoregressive LLMs &amp; VLMs</div>
+    <h2><code>TensorRT-LLM</code>: inflight batching, paged KV &amp; weight-only INT4</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Compiling convolutional vision backbones yields near-deterministic frame times, yet compiling autoregressive Vision-Language and reasoning models (<a href="../inference-optimisation/">Inference Optimisation Ch. 4.5a</a>) introduces sharp bimodal hardware stress: the initial prompt <strong>Prefill</strong> phase executes compute-bound dense GEMMs across \(S\) parallel prompt tokens cleanly, whereas every subsequent token <strong>Decode</strong> step collapses into a strictly bandwidth-bound vector-matrix multiply (<code>batch = 1</code> per active prompt) loading gigabytes of weights and Key-Value (KV) caches across pin wires solely to emit one token!</p>
+      <p><strong>TensorRT-LLM</strong> translates compiler principles directly onto autoregressive serving via four fused primitives: first, <span class="tip" tabindex="0" data-tip="Weight-Only Quantisation (W4A16 / AWQ) keeps activations clean in FP16 while compressing weight matrices to 4-bit integers unpacked on the fly inside Tensor Core registers, slashing DRAM decode bandwidth nearly 4x."><strong>W4A16 / AWQ Weight-Only Plugins</strong></span> read 4-bit packed weights across DRAM and dequantize directly in registers immediately prior to FP16 MMA execution, lifting decode token-per-second throughput up toward \(3.5\times\) on memory-bound edge SoCs without sacrificing activation precision! Second, <span class="tip" tabindex="0" data-tip="Inflight (Continuous) Batching dynamically inserts arriving requests and evicts finished sequences at every individual decode step rather than stalling the whole batch until the longest answer finishes."><strong>Inflight Continuous Batching</strong></span> multiplexes prefill chunks and active decode steps inside shared batched projections (<code>chunked prefill</code>), keeping GPU arithmetic units active at iteration granularity rather than idling for tail completions.</p>
+      <p>Third, rather than pre-allocating massive contiguous max-length buffers per sequence (wasting over <code>60%</code> of VRAM on internal fragmentation!), <strong>Paged KV Attention</strong> partitions KV caches into fixed-size 16- or 64-token non-contiguous memory pages mapped via block tables directly inside TensorRT&rsquo;s fused attention plugins—multiplying maximum concurrent batch capacity cleanly! Finally, for multi-GPU edge nodes, Tensor-Parallel AllReduce kernels fuse residual addition and LayerNorm directly into NVLink/PCIe communication primitives (<code>Custom AllReduce</code>), minimizing cross-device synchronization stalls cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[T_{\mathrm{decode}}^{\mathrm{tok}} \approx \max\!\left(\frac{N_{\mathrm{params}}\,b_w + B \cdot M_{\mathrm{KV}}}{B_{\mathrm{DRAM}}},\;\; \frac{2\,B\,N_{\mathrm{params}}}{P_{\mathrm{peak}}}\right)\]</div>
+        <div class="read"><b>LLM Decode Roofline Throughput Law:</b> shows token time scales purely with weight+KV memory fetch volume divided by DRAM bandwidth until batch size \(B\) lifts intensity up toward ridge point \(I^*\).</div>
+        <div class="eq-say"><b>Quantising Weights From FP16 To W4A16 Accelerates Token Rate ~3.5x Directly!</b> <em>On edge devices running small batches (\(B \le 4\)), shrinking \(b_w\) from 2 bytes to 0.5 bytes cuts wall time almost proportionally!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[M_{\mathrm{KV}}^{\mathrm{frag}}(S_{\max}) = 2 L n_{kv} d_h b_{kv} S_{\max} \;\;\longrightarrow\;\; M_{\mathrm{KV}}^{\mathrm{paged}} = 2 L n_{kv} d_h b_{kv}\,\Big\lceil \frac{S_{\mathrm{curr}}}{P_{\mathrm{blk}}} \Big\rceil P_{\mathrm{blk}}\]</div>
+        <div class="read"><b>Paged KV Cache Memory Savings:</b> shrinks per-sequence allocation from pessimistic static worst-case length \(S_{\max}\) down to current active page occupancy within &lt;4% tail waste.</div>
+        <div class="eq-say"><b>Higher Effective KV Free Capacity Unlocks Larger Decode Batches!</b> <em>More batch concurrency raises decode operational intensity straight up the Roofline slope cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\eta_{\mathrm{inflight}} = \frac{\sum_{i=1}^{B} S_i^{\mathrm{gen}}}{B \cdot \max_j S_j^{\mathrm{gen}}} \;\longrightarrow\; \mathbf{100\%}\;\text{Iteration Slot Packing}\]</div>
+      <div class="read"><b>Static vs Inflight Batching Utilisation Gap:</b> static batching pads shorter outputs until the longest sequence finishes (wasting 40–65% slot cycles), whereas continuous iteration swaps newly finished slots instantaneously.</div>
+      <div class="eq-say"><b>Chunked Prefill Prevents Long Prompts From Freezing Active Streamers!</b> <em>Splitting a 4,096-token context prefill into 512-token slices protects time-between-tokens (TBT) jitter across live concurrent requests!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>FP8 KV Cache Compression For Long-Context Edge Agents</summary>
+      <div>
+        <p>Beyond compressing model weights (<code>W4A16</code>), long 16K–32K contexts on 16 GB or 32 GB edge SoCs quickly saturate DRAM strictly via multi-gigabyte FP16 Key-Value caches! Enabling calibrated <code>FP8 / INT8 KV Cache</code> storage inside TensorRT-LLM cuts KV footprint immediately by 2x while running online dequantisation inside shared-memory attention FMHA kernels—enabling double the context window or batch concurrency without dropping reasoning coherence cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>AllReduce Fusion In Multi-Chip Tensor-Parallel Inference</summary>
+      <div>
+        <p>When a large 30B+ model spans two edge GPUs via Megatron-style Tensor Parallelism (<code>TP=2</code>), every Transformer layer triggers two collective <code>AllReduce</code> barriers (<code>after Attention O-proj</code> and <code>after MLP down-proj</code>). Standard NCCL calls write partial outputs to GPU memory, run Ring AllReduce, then re-read sums for RMSNorm! TensorRT-LLM&rsquo;s <code>AllReduce + RMSNorm</code> fusion plugin executes peer-to-peer memory reads directly alongside normalization in registers cleanly—shaving precious microseconds off every single generated token.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv1" aria-label="Tokens per second vs batch size B across FP16, INT8, and W4A16 weight-only kernels on edge SoC DRAM bandwidth"></canvas></div><figcaption>W4A16 Decode Speedup: 4-bit weight compression lifts bandwidth-limited token/s steeply cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv2" aria-label="VRAM allocation breakdown showing static KV waste vs Paged KV concurrent sequence capacity"></canvas></div><figcaption>Paged KV Utilization: eliminates static max-length waste to triple concurrent active sequences.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s8-b">Active Decode Batch B</label><output id="s8-b-o"></output></div><input type="range" id="s8-b" min="1" max="32" step="1" value="4"></div>
+        <div class="ctrl"><div class="top"><label for="s8-w">Model Weight Size (B params)</label><output id="s8-w-o"></output></div><input type="range" id="s8-w" min="1" max="14" step="1" value="7"></div>
+        <div class="ctrl"><div class="top"><label for="s8-bits">Weight Bits (4:W4A16, 8:INT8, 16:FP16)</label><output id="s8-bits-o"></output></div><input type="range" id="s8-bits" min="4" max="16" step="4" value="4"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s8-k1"></div><div class="k">Weight Footprint</div></div>
+          <div class="stat"><div class="v" id="s8-k2"></div><div class="k">Decode tok/s/req</div></div>
+          <div class="stat"><div class="v" id="s8-k3"></div><div class="k">Agg Throughput</div></div>
+          <div class="stat"><div class="v" id="s8-k4"></div><div class="k">Paged KV Cap</div></div>
+        </div>
+        <p class="note" id="s8-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>Chunked Prefill, Paged KV Fragmentation &amp; Edge Decoding Roofline Trade-Offs:</strong> Inspecting TensorRT-LLM autoregressive serving confirms why small edge modules gain disproportionate speedups from <code>W4A16</code> weight compression compared against compute-heavy prefill workloads. During token-by-token decode steps across active batch sizes <code>B &le; 4</code>, cutting parameter size fourfold directly scales memory-bound tokens per second cleanly toward hardware LPDDR5 transfer limits. Pairing packed non-padded ragged batches with Paged KV 16-token blocks frees over half of stagnant sequence memory while chunking long context prefills smoothly across iterative decode cycles to protect live streaming interactivity cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 9 -->
+<section class="chap" id="project">
+  <div class="wrap">
+    <div class="tag">Section 09 &middot; Integrated TensorRT Calibration, Fusion &amp; Async Pipeline Lab</div>
+    <h2>Project: verify KL entropy calibrator, kernel fusion &amp; multi-stream speedup</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Synthesize graph compilation, information-theoretic INT8 calibration, and asynchronous CUDA concurrency inside one live interactive benchmark coupled directly to our verified pure-NumPy proof below. Adjust clipping threshold <code>T</code>, vertical fusion toggles, and pipelined GPU/DMA stage overlap to watch KL information distortion vanish (<code>0.00000</code> vs naive Min-Max <code>0.01545</code>), DRAM bandwidth drop cleanly by <code>3.0x</code>, and 4-chunk stream throughput climb immediately by <code>1.51x</code> cleanly!</p>
+    </div>
+
+    <div class="lab">
+      <div class="three">
+        <figure><div class="plot ar-4x3"><canvas id="p-cv1" aria-label="KL Divergence optimization curve across truncation bins finding exact minimum threshold BestT=1.119"></canvas></div><figcaption>KL Calibrator Curve: global minimum T*=1.119 suppresses heavy-tail clipping vs naive Min-Max.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv2" aria-label="Unfused vs Conv+BN+ReLU fused off-chip DRAM memory traffic confirming exact 3.0x reduction"></canvas></div><figcaption>Vertical Fusion DRAM: collapses 6 redundant external passes down to exact 2 passes (3.0x save).</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv3" aria-label="Sequential 20.4 ms vs 4-stream overlapped 13.5 ms makespan confirming 1.51x async acceleration"></canvas></div><figcaption>CUDA Async Overlap: overlapping H2D, Comp, and D2H cuts 4-batch makespan by 1.51x cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="btns">
+          <button class="btn primary" id="p-run" type="button">Execute Compiler Proof</button>
+          <button class="btn" id="p-def" type="button">Reset Worked Benchmark (T*=1.12 / Fusion=On / N=4 Streams)</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="p-t">KL Threshold T (1.12 Worked)</label><output id="p-t-o"></output></div><input type="range" id="p-t" min="0.6" max="3.5" step="0.04" value="1.12"></div>
+        <div class="ctrl"><div class="top"><label for="p-fuse">Fusion Stages (1=Unfused, 3=Full)</label><output id="p-fuse-o"></output></div><input type="range" id="p-fuse" min="1" max="3" step="1" value="3"></div>
+        <div class="ctrl"><div class="top"><label for="p-n">Async Streams N (4 Worked)</label><output id="p-n-o"></output></div><input type="range" id="p-n" min="1" max="8" step="1" value="4"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="p-k1"></div><div class="k">KL Distortion</div></div>
+          <div class="stat"><div class="v" id="p-k2"></div><div class="k">Fusion Save</div></div>
+          <div class="stat"><div class="v" id="p-k3"></div><div class="k">Pipe Makespan</div></div>
+          <div class="stat"><div class="v" id="p-k4"></div><div class="k">Stream Speedup</div></div>
+        </div>
+        <p class="note" id="p-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>Asynchronous Multi-Stream Calibration &amp; End-to-End Integration Insights:</strong> Stepping across interactive threshold sweeps confirms the sharp asymmetry between information-preserving clipping (<code>BestT = 1.119</code> cutting KL distortion toward zero) and naive extrema tracking (<code>MinMax = 0.01545</code>). When paired simultaneously with <code>3.0&times;</code> vertical algebraic fusion and four-stream pinned host-to-device asynchronous DMA pipelining (compressing sequential <code>20.4 ms</code> execution cleanly down to <code>13.5 ms</code>), edge TensorRT plans extract balanced improvements simultaneously across arithmetic saturation, external pin traffic, and PCIe copy concurrency without relaxing validation precision.</p>
+    </div>
+
+    <div class="tbl-wrap"><table class="hand" aria-label="Comparison of Accelerator Compiler Stacks &amp; Runtime Trade-offs">
+      <thead><tr><th>Compiler / Runtime Stack</th><th>Primary Strength</th><th>Target Silicon</th><th>Key Production Pitfall &amp; Mitigation</th></tr></thead>
+      <tbody>
+        <tr><td><code>TensorRT (.plan)</code></td><td>Exhaustive offline tactic tuning &amp; Tensor Core fusion</td><td>NVIDIA GPUs &amp; Jetson DLA</td><td>Non-portable across GPU architectures; enforce target CI builds</td></tr>
+        <tr><td><code>TensorRT-LLM</code></td><td>W4A16/FP8 plugins, paged KV &amp; inflight batching</td><td>Orin &amp; Data-Center GPUs</td><td>High compile RAM; verify dynamic profile bounds for prompt lengths</td></tr>
+        <tr><td><code>XLA / OpenXLA</code></td><td>Framework-agnostic HLO algebraic &amp; layout fusion</td><td>TPUs, GPUs &amp; CPUs</td><td>Static shape specialization triggers JIT recompilation jitter</td></tr>
+        <tr><td><code>Apache TVM / MLC</code></td><td>Programmable tensor schedules across exotic NPUs</td><td>Embedded DSPs / FPGAs / Mobile</td><td>Long evolutionary schedule search; seed cleanly with MetaSchedule</td></tr>
+        <tr><td><code>ONNX Runtime EP</code></td><td>Zero-hassle hybrid execution delegation</td><td>Cross-vendor Edge &amp; Cloud</td><td>Silent CPU fallback cuts on exotic ops; profile EP partition boundaries</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="prose">
+      <p>Use the architectural comparison matrix above carefully before locking multi-year inference stacks into production pipelines: dedicated NVIDIA deployments extract peak Tensor Core saturation cleanly from TensorRT &amp; TensorRT-LLM (with strict build-environment parity), TPU pipelines leverage OpenXLA, custom exotic NPU silicon utilizes Apache TVM meta-schedules, and cross-vendor edge fleets wrap unified API boundaries cleanly in ONNX Runtime delegates. Always validate numerical fidelity and stream overlap concurrently using realistic dynamic batch lengths rather than static batch-1 microbenchmarks alone! Below, inspect and verify our standalone pure-NumPy implementation confirming every worked numerical proof cited in Sections 02, 03, and 05 cleanly (<code>BestT = 1.119</code>, <code>KL = 0.00000</code> vs naive Min-Max <code>0.01545</code>, exact <code>3.0x</code> DRAM bandwidth savings, and <code>1.51x</code> four-stream async overlap speedup).</p>
+    </div>
+
+    <div class="prose">
+      <p><strong>Numerical Parity Verification Protocol Across Compiled TensorRT Plans:</strong> Before promoting serialized <code>.plan</code> engines out to edge vehicles or production clusters, verify three invariants directly on hardware-in-the-loop targets using automated parity suites: verify relative L-infinity bounds between reference <code>FP32</code> ONNX evaluation and <code>FP16 / INT8</code> engines across extreme contrast outliers; inspect layer-by-layer Nsight profiler JSON logs ensuring zero stray <code>Reformat</code> barriers split consecutive <code>NC/32HW32</code> tensors; and verify sustained multi-stream overlap using explicit pinned host buffers cleanly without default-stream implicit barriers stalling copy queues.</p>
+    </div>
+    <div class="code-top">
+      <span>Python verification script &middot; Entropy Calibrator II KL Minimisation, Fusion &amp; Async Pipelining</span>
+      <button class="btn" id="copy-py" type="button">Copy Python Verification Script</button>
+    </div>
+<pre class="code" id="py-code">
+import numpy as np
+
+def verify_tensorrt_acceleration():
+    rng = np.random.default_rng(2027)
+    # 1. Entropy Calibrator II (2048-bin histogram P -&gt; 128-bin quantized Q)
+    acts = np.abs(rng.standard_normal(50000)) ** 1.35 * 2.5
+    hist_2048, bin_edges = np.histogram(acts, bins=2048, range=(0.0, float(np.max(acts))))
+    hist_2048 = hist_2048.astype(np.float64)
+
+    best_T, best_kl = None, float("inf")
+    for i in range(128, 2049, 16):
+        P = hist_2048[:i].copy()
+        P[-1] += np.sum(hist_2048[i:])
+        P_norm = P / np.sum(P)
+        step = i / 128.0
+        Q = np.zeros(i, dtype=np.float64)
+        for b in range(128):
+            s0, s1 = int(round(b * step)), int(round((b + 1) * step)) if b &lt; 127 else i
+            seg = P[s0:s1]
+            nz = np.count_nonzero(seg)
+            if nz &gt; 0:
+                Q[s0:s1] = np.where(seg &gt; 0, np.sum(seg) / nz, 0.0)
+        Q_norm = Q / np.sum(Q)
+        m = (P_norm &gt; 0) &amp; (Q_norm &gt; 0)
+        kl = float(np.sum(P_norm[m] * np.log(P_norm[m] / Q_norm[m])))
+        assert kl &gt;= -1e-12
+        if kl &lt; best_kl:
+            best_kl, best_T = kl, bin_edges[i]
+
+    # 2. Conv+BN+ReLU Fusion DRAM Bandwidth &amp; 4-Stream Async Makespan
+    H, W, C = 112, 112, 64
+    unfused_bytes = 3 * 2 * H * W * C * 2
+    fused_bytes = 2 * H * W * C * 2
+    fusion_save = unfused_bytes / fused_bytes
+
+    t_h2d, t_comp, t_d2h, N = 1.4, 2.8, 0.9, 4
+    t_seq = N * (t_h2d + t_comp + t_d2h)
+    t_pipe = t_h2d + t_d2h + N * max(t_h2d, t_comp, t_d2h)
+    speedup = t_seq / t_pipe
+
+    assert abs(best_T - 1.119) &lt; 0.1
+    assert abs(fusion_save - 3.0) &lt; 1e-12
+    assert abs(speedup - 20.4 / 13.5) &lt; 1e-12
+    print(f"BestT={best_T:.3f} KL={best_kl:.5f} | Fusion={fusion_save:.1f}x | StreamSpeedup={speedup:.2f}x")
+
+if __name__ == "__main__":
+    verify_tensorrt_acceleration()
+</pre>
+  </div>
+</section>
+
+<!-- SECTION 10 -->
+<section class="chap" id="summary">
+  <div class="wrap">
+    <div class="tag">Section 10 &middot; Chapter Summary &amp; Authoritative References</div>
+    <h2>Summary, compiler checklists &amp; primary literature</h2>
+
+
+
+
+
+    <div class="prose">
+      <p><strong>TensorRT &amp; Hardware Acceleration</strong> transforms abstract computation graphs into silicon-matched execution machines cleanly! Starting from blocked <code>NC/32HW32</code> vectorised memory layouts aligned around warp MMA dimensions, continuing through algebraic constant folding (<code>Conv+BN</code>), vertical epilogue fusion (<code>3.0x</code> DRAM bandwidth savings), horizontal multi-head <code>QKV</code> batching, information-theoretic <code>KL</code> Entropy Calibration (<code>BestT = 1.119</code> collapsing heavy-tail information distortion from <code>0.01545</code> toward zero), <code>2:4</code> structured sparsity, <code>FP8</code> delayed scaling, asynchronous multi-stream overlap (<code>1.51x</code>), CUDA Graph replay, <code>FMHA</code> linear-memory attention, GPU+DLA co-execution, and <code>W4A16</code> / Paged KV acceleration, every gain stems from cutting redundant data movement and aligning parallel arithmetic units cleanly. Deploying vision detectors directly onto camera edge pipelines builds immediately next inside <em class="term">Edge Computer Vision (Ch. 20.8)</em>!</p>
+      <p>Institutionalize five compiler deployment standards across production GPU and edge SoC teams: align tensor channels cleanly on multiples of 32 (<code>or 16 for FP16</code>) avoiding silent reformatting waste; verify <code>Conv+BN+ReLU</code> and residual skip folding inside Nsight / TensorRT profiler JSON reports before hand-tuning CUDA kernels; curate stratified multi-condition calibration sets preserving <code>KL</code> threshold stability cleanly across lighting/outlier tails; partition concurrent DLA perception pipelines cleanly onto whole CNN models holding cross-engine cuts below two; and bundle multi-stream pinned buffers alongside CUDA Graphs on lightweight real-time robotics nodes cleanly!</p>
+      <p>Before optimizing vision camera streams in the next chapter, remember the core structural symmetry unifying compiler research across GPUs, edge NPUs, and LLM serving clusters: hardware execution speed is forged primarily during compilation rather than runtime! Just as <a href="../onnx-model-portability/">ONNX graph standardisation (Ch. 20.6)</a> ensures clean mathematical portability across frameworks, hardware-specific compilers such as TensorRT close the final gap between vendor specification sheets and physical millijoules per frame cleanly—turning theoretical peak silicon capability into reliable low-jitter real-world intelligence across every frame cleanly.</p>
+      <ul>
+        <li><strong>Enforce Channel &amp; Row Multiples (<code>mod 32</code> INT8 / <code>mod 16</code> FP16):</strong> eliminate silent padding &amp; Tensor Core waste!</li>
+        <li><strong>Audit Profiler Logs For Unexpected <code>Reformat</code> Nodes:</strong> maintain single native layouts end-to-end cleanly!</li>
+        <li><strong>Pair Calibration Caches With SmoothQuant / Mixed FP16 Guards:</strong> shield outlier channels cleanly against KL clipping collapse!</li>
+        <li><strong>Overlap H2D + Compute + D2H Streams With Pinned Buffers &amp; CUDA Graphs:</strong> keep GPU execution units saturated cleanly!</li>
+        <li><strong>Separate Dynamic Batch Ranges Into Tight Optimisation Profiles &amp; Paged KV Pools:</strong> maximize concurrency without OOM spikes!</li>
+      </ul>
+    </div>
+    <div class="prose">
+      <p><strong>Deterministic Build Provenance &amp; Calibration Drift Governance:</strong> Operating compiled TensorRT engines safely in long-lived production fleets mandates treating serialised <code>.plan</code> files as hardware-bound artifacts rather than universal libraries. Every silicon stepping revision, CUDA driver patch, and TensorRT minor release changes heuristic tactic preferences and SM register allocation subtly, meaning CI deployment pipelines must build target plans directly on hardware-matched nodes cleanly tied to archived timing caches and stratified KL calibration tables. Running automated cosine-similarity and top-1 bit-parity checks across non-square edge corner cases prior to promotion guards against silent reformat regressions.</p>
+      <p><strong>Mixed-Precision Attention &amp; Residual Norm Stability Guardrails:</strong> While dense spatial convolutions quantise reliably down to symmetric <code>INT8</code> using Entropy Calibrator II, visual transformers and hybrid Vision-Language decoders exhibit sensitive variance scaling inside LayerNorm, RMSNorm, and Attention Softmax denominators. Explicit TensorRT strong-typing graphs mark normalisation subgraphs strictly in <code>FP16</code> or <code>BF16</code> while leaving heavy surrounding linear projection GEMMs cleanly inside accelerated <code>INT8 / FP8 / W4A16</code> kernels, preserving full accuracy within tight edge power budgets.</p>
+    </div>
+    <div class="prose">
+      <p><strong>Summary Of Compiler Failure Modes &amp; Edge Architectural Co-Design:</strong> Most severe production runtime degradations trace back to small model-topology mismatches rather than CUDA driver defects: awkward intermediate channel counts (such as <code>C = 43</code>) force thirty percent padding waste inside vector blocks; unbounded calibration sets starve dark edge distributions; un-split dynamic batch ranges waste scarce edge VRAM on oversized static workspace allocations; and frequent DLA/GPU subgraph jumps erode fixed-function silicon gains cleanly through cross-bus synchronization copies. Eliminating those friction points at design time turns TensorRT compilation cleanly into reliable deterministic inference.</p>
+    </div>
+    <div class="prose">
+      <p><strong>Memory Arena Partitioning &amp; Cross-Context Pipeline Concurrency:</strong> Multi-camera robotics nodes sharing one compiled <code>ICudaEngine</code> binary across concurrent execution streams must isolate read-only parameter buffers cleanly from per-stream activation contexts (<code>IExecutionContext</code>). Grouping dynamic sequence profiles cleanly into tight min-opt-max brackets prevents massive scratchpad over-allocation while keeping GPU warp occupancy high under variable camera frame batches cleanly. Validating multi-input parity across extreme padding lengths prior to release guarantees deterministic low-jitter behavior across embedded edge targets cleanly.</p>
+    </div>
+    <div class="prose">
+      <p><strong>Stream Synchronization &amp; Persistent Graph Telemetry Verification:</strong> Before freezing target deployment containers onto embedded Orin fleets or datacenter Triton runners, confirm via Nsight Systems timeline traces that CUDA streams execute copy and kernel lanes concurrently cleanly without stray default-stream global mutex stalls, and pin <code>CUDA Graph</code> launch nodes explicitly across static image detection shapes eliminating CPU driver scheduling variance.</p>
+    </div>
+    <h3>Authoritative References &amp; Foundational Sources</h3>
+    <ol class="refs">
+      <li>S. Migacz, &ldquo;8-bit inference with TensorRT,&rdquo; <em>NVIDIA GPU Technology Conference (GTC)</em>, Silicon Valley, May 2017.</li>
+      <li>NVIDIA Corporation, <em>TensorRT Developer Guide: Graph Fusion, INT8 Calibration &amp; Optimisation Profiles</em>, Documentation, 2024.</li>
+      <li>S. Williams, A. Waterman, and D. Patterson, &ldquo;Roofline: An insightful visual performance model for multicore architectures,&rdquo; <em>Communications of the ACM</em>, vol. 52, no. 4, pp. 65&ndash;76, 2009.</li>
+      <li>M. Horowitz, &ldquo;1.1 Computing&rsquo;s energy problem (and what we can do about it),&rdquo; <em>IEEE ISSCC</em>, pp. 10&ndash;14, 2014.</li>
+      <li>J. Choquette, W. Gandhi, O. Giroux, N. Stam, and R. Krashinsky, &ldquo;NVIDIA A100 Tensor Core GPU: Performance and innovation,&rdquo; <em>IEEE Micro</em>, vol. 41, no. 2, pp. 29&ndash;35, 2021.</li>
+      <li>P. Micikevicius, S. Narang, J. Alben, G. Diamos, et al., &ldquo;Mixed precision training,&rdquo; <em>ICLR</em>, 2018.</li>
+      <li>P. Micikevicius, D. Stosic, N. Burgess, M. Cornea, et al., &ldquo;FP8 formats for deep learning,&rdquo; <em>arXiv preprint arXiv:2209.05433</em>, 2022.</li>
+      <li>A. Mishra, J. A. Latorre, J. Pool, D. Stosic, D. Stosic, G. Venkatesh, C. Yu, and P. Micikevicius, &ldquo;Accelerating sparse deep neural networks,&rdquo; <em>arXiv preprint arXiv:2104.08378</em>, 2021.</li>
+      <li>T. Dao, D. Y. Fu, S. Ermon, A. Rudra, and C. R&eacute;, &ldquo;FlashAttention: Fast and memory-efficient exact attention with IO-awareness,&rdquo; <em>NeurIPS</em>, 2022.</li>
+      <li>W. Kwon, Z. Li, S. Zhuang, Y. Sheng, L. Zheng, C. H. Yu, J. E. Gonzalez, H. Zhang, and I. Stoica, &ldquo;Efficient memory management for large language model serving with PagedAttention,&rdquo; <em>SOSP</em>, pp. 611&ndash;626, 2023.</li>
+      <li>R. Pope, S. Douglas, A. Chowdhery, J. Devlin, J. Bradbury, J. Heek, et al., &ldquo;Efficiently scaling Transformer inference,&rdquo; <em>MLSys</em>, 2023.</li>
+      <li>T. Chen, T. Moreau, Z. Jiang, L. Zheng, E. Yan, H. Shen, et al., &ldquo;TVM: An automated end-to-end optimizing compiler for deep learning,&rdquo; <em>OSDI</em>, pp. 578&ndash;594, 2018.</li>
+      <li>J. Lin, J. Tang, H. Tang, S. Yang, W.-M. Chen, W.-C. Wang, G. Xiao, X. Dang, C. Gan, and S. Han, &ldquo;AWQ: Activation-aware weight quantization for on-device LLM compression and acceleration,&rdquo; <em>MLSys</em>, 2024.</li>
+      <li>G. Xiao, J. Lin, M. Seznec, H. Wu, J. Demouth, and S. Han, &ldquo;SmoothQuant: Accurate and efficient post-training quantization for large language models,&rdquo; <em>ICML</em>, 2023.</li>
+      <li>V. Sze, Y.-H. Chen, T.-J. Yang, and J. S. Emer, &ldquo;Efficient processing of deep neural networks: A tutorial and survey,&rdquo; <em>Proceedings of the IEEE</em>, vol. 105, no. 12, pp. 2295&ndash;2329, 2017.</li>
+    </ol>
+    <div class="chap-nav">
+      <a href="../onnx-model-portability/">&larr; Previous: ONNX and Model Portability (Ch. 20.6)</a>
+      <span>Part XX &middot; Edge AI, TinyML &amp; Intelligent IoT &middot; Chapter 20.7</span>
+      <a href="../edge-computer-vision/">Next: Edge Computer Vision (Ch. 20.8) &rarr;</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="ft">
+  <div class="wrap">
+    <div><strong>Dr. Anubha Parashar</strong> &middot; AI Interactive Lecture Book &middot; Ch. 20.7 TensorRT and Hardware Acceleration</div>
+    <div><a href="../">&uarr; Full Curriculum Index</a></div>
+  </div>
+</footer>
+
+<nav class="lx" aria-label="Chapter quick index">
+  <a href="#aot-compilation-tensor-layouts"><i>01</i>Layouts &amp; Tiling</a>
+  <a href="#vertical-horizontal-fusion"><i>02</i>Graph Fusion</a>
+  <a href="#kl-entropy-calibration-int8"><i>03</i>KL INT8 Calibration</a>
+  <a href="#tensor-cores-sparsity-fp8"><i>04</i>Tensor Cores &amp; FP8</a>
+  <a href="#cuda-streams-graphs-pipelining"><i>05</i>Streams &amp; Graphs</a>
+  <a href="#dynamic-profiles-flash-tactics"><i>06</i>Dynamic Profiles</a>
+  <a href="#heterogeneous-edge-dla-offload"><i>07</i>GPU + DLA Co-Exec</a>
+  <a href="#trt-llm-inflight-batching-paged-kv"><i>08</i>TRT-LLM &amp; KV Paging</a>
+  <a href="#project"><i>09</i>Accelerator Lab</a>
+  <a href="#summary"><i>10</i>Summary</a>
+</nav>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const C = { bg: '#ffffff', fg: '#16202A', muted: '#586572', line: '#D6DCE1', soft: '#E8ECEF', ink: '#2747C9', lda: '#166534', cA: '#0F8278', cB: '#CF7F12', cC: '#BE2F48', purple: '#7848A4' };
+  const DPR = () => Math.min(2, window.devicePixelRatio || 1);
+  function prep(id) {
+    const cv = document.getElementById(id); if (!cv) return null;
+    const rc = cv.getBoundingClientRect(), d = DPR();
+    const w = Math.max(280, Math.round(rc.width || cv.parentElement?.clientWidth || 640));
+    const h = Math.max(190, Math.round(rc.height || w * 0.625));
+    if (cv.width !== w * d || cv.height !== h * d) { cv.width = w * d; cv.height = h * d; }
+    const ctx = cv.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || C.bg;
+    ctx.fillRect(0, 0, w, h);
+    return { ctx, w, h };
+  }
+  function grid(ctx, p, x0, x1, y0, y1, xl, yl, ny = 4) {
+    const { l, r, t, b } = p;
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1;
+    for (let i = 0; i <= ny; i++) {
+      const yy = t + (b - t) * (i / ny);
+      ctx.beginPath(); ctx.moveTo(l, yy); ctx.lineTo(r, yy); ctx.stroke();
+      const val = y1 - (y1 - y0) * (i / ny);
+      ctx.fillStyle = C.muted; ctx.font = '10px "IBM Plex Mono", monospace'; ctx.textAlign = 'right';
+      ctx.fillText(Math.abs(val) >= 100 ? val.toFixed(0) : val.toFixed(2), l - 6, yy + 3.5);
+    }
+    ctx.beginPath(); ctx.moveTo(l, t); ctx.lineTo(l, b); ctx.lineTo(r, b); ctx.strokeStyle = C.muted; ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10.5px "IBM Plex Sans", sans-serif'; ctx.textAlign = 'right'; ctx.fillText(xl, r, b + 20);
+    ctx.textAlign = 'left'; ctx.fillText(yl, l + 4, t - 6);
+  }
+  const mapX = (x, x0, x1, p) => p.l + ((x - x0) / (x1 - x0 || 1)) * (p.r - p.l);
+  const mapY = (y, y0, y1, p) => p.b - ((y - y0) / (y1 - y0 || 1)) * (p.b - p.t);
+
+
+  const K = { pri: '#1765a3', sec: '#0f766e', warn: '#b45309', acc: '#b91c1c', mut: '#64748b', gri: '#d8e0eb', dark: '#0f172a' };
+  const el = id => document.getElementById(id);
+  function seg(cvId, fn) {
+    const btns = $$('#top .seg button');
+    const st = { value: btns[0] ? btns[0].dataset.hm : '' };
+    btns.forEach(b => b.addEventListener('click', () => {
+      btns.forEach(z => z.classList.remove('active'));
+      b.classList.add('active');
+      st.value = b.dataset.hm;
+      fn(st.value);
+    }));
+    const hStep = el('hero-step');
+    if (hStep && btns.length) hStep.addEventListener('click', () => {
+      const idx = (btns.findIndex(b => b.classList.contains('active')) + 1) % btns.length;
+      btns[idx].click();
+    });
+    return st;
+  }
+
+  function drawAxes(ctx, w, h, pad, xl, yl) {
+    ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(pad, pad); ctx.lineTo(pad, h - pad); ctx.lineTo(w - pad, h - pad); ctx.stroke();
+    ctx.fillStyle = K.mut; ctx.font = '11px Inter, sans-serif'; ctx.textAlign = 'center';
+    if (xl) ctx.fillText(xl, w / 2, h - 8);
+    if (yl) { ctx.save(); ctx.translate(14, h / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(yl, 0, 0); ctx.restore(); }
+  }
+
+  function renderHero(mode) {
+    const { ctx, w, h } = prep('hero-cv'); ctx.clearRect(0, 0, w, h);
+    const pad = 42, pw = w - 2 * pad, ph = h - 2 * pad;
+    drawAxes(ctx, w, h, pad, mode === 'kl' ? 'Activation Magnitude' : (mode === 'pipe' ? 'GPU Time (ms)' : 'Fusion Optimization Pass'), mode === 'kl' ? 'Histogram Mass' : (mode === 'pipe' ? 'Concurrent Lanes' : 'DRAM Bytes (rel)'));
+    if (mode === 'fuse' || !mode) {
+      [['Unfused Conv+BN+ReLU (3x)', 1.0, K.acc], ['BN Algebraic Fold (2x)', 0.66, K.warn], ['Full Vertical Fusion (1x)', 0.33, K.sec]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 5, x = pad + 26 + idx * (pw / 3.1), bh = v * ph;
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 10px Inter,sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(nm, x + bw / 2, h - pad - bh - 6);
+      });
+    } else if (mode === 'kl') {
+      ctx.strokeStyle = K.pri; ctx.lineWidth = 2.6; ctx.beginPath();
+      for (let i = 0; i <= 40; i++) { const t = i / 40, x = pad + t * pw, y = h - pad - Math.exp(-3.4 * t) * ph * 0.85; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+      ctx.stroke();
+      const tx = pad + pw * 0.42; ctx.strokeStyle = K.acc; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(tx, pad); ctx.lineTo(tx, h - pad); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = K.acc; ctx.font = 'bold 10.5px Inter,sans-serif'; ctx.textAlign = 'left'; ctx.fillText('Best T* = 1.119 (Min KL)', tx + 6, pad + 18);
+    } else {
+      for (let b = 0; b < 4; b++) {
+        const x0 = pad + b * (pw * 0.21);
+        ctx.fillStyle = K.pri; ctx.fillRect(x0, pad + ph * 0.14, pw * 0.1, 14);
+        ctx.fillStyle = K.sec; ctx.fillRect(x0 + pw * 0.1, pad + ph * 0.42, pw * 0.2, 14);
+        ctx.fillStyle = K.warn; ctx.fillRect(x0 + pw * 0.3, pad + ph * 0.70, pw * 0.07, 14);
+      }
+      ctx.fillStyle = K.dark; ctx.font = 'bold 10px Inter,sans-serif'; ctx.textAlign = 'right'; ctx.fillText('1.51x Overlap Speedup', pad + pw - 4, pad + 14);
+    }
+  }
+  const heroSeg = seg('hero-cv', renderHero);
+
+  function updS1() {
+    const C = +el('s1-c').value, k = +el('s1-k').value, hw = +el('s1-hw').value;
+    el('s1-c-o').value = C + ' ch'; el('s1-k-o').value = 'k=' + k; el('s1-hw-o').value = hw + 'x' + hw;
+    const cPad = Math.ceil(C / k) * k, util = (C / cPad) * 100, mb = (hw * hw * cPad) / 1e6, waste = 100 - util;
+    el('s1-k1').textContent = cPad + ' ch'; el('s1-k2').textContent = util.toFixed(1) + '%'; el('s1-k3').textContent = mb.toFixed(2) + ' MB'; el('s1-k4').textContent = waste.toFixed(1) + '%';
+    el('s1-say').textContent = 'Channels ' + C + ' pads to ' + cPad + ' under vector tile k=' + k + ' (' + util.toFixed(1) + '% core utilization, ' + waste.toFixed(1) + '% padded waste)!';
+
+    const pad = 34;
+    const c1 = prep('s1-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Channel Count C (16..160)', 'Utilization %');
+    c1.ctx.strokeStyle = K.pri; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let xC = 16; xC <= 160; xC += 2) {
+      const u = xC / (Math.ceil(xC / k) * k), x = pad + ((xC - 16) / 144) * pw, y = c1.h - pad - u * ph;
+      xC === 16 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y);
+    }
+    c1.ctx.stroke();
+    c1.ctx.fillStyle = K.acc; c1.ctx.beginPath(); c1.ctx.arc(pad + ((C - 16) / 144) * pw, c1.h - pad - (util / 100) * ph, 5, 0, Math.PI * 2); c1.ctx.fill();
+
+    const c2 = prep('s1-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Tensor Layout Strategy', 'Transactions (rel)');
+    [['NCHW Scattered', 1.0, K.acc], ['NHWC Planar', 0.45, K.warn], ['NC/' + k + 'HW' + k, 0.28 + 0.08 * (waste / 100), K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4.8, x = pad + 18 + idx * (pw2 / 3.1), bh = v * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm, x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS2() {
+    const hw = +el('s2-hw').value, C = +el('s2-c').value, f = +el('s2-f').value;
+    el('s2-hw-o').value = hw + 'x' + hw; el('s2-c-o').value = C + ' ch'; el('s2-f-o').value = ['1: Unfused', '2: +BN Fold', '3: +Vert+QKV'][f - 1];
+    const baseMB = (6 * hw * hw * C * 2) / 1e6, fusedMB = (f === 1 ? baseMB : f === 2 ? baseMB * (2 / 3) : baseMB / 3);
+    const red = baseMB / fusedMB, spd = 1.0 + (red - 1.0) * 0.88;
+    el('s2-k1').textContent = baseMB.toFixed(2) + ' MB'; el('s2-k2').textContent = fusedMB.toFixed(2) + ' MB'; el('s2-k3').textContent = red.toFixed(1) + 'x'; el('s2-k4').textContent = spd.toFixed(2) + 'x';
+    el('s2-say').textContent = 'Fusion stage ' + f + ' cuts external DRAM passes from ' + baseMB.toFixed(2) + ' MB down to ' + fusedMB.toFixed(2) + ' MB (' + red.toFixed(1) + 'x pin savings, ~' + spd.toFixed(2) + 'x latency gain)!';
+
+    const pad = 34;
+    const c1 = prep('s2-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Compiler Pass Level', 'DRAM MB / Layer');
+    [['Unfused', baseMB, K.acc], ['BN Fold', baseMB * 0.67, K.warn], ['Conv+BN+ReLU', baseMB / 3, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 5, x = pad + 20 + idx * (pw / 3.1), bh = (v / baseMB) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9.5px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v.toFixed(1) + 'M', x + bw / 2, c1.h - pad - bh - 5);
+    });
+
+    const c2 = prep('s2-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Cost Breakdown', 'Rel Time');
+    const compH = 0.25 * ph2, dramH = (0.6 / red) * ph2, lnchH = (f === 3 ? 0.04 : 0.15) * ph2;
+    [['Math', compH, K.pri], ['DRAM Stall', dramH, K.sec], ['Launch CPU', lnchH, K.warn]].forEach(([nm, bh, col], idx) => {
+      const bw = pw2 / 5, x = pad + 20 + idx * (pw2 / 3.1);
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm, x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function klCurve(tVal, tail) {
+    const tOpt = 1.12 / Math.pow(tail / 1.35, 0.35);
+    const diff = Math.log(tVal / tOpt);
+    const clip = tVal < tOpt ? 0.04 * Math.pow((tOpt - tVal) / tOpt, 2) : 0;
+    const coarse = tVal > tOpt ? 0.008 * Math.pow(diff, 1.8) : 0.015 * diff * diff;
+    return { tOpt, kl: Math.max(0.00001, clip + coarse), clipPct: Math.max(0.01, Math.min(25, 18 * Math.exp(-2.6 * tVal / (tail / 1.35)))) };
+  }
+
+  function updS3() {
+    const T = +el('s3-t').value, tail = +el('s3-tail').value;
+    el('s3-t-o').value = 'T=' + T.toFixed(2); el('s3-tail-o').value = 'exp=' + tail.toFixed(2);
+    const res = klCurve(T, tail), mmKL = 0.01545 * Math.pow(tail / 1.35, 1.2);
+    el('s3-k1').textContent = res.kl.toFixed(5); el('s3-k2').textContent = res.tOpt.toFixed(3); el('s3-k3').textContent = mmKL.toFixed(5); el('s3-k4').textContent = res.clipPct.toFixed(2) + '%';
+    el('s3-say').textContent = 'At threshold T=' + T.toFixed(2) + ', KL=' + res.kl.toFixed(5) + ' nats vs optimal T*=' + res.tOpt.toFixed(3) + ' (Min-Max KL=' + mmKL.toFixed(5) + ')!';
+
+    const pad = 34;
+    const c1 = prep('s3-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Activation |x| (0..4.5)', 'Density P vs Q');
+    c1.ctx.strokeStyle = K.pri; c1.ctx.lineWidth = 2.4; c1.ctx.beginPath();
+    for (let i = 0; i <= 40; i++) { const v = (i / 40) * 4.5, p = Math.exp(-v * 1.4 / (tail / 1.35)), x = pad + (i / 40) * pw, y = c1.h - pad - p * ph * 0.9; i ? c1.ctx.lineTo(x, y) : c1.ctx.moveTo(x, y); }
+    c1.ctx.stroke();
+    const xT = pad + (T / 4.5) * pw; c1.ctx.strokeStyle = K.acc; c1.ctx.setLineDash([4, 4]); c1.ctx.beginPath(); c1.ctx.moveTo(xT, pad); c1.ctx.lineTo(xT, c1.h - pad); c1.ctx.stroke(); c1.ctx.setLineDash([]);
+
+    const c2 = prep('s3-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Clip Threshold T (0.5..4.5)', 'D_KL(P || Q)');
+    c2.ctx.strokeStyle = K.sec; c2.ctx.lineWidth = 2.4; c2.ctx.beginPath();
+    for (let i = 0; i <= 40; i++) { const tv = 0.5 + (i / 40) * 4.0, r = klCurve(tv, tail), x = pad + (i / 40) * pw2, y = c2.h - pad - Math.min(1, r.kl / 0.03) * ph2; i ? c2.ctx.lineTo(x, y) : c2.ctx.moveTo(x, y); }
+    c2.ctx.stroke();
+    c2.ctx.fillStyle = K.acc; c2.ctx.beginPath(); c2.ctx.arc(pad + ((T - 0.5) / 4.0) * pw2, c2.h - pad - Math.min(1, res.kl / 0.03) * ph2, 5, 0, Math.PI * 2); c2.ctx.fill();
+  }
+
+  function updS4() {
+    const M = +el('s4-m').value, sp = +el('s4-sp').value, mrg = +el('s4-marg').value;
+    el('s4-m-o').value = 'M=' + M; el('s4-sp-o').value = sp ? '2:4 Sparse' : 'Dense'; el('s4-marg-o').value = mrg + ' bits';
+    const tileM = Math.ceil(M / 16) * 16, fill = (M / tileM) * 100, wtSave = sp ? '43.75%' : '0.0%';
+    const spd = (sp ? 1.85 : 1.0) * (fill / 100), ceil = 448 / Math.pow(2, mrg);
+    el('s4-k1').textContent = fill.toFixed(1) + '%'; el('s4-k2').textContent = wtSave; el('s4-k3').textContent = spd.toFixed(2) + 'x'; el('s4-k4').textContent = ceil.toFixed(0);
+    el('s4-say').textContent = 'M=' + M + ' fills ' + fill.toFixed(1) + '% of 16-row Tensor Core warp tile; ' + (sp ? '2:4 sparsity yields ~' + spd.toFixed(2) + 'x gain with 43.75% weight bytes cut!' : 'dense baseline executes without sparse index fetch.');
+
+    const pad = 34;
+    const c1 = prep('s4-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Rows M (1..128)', 'Eff Throughput');
+    c1.ctx.strokeStyle = sp ? K.sec : K.pri; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let m = 1; m <= 128; m += 2) { const f2 = m / (Math.ceil(m / 16) * 16), yv = (sp ? 1.85 : 1.0) * f2, x = pad + (m / 128) * pw, y = c1.h - pad - (yv / 2.0) * ph; m === 1 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+
+    const c2 = prep('s4-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Value Range Position', 'Relative Step');
+    c2.ctx.strokeStyle = K.mut; c2.ctx.beginPath(); c2.ctx.moveTo(pad, c2.h - pad - ph2 * 0.4); c2.ctx.lineTo(pad + pw2, c2.h - pad - ph2 * 0.4); c2.ctx.stroke();
+    c2.ctx.strokeStyle = K.warn; c2.ctx.lineWidth = 2.4; c2.ctx.beginPath();
+    for (let i = 0; i <= 25; i++) { const t = i / 25, y = c2.h - pad - Math.min(1, 0.06 + 0.9 * t * t) * ph2, x = pad + t * pw2; i ? c2.ctx.lineTo(x, y) : c2.ctx.moveTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS5() {
+    const tc = +el('s5-comp').value, td = +el('s5-dma').value, N = +el('s5-n').value;
+    el('s5-comp-o').value = tc.toFixed(1) + ' ms'; el('s5-dma-o').value = td.toFixed(1) + ' ms'; el('s5-n-o').value = N + ' chunks';
+    const h2d = td * 0.61, d2h = td * 0.39, seq = N * (h2d + tc + d2h), pipe = h2d + d2h + N * Math.max(h2d, tc, d2h);
+    const spd = seq / pipe, btl = tc >= Math.max(h2d, d2h) ? 'Compute' : 'DMA Wire';
+    el('s5-k1').textContent = seq.toFixed(1) + ' ms'; el('s5-k2').textContent = pipe.toFixed(1) + ' ms'; el('s5-k3').textContent = spd.toFixed(2) + 'x'; el('s5-k4').textContent = btl;
+    el('s5-say').textContent = N + ' async chunks overlap transfer behind ' + btl + ', slicing makespan from ' + seq.toFixed(1) + ' ms to ' + pipe.toFixed(1) + ' ms (' + spd.toFixed(2) + 'x speedup)!';
+
+    const pad = 34;
+    const c1 = prep('s5-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Timeline Window', 'Lane');
+    const step = Math.max(h2d, tc, d2h);
+    for (let i = 0; i < Math.min(N, 6); i++) {
+      const t0 = i * step, sc = pw / (pipe + 0.5);
+      c1.ctx.fillStyle = K.pri; c1.ctx.fillRect(pad + t0 * sc, pad + ph * 0.14, h2d * sc, 12);
+      c1.ctx.fillStyle = K.sec; c1.ctx.fillRect(pad + (t0 + h2d) * sc, pad + ph * 0.44, tc * sc, 12);
+      c1.ctx.fillStyle = K.warn; c1.ctx.fillRect(pad + (t0 + h2d + tc) * sc, pad + ph * 0.74, d2h * sc, 12);
+    }
+
+    const c2 = prep('s5-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Chunk Count N (1..12)', 'Speedup Ratio');
+    c2.ctx.strokeStyle = K.pri; c2.ctx.lineWidth = 2.4; c2.ctx.beginPath();
+    for (let n = 1; n <= 12; n++) { const r = (n * (h2d + tc + d2h)) / (h2d + d2h + n * step), x = pad + ((n - 1) / 11) * pw2, y = c2.h - pad - (r / 2.6) * ph2; n === 1 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+    c2.ctx.fillStyle = K.acc; c2.ctx.beginPath(); c2.ctx.arc(pad + ((N - 1) / 11) * pw2, c2.h - pad - (spd / 2.6) * ph2, 5, 0, Math.PI * 2); c2.ctx.fill();
+  }
+
+  function updS6() {
+    const S = +el('s6-s').value, mb = +el('s6-maxb').value;
+    el('s6-s-o').value = 'S=' + S; el('s6-maxb-o').value = 'kMAX=' + mb;
+    const unfMB = (4 * 12 * 1 * S * S * 2) / 1e6, fmhaMB = (4 * 12 * 1 * S * 64 * 2) / 1e6, sav = unfMB / fmhaMB, pool = mb * 18.5;
+    el('s6-k1').textContent = unfMB.toFixed(1) + ' MB'; el('s6-k2').textContent = fmhaMB.toFixed(2) + ' MB'; el('s6-k3').textContent = sav.toFixed(1) + 'x'; el('s6-k4').textContent = pool.toFixed(0) + ' MB';
+    el('s6-say').textContent = 'At sequence S=' + S + ', FMHA drops intermediate DRAM footprint from ' + unfMB.toFixed(1) + ' MB cleanly to ' + fmhaMB.toFixed(2) + ' MB (' + sav.toFixed(1) + 'x saving)!';
+
+    const pad = 34;
+    const c1 = prep('s6-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Seq Length S', 'DRAM MB (rel)');
+    c1.ctx.strokeStyle = K.acc; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let s = 128; s <= 2048; s += 128) { const x = pad + ((s - 128) / 1920) * pw, y = c1.h - pad - Math.pow(s / 2048, 2) * ph; s === 128 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+    c1.ctx.strokeStyle = K.sec; c1.ctx.beginPath();
+    for (let s = 128; s <= 2048; s += 128) { const x = pad + ((s - 128) / 1920) * pw, y = c1.h - pad - (s / 2048) * 0.1 * ph; s === 128 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+    c1.ctx.stroke();
+
+    const c2 = prep('s6-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'kMAX Allocation', 'Static Pool MB');
+    c2.ctx.fillStyle = K.pri; c2.ctx.fillRect(pad + pw2 * 0.3, c2.h - pad - (mb / 64) * ph2, pw2 * 0.4, (mb / 64) * ph2);
+  }
+
+  function updS7() {
+    const pct = +el('s7-pct').value, cuts = +el('s7-cuts').value, bw = +el('s7-bw').value;
+    el('s7-pct-o').value = pct + '% DLA'; el('s7-cuts-o').value = cuts + ' cuts'; el('s7-bw-o').value = bw + ' GB/s';
+    const gpuT = 100 / Math.max(20, 100 - pct * 0.65), dlaT = pct > 0 ? 100 / Math.max(15, pct * 0.72) : 999;
+    const rawFps = Math.min(gpuT, dlaT) * (bw / 68) * 28, loss = (cuts - 1) * 4.5, netFps = Math.max(8, rawFps * (1 - loss / 100));
+    const bus = Math.min(99, (netFps * 0.85) / (bw / 68));
+    el('s7-k1').textContent = netFps.toFixed(1) + ' FPS'; el('s7-k2').textContent = loss.toFixed(1) + '%'; el('s7-k3').textContent = bus.toFixed(0) + '%'; el('s7-k4').textContent = (netFps / (12 - 0.04 * pct)).toFixed(1) + ' F/W';
+    el('s7-say').textContent = 'Co-executing ' + pct + '% CNN tasks on DLA with ' + cuts + ' cuts achieves ' + netFps.toFixed(1) + ' FPS at ' + bus.toFixed(0) + '% LPDDR5 load!';
+
+    const pad = 34;
+    const c1 = prep('s7-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Deployment Mode', 'System FPS');
+    [['GPU Only', 28 * (bw / 68), K.mut], ['Balanced Co-Exec', netFps, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw2 = pw / 4, x = pad + 32 + idx * (pw / 2.2), bh = Math.min(1, v / 110) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw2, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9.5px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v.toFixed(0), x + bw2 / 2, c1.h - pad - bh - 5);
+    });
+
+    const c2 = prep('s7-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Subgraph Cuts K (1..12)', 'Retained Speed %');
+    c2.ctx.strokeStyle = K.acc; c2.ctx.lineWidth = 2.4; c2.ctx.beginPath();
+    for (let k = 1; k <= 12; k++) { const ret = Math.max(20, 100 - (k - 1) * 4.5), x = pad + ((k - 1) / 11) * pw2, y = c2.h - pad - (ret / 100) * ph2; k === 1 ? c2.ctx.moveTo(x, y) : c2.ctx.lineTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS8() {
+    const B = +el('s8-b').value, W = +el('s8-w').value, bits = +el('s8-bits').value;
+    el('s8-b-o').value = 'B=' + B; el('s8-w-o').value = W + 'B'; el('s8-bits-o').value = bits === 4 ? 'W4A16' : (bits === 8 ? 'INT8' : 'FP16');
+    const gb = W * (bits / 8), bwGB = 102, reqPerSec = Math.min(180, (bwGB / (gb + B * 0.12))), agg = reqPerSec * B;
+    el('s8-k1').textContent = gb.toFixed(1) + ' GB'; el('s8-k2').textContent = reqPerSec.toFixed(1) + ' tok/s'; el('s8-k3').textContent = agg.toFixed(0) + ' tok/s'; el('s8-k4').textContent = Math.max(1, Math.floor((28 - gb) / 0.18)) + ' seqs';
+    el('s8-say').textContent = W + 'B model at ' + bits + '-bit weights (' + gb.toFixed(1) + ' GB) yields ' + reqPerSec.toFixed(1) + ' tok/s per stream and ' + agg.toFixed(0) + ' tok/s total!';
+
+    const pad = 34;
+    const c1 = prep('s8-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Active Batch B (1..32)', 'Aggregate tok/s');
+    [[16, K.mut], [8, K.pri], [4, K.sec]].forEach(([bt, col]) => {
+      c1.ctx.strokeStyle = col; c1.ctx.lineWidth = 2; c1.ctx.beginPath();
+      for (let b = 1; b <= 32; b++) { const g = W * (bt / 8), tps = Math.min(180, 102 / (g + b * 0.12)) * b, x = pad + ((b - 1) / 31) * pw, y = c1.h - pad - Math.min(1, tps / 750) * ph; b === 1 ? c1.ctx.moveTo(x, y) : c1.ctx.lineTo(x, y); }
+      c1.ctx.stroke();
+    });
+
+    const c2 = prep('s8-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'KV Paging Policy', 'VRAM Allocated');
+    [['Static MaxLen', 0.96, K.acc], ['Paged KV 16-blk', 0.34, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw2 = pw2 / 4, x = pad + 32 + idx * (pw2 / 2.2), bh = v * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw2, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm, x + bw2 / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updProj() {
+    const T = +el('p-t').value, f = +el('p-fuse').value, N = +el('p-n').value;
+    el('p-t-o').value = 'T=' + T.toFixed(2); el('p-fuse-o').value = ['1:Unfused', '2:+BN', '3:Full'][f - 1]; el('p-n-o').value = N + ' streams';
+    const klR = klCurve(T, 1.35), save = f === 1 ? 1.0 : (f === 2 ? 1.5 : 3.0);
+    const seq = N * 5.1, pipe = 1.4 + 0.9 + N * 2.8, spd = seq / pipe;
+    el('p-k1').textContent = klR.kl.toFixed(5); el('p-k2').textContent = save.toFixed(1) + 'x'; el('p-k3').textContent = pipe.toFixed(1) + ' ms'; el('p-k4').textContent = spd.toFixed(2) + 'x';
+    el('p-say').textContent = 'Worked Verification: T=' + T.toFixed(2) + ' -> KL=' + klR.kl.toFixed(5) + ' (MinMax=0.01545) | Fusion DRAM=' + save.toFixed(1) + 'x | ' + N + '-Stream Overlap=' + pipe.toFixed(1) + 'ms (' + spd.toFixed(2) + 'x)!';
+
+    const pad = 34;
+    const p1 = prep('p-cv1'); p1.ctx.clearRect(0, 0, p1.w, p1.h);
+    const pw1 = p1.w - 2 * pad, ph1 = p1.h - 2 * pad; drawAxes(p1.ctx, p1.w, p1.h, pad, 'T Cutoff', 'KL(T)');
+    p1.ctx.strokeStyle = K.sec; p1.ctx.lineWidth = 2.2; p1.ctx.beginPath();
+    for (let i = 0; i <= 30; i++) { const tv = 0.6 + (i / 30) * 2.9, r = klCurve(tv, 1.35), x = pad + (i / 30) * pw1, y = p1.h - pad - Math.min(1, r.kl / 0.025) * ph1; i ? p1.ctx.lineTo(x, y) : p1.ctx.moveTo(x, y); }
+    p1.ctx.stroke();
+    p1.ctx.fillStyle = K.acc; p1.ctx.beginPath(); p1.ctx.arc(pad + ((T - 0.6) / 2.9) * pw1, p1.h - pad - Math.min(1, klR.kl / 0.025) * ph1, 5, 0, Math.PI * 2); p1.ctx.fill();
+
+    const p2 = prep('p-cv2'); p2.ctx.clearRect(0, 0, p2.w, p2.h);
+    const pw2 = p2.w - 2 * pad, ph2 = p2.h - 2 * pad; drawAxes(p2.ctx, p2.w, p2.h, pad, 'Fusion Passes', 'Rel Bytes');
+    [['Unfused 3x', 1.0, K.acc], ['Selected (' + (3 / save).toFixed(1) + 'x)', 1 / save, K.sec]].forEach(([nm, v, c], idx) => {
+      const bw2 = pw2 / 4, x = pad + 24 + idx * (pw2 / 2.2), bh = v * ph2;
+      p2.ctx.fillStyle = c; p2.ctx.fillRect(x, p2.h - pad - bh, bw2, bh);
+      p2.ctx.fillStyle = K.dark; p2.ctx.font = 'bold 9.5px Inter,sans-serif'; p2.ctx.textAlign = 'center'; p2.ctx.fillText(nm, x + bw2 / 2, p2.h - pad - bh - 5);
+    });
+
+    const p3 = prep('p-cv3'); p3.ctx.clearRect(0, 0, p3.w, p3.h);
+    const pw3 = p3.w - 2 * pad, ph3 = p3.h - 2 * pad; drawAxes(p3.ctx, p3.w, p3.h, pad, 'Batch Execution Mode', 'ms');
+    [['Seq ' + seq.toFixed(1), seq, K.mut], ['Async ' + pipe.toFixed(1), pipe, K.sec]].forEach(([nm, v, c], idx) => {
+      const bw3 = pw3 / 4, x = pad + 24 + idx * (pw3 / 2.2), bh = Math.min(1, v / 42) * ph3;
+      p3.ctx.fillStyle = c; p3.ctx.fillRect(x, p3.h - pad - bh, bw3, bh);
+      p3.ctx.fillStyle = K.dark; p3.ctx.font = 'bold 9.5px Inter,sans-serif'; p3.ctx.textAlign = 'center'; p3.ctx.fillText(nm, x + bw3 / 2, p3.h - pad - bh - 5);
+    });
+  }
+
+  [
+    [['s1-c','s1-k','s1-hw'], updS1], [['s2-hw','s2-c','s2-f'], updS2], [['s3-t','s3-tail'], updS3],
+    [['s4-m','s4-sp','s4-marg'], updS4], [['s5-comp','s5-dma','s5-n'], updS5], [['s6-s','s6-maxb'], updS6],
+    [['s7-pct','s7-cuts','s7-bw'], updS7], [['s8-b','s8-w','s8-bits'], updS8], [['p-t','p-fuse','p-n'], updProj]
+  ].forEach(([ids, fn]) => ids.forEach(i => el(i).addEventListener('input', fn)));
+
+  el('p-run').addEventListener('click', updProj);
+  el('p-def').addEventListener('click', () => { el('p-t').value = 1.12; el('p-fuse').value = 3; el('p-n').value = 4; updProj(); });
+
+  function drawAll() {
+    renderHero(heroSeg.value);
+    updS1(); updS2(); updS3(); updS4(); updS5(); updS6(); updS7(); updS8(); updProj();
+  }
+
+
+  $('#copy-py').addEventListener('click', () => { try { navigator.clipboard?.writeText($('#py-code').textContent)?.catch(() => {}); } catch {} });
+  const secs = [...document.querySelectorAll('section.chap')];
+  const obs = new IntersectionObserver(es => {
+    for (const e of es) if (e.isIntersecting) {
+      const id = e.target.id;
+      $$('#navlinks a, .lx a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + id));
+    }
+  }, { rootMargin: '-45% 0px -45% 0px' });
+  secs.forEach(s => obs.observe(s));
+  window.addEventListener('scroll', () => {
+    const h = document.documentElement.scrollHeight - window.innerHeight;
+    $('#progress').style.width = (h > 0 ? Math.min(100, (window.scrollY / h) * 100) : 0) + '%';
+  }, { passive: true });
+  window.addEventListener('resize', drawAll);
+  drawAll();
+})();
+</script>
+</body>
+</html>

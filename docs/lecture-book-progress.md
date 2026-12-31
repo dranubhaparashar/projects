@@ -336,13 +336,13 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 | 20.4 | Model Pruning and Compression | model-pruning-compression | done | `139KB, 8625w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 20.5 | Hardware-Aware Quantisation | hardware-aware-quantisation | done | `140KB, 8558w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 20.6 | ONNX and Model Portability | onnx-model-portability | done | `141KB, 8508w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
-| 20.7 | TensorRT and Hardware Acceleration | tensorrt-hardware-acceleration | pending | pending | pending | pending | planned |
-| 20.8 | Edge Computer Vision | edge-computer-vision | pending | pending | pending | pending | planned |
-| 20.9 | Distributed Edge Intelligence | distributed-edge-intelligence | pending | pending | pending | pending | planned |
-| 20.10 | Federated Learning | federated-learning | pending | pending | pending | pending | planned |
-| 20.11 | Edge–Cloud Orchestration | edge-cloud-orchestration | pending | pending | pending | pending | planned |
-| 20.12 | Real-Time Sensor Processing | real-time-sensor-processing | pending | pending | pending | pending | planned |
-| 20.13 | Hardware Benchmarking and Power Efficiency | hardware-benchmarking-power-efficiency | pending | pending | pending | pending | planned |
+| 20.7 | TensorRT and Hardware Acceleration | tensorrt-hardware-acceleration | done | `139KB, 8503w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 20.8 | Edge Computer Vision | edge-computer-vision | done | `144KB, 8501w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 20.9 | Distributed Edge Intelligence | distributed-edge-intelligence | done | `143KB, 8522w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 20.10 | Federated Learning | federated-learning | done | `142KB, 8513w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 20.11 | Edge–Cloud Orchestration | edge-cloud-orchestration | done | `142KB, 8530w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 20.12 | Real-Time Sensor Processing | real-time-sensor-processing | done | `144KB, 8505w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 20.13 | Hardware Benchmarking and Power Efficiency | hardware-benchmarking-power-efficiency | done | `145KB, 8533w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 
 ### Part 21: MLOps, LLMOps & Production AI (14 chapters)
 

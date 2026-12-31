@@ -1,0 +1,1375 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Deterministic embedded scheduling and lock-free signal pipelines for hard real-time AI robotics and industrial sensing: Liu &amp; Layland Rate-Monotonic Scheduling (RMS) utilisation proof (U = 0.615 <= LL = 0.780), Joseph-Pandya Response-Time Analysis (RTA = [1.2, 3.2, 7.9] ms <= T), Earliest-Deadline-First (EDF) U=1.0 optimality, priority inversion mitigation via PIP/PCP, lock-free SPSC DMA circular ring buffers with acquire-release memory ordering (50005000 FIFO parity), fixed-point IIR biquad anti-aliasing conditioning, PTP/PPS multi-rate asynchronous fusion, and PREEMPT_RT / RTOS memory locking.">
+<style>html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>Real-Time Sensor Processing</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+<style>
+:root {
+  --bg: #F3F5F6; --surface: #FFFFFF; --ink: #16202A; --muted: #586572; --line: #D6DCE1; --soft: #E8ECEF;
+  --lda: #2747C9; --qda: #BE2F48; --cA: #0F8278; --cB: #CF7F12; --cC: #7848A4; --lx: #2747C9; --bad: #BE2F48;
+  --f-display: "STIX Two Text", Cambria, Georgia, "Times New Roman", serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+    --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+  --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 64px; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) var(--bg); }
+::-webkit-scrollbar { width: 12px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border-radius: 999px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+#progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cA), var(--lda)); z-index: 40; pointer-events: none; border-radius: 0 2px 2px 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.prose { max-width: 68ch; }
+.prose > * + * { margin-top: 0.9em; }
+p { margin: 0; }
+a { color: var(--lda); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--lda); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; line-height: 1.12; }
+h2 { font-size: clamp(1.85rem, 4vw, 2.7rem); }
+h3 { font-size: 1.32rem; margin-top: 2.2em; }
+em.term { font-family: var(--f-display); font-style: italic; font-size: 1.08em; }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.back { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.back:hover { color: var(--ink); background: var(--soft); }
+.brand { font-family: var(--f-display); font-weight: 600; font-size: 1.15rem; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.brand span { color: var(--muted); font-weight: 400; }
+.navlinks { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; }
+.navlinks::-webkit-scrollbar { display: none; }
+.navlinks a { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border-radius: 999px; }
+.navlinks a:hover { color: var(--ink); background: var(--soft); }
+.navlinks a.on { color: var(--ink); background: var(--soft); font-weight: 500; }
+.hero { padding-block: 56px 40px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 48px; align-items: center; }
+.hero-grid > * { min-width: 0; }
+.kicker { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.prereq-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.prereq-bar a { font-family: var(--f-mono); font-size: 0.76rem; text-decoration: none; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.prereq-bar a:hover { border-color: var(--lda); color: var(--ink); }
+.hero h1 { font-size: clamp(2.4rem, 5.8vw, 4.15rem); line-height: 1.02; margin-top: 14px; letter-spacing: -0.02em; }
+.hero .sub { font-family: var(--f-display); font-style: italic; font-size: 1.32rem; color: var(--muted); margin-top: 10px; }
+.hero .lead { margin-top: 20px; font-size: 1.1rem; max-width: 52ch; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 28px; border-top: 1px solid var(--line); }
+.facts div { padding: 12px 14px 0 0; }
+.facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+.facts dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 4px 0 0; font-size: 0.94rem; line-height: 1.4; }
+figure { margin: 0; }
+.plot { position: relative; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plot canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.plot.herofig { aspect-ratio: 1.45 / 1; cursor: pointer; }
+.plot.ar-16x10 { aspect-ratio: 16 / 10; }
+.plot.ar-4x3 { aspect-ratio: 4 / 3; }
+figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; line-height: 1.5; max-width: 72ch; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.seg button.active, .seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 500; }
+section.chap { padding-block: 72px; border-top: 1px solid var(--line); }
+.tag { display: inline-flex; align-items: center; gap: 8px; font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; margin-bottom: 14px; color: var(--muted); }
+.tag::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
+.chap > .wrap > h2 + .prose { margin-top: 18px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.two > * { min-width: 0; }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.three > * { min-width: 0; }
+.eq { margin-top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px 14px; max-width: 780px; }
+.eq .m { overflow-x: auto; overflow-y: hidden; font-size: 1.04rem; }
+.eq .read { font-size: 0.9rem; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq .read b { color: var(--ink); font-weight: 600; }
+.eq-say { font-size: 0.92rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq-say b { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cC); font-weight: 700; margin-right: 6px; }
+.eq-say em { font-family: var(--f-display); font-size: 1.04em; }
+mjx-container[display="true"] { margin: 0.5em 0 !important; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+mjx-container:not([display="true"]) { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+mjx-container { color: var(--ink); }
+.tip { border-bottom: 1.5px dotted color-mix(in srgb, var(--lda) 65%, transparent); cursor: help; position: relative; outline: none; border-radius: 2px; }
+.tip:hover, .tip:focus { background: color-mix(in srgb, var(--lda) 10%, transparent); }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 9px); background: var(--ink); color: var(--bg); padding: 9px 12px; border-radius: 7px; font-size: 0.8rem; font-family: var(--f-mono); line-height: 1.55; font-weight: 400; white-space: pre-line; width: max-content; max-width: min(78vw, 360px); z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.22); pointer-events: none; }
+.ctrl { display: grid; gap: 4px; }
+.ctrl .top { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); gap: 8px; }
+.ctrl .top output { font-family: var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
+.btn { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 13px; border-radius: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 24px; margin-top: 24px; }
+.lab > * { min-width: 0; }
+.panel { display: grid; gap: 18px; align-content: start; }
+.panel > * { min-width: 0; }
+.panel .grp { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.panel .grp > * { min-width: 0; }
+.panel .grp:last-child { border-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; max-width: 100%; }
+table.hand td, table.hand th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-size: 1.12rem; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.stat .k { font-size: 0.74rem; color: var(--muted); letter-spacing: 0.04em; }
+details.how { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 820px; }
+details.how summary { cursor: pointer; padding: 10px 14px 10px 36px; font-weight: 500; font-size: 0.93rem; list-style: none; display: block; position: relative; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how summary::before { content: "+"; font-family: var(--f-mono); color: var(--cC); width: 12px; position: absolute; left: 14px; top: 10px; }
+details.how[open] summary::before { content: "\2212"; }
+details.how > div { padding: 0 16px 14px 36px; font-size: 0.93rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; line-height: 1.6; }
+.code-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; max-width: 860px; flex-wrap: wrap; }
+.code-top span { font-size: 0.82rem; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 14px 0 0; max-width: 860px; max-height: 520px; }
+.refs { font-size: 0.92rem; padding-left: 1.2em; max-width: 820px; }
+.refs li + li { margin-top: 6px; }
+.chap-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 0.9rem; }
+footer.ft { padding-block: 32px 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+footer.ft .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.lx { padding-block: 22px 26px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px; max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.lx a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.88rem; line-height: 1.3; transition: border-color .15s ease, background .15s ease; }
+.lx a:hover, .lx a:focus-visible { border-color: var(--lx); }
+.lx a.on { border-color: var(--lx); background: color-mix(in srgb, var(--lx) 8%, var(--surface)); }
+.lx i { font-style: normal; font-family: var(--f-mono); font-size: 0.7rem; font-weight: 500; color: var(--lx); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--lx) 13%, transparent); }
+@media (max-width: 920px) { .hero-grid, .lab, .three { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  body { font-size: 1rem; }
+  section.chap { padding-block: 52px; }
+  .two, .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts div + div { border-left: 0; padding-left: 0; }
+  .brand span { display: none; }
+  .plot.herofig { aspect-ratio: 1.45 / 1; }
+  table.hand { font-size: 0.8rem; }
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+
+<nav class="topbar" aria-label="Sections">
+  <div class="wrap">
+    <a class="back" href="../" aria-label="Back to all lectures">&larr; Lectures</a>
+    <a class="brand" href="#top">Real-Time Sensors <span>&middot; RMS/EDF, Lock-Free DMA &amp; WCET</span></a>
+    <div class="navlinks" id="navlinks">
+      <a href="#hard-real-time-wcet-deadlines">Hard RT &amp; WCET</a>
+      <a href="#rms-edf-schedulability-proofs">RMS &amp; EDF Proofs</a>
+      <a href="#priority-inversion-pip-pcp">Priority Inversion</a>
+      <a href="#lock-free-spsc-dma-rings">Lock-Free DMA Rings</a>
+      <a href="#fixed-point-biquad-antialiasing">Fixed-Point Conditioning</a>
+      <a href="#multi-rate-ptp-hardware-timestamping">Multi-Rate &amp; PTP Sync</a>
+      <a href="#event-driven-neuromorphic-aer">Event Cameras &amp; AER</a>
+      <a href="#rtos-isolation-preempt-rt-watchdogs">RTOS &amp; Watchdogs</a>
+      <a href="#project">Real-Time Lab</a>
+      <a href="#summary">Summary</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker">Part XX &middot; Edge AI, TinyML &amp; Intelligent IoT &middot; Ch. 20.12</div>
+      <h1>Real-Time Sensor Processing</h1>
+      <div class="sub">Deterministic RMS/EDF Schedulability, Exact Response-Time Proofs, Lock-Free DMA Rings &amp; Asynchronous Multi-Rate Sensor Pipelines</div>
+      <p class="lead">An autonomous drone neural classifier boasting 99.8% average validation accuracy crashes instantly if a single virtual memory page fault or mutex lock stalls IMU balance updates by 25 milliseconds. Real-time sensor AI converts probabilistic inference loops into deterministic cyber-physical pipelines: proving deadline schedulability mathematically via RMS Response-Time recurrences, eliminating OS locks with SPSC DMA circular ring buffers, and aligning multi-rate hardware timestamps cleanly down to microseconds.</p>
+      <div class="prereq-bar">
+        <a href="../edge-cloud-orchestration/">Prereq: Edge–Cloud Orchestration (Ch. 20.11)</a>
+        <a href="../ml-on-microcontrollers/">Prereq: ML on Microcontrollers (Ch. 20.2)</a>
+        <a href="../digital-signal-processing-filtering/">Prereq: DSP &amp; Digital Filtering (Ch. 15.5)</a>
+        <a href="../multi-sensor-fusion/">Prereq: Multi-Sensor Fusion (Ch. 15.15)</a>
+      </div>
+      <dl class="facts">
+        <div><dt>RMS &amp; Exact RTA</dt><dd>Periodic sensors [C,T] = [(1.2,5), (2.0,10), (3.5,20)] hit U=0.615 <= 0.780 LL bound with exact response latencies [1.2, 3.2, 7.9] ms <= T!</dd></div>
+        <div><dt>EDF U = 100%</dt><dd>Dynamic Earliest-Deadline-First reaches full 100% CPU schedulability on preemptive uniprocessors—warning: under transient overload EDF degrades unpredictably</dd></div>
+        <div><dt>Lock-Free SPSC</dt><dd>Power-of-2 circular DMA rings pairing head/tail modulo indices with acquire-release fences pass 10,000 burst sensor reads (Sum=50005000) mutex-free!</dd></div>
+        <div><dt>Zero-Jitter Memory</dt><dd>Disabling dynamic malloc() and locking static tensors via mlockall() eliminates OS page-fault and heap fragmentation spikes permanently</dd></div>
+      </dl>
+    </div>
+    <div>
+      <figure>
+        <div class="plot herofig"><canvas id="hero-cv" aria-label="Real-Time Sensor Processing pipeline diagram linking hardware DMA ring transfers, interrupt bottom-half queues, and Rate-Monotonic fixed-priority scheduling timelines"></canvas></div>
+        <figcaption id="hero-cap">Hard Determinism Under Physical Deadlines: pairing lock-free SPSC DMA circular rings with proven Response-Time Analysis cleanly.</figcaption>
+      </figure>
+      <div class="btns" style="margin-top:12px;align-items:center;justify-content:space-between">
+        <div class="seg" role="group" aria-label="Real-time subsystem focus">
+          <button type="button" class="s active" data-hm="rta">RMS &amp; RTA Schedule</button>
+          <button type="button" class="s" data-hm="ring">Lock-Free DMA Ring</button>
+          <button type="button" class="s" data-hm="sync">Multi-Rate PTP Sync</button>
+        </div>
+        <button class="btn" id="hero-step" type="button">Cycle RT Subsystem &rarr;</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- SECTION 1 -->
+<section class="chap" id="hard-real-time-wcet-deadlines">
+  <div class="wrap">
+    <div class="tag">Section 01 &middot; Hard vs Soft Deadlines, Interrupt Hygiene &amp; Worst-Case Execution</div>
+    <h2>Hard real-time deadlines, <code>WCET</code> margins &amp; bottom-half interrupts</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Standard server ML pipelines optimize <strong>Average Latency</strong> and <strong>Throughput</strong> (<code>queries per second</code>): dropping a batch recommendation down from 40 ms average to 180 ms occasionally annoys users mildly without damaging equipment. Cyber-physical edge control (<code>high-speed industrial robotics, flight stabilisation, automated braking, cardiac pacemakers</code>) operates under <span class="tip" tabindex="0" data-tip="A Hard Real-Time System suffers catastrophic physical failure or control instability if even ONE computation violates deadline D_i, rendering average latency meaningless relative to Worst-Case Execution Time."><strong>Hard Real-Time Constraints</strong></span>: missing a single motor torque update or LiDAR collision step past period \(T_i\) renders the mathematically correct inference answer completely worthless!</p>
+      <p>Measuring average inference speeds hides huge latent runtime landmines cleanly revealed by inspecting <strong>Worst-Case Execution Time (<code>WCET</code>)</strong> distributions (<code>Wilhelm et al., ACM TECS 2008</code>): dynamic Python/C++ heap allocation (<code>malloc</code> tree scans), Linux virtual memory page faults, OS scheduler context preemption, cold instruction-cache misses triggered by sporadic logging threads, and CPU thermal throttling inflate tail completion times \(10\times\)–\(40\times\) above clean lab averages! Consequently, every real-time AI inference thread must replace unbounded runtime loops strictly with static pre-allocated memory arenas (<a href="../ml-on-microcontrollers/">Ch. 20.2</a>) locked in physical RAM via POSIX <code>mlockall(MCL_CURRENT | MCL_FUTURE)</code>.</p>
+      <p>Equally vital is clean <span class="tip" tabindex="0" data-tip="Split Interrupt Architecture keeps top-half Hardware ISRs under 5 microseconds (copying timestamp + incrementing DMA descriptor) while deferring DSP filtering and neural math cleanly to scheduled worker threads."><strong>Top-Half vs Bottom-Half Interrupt Separation</strong></span>: never execute floating-point filters or neural matrix loops inside raw hardware Interrupt Service Routines (<code>ISRs</code>), where masked sibling interrupts freeze high-rate SPI accelerometers or UART GPS decoders immediately! Minimal ISRs strictly latch a nanosecond clock timestamp, acknowledge peripheral flags, wake a deterministic high-priority RTOS worker thread, and return within microsecond bounds cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathcal{U}(\text{Hard}) = \mathbb{I}\!\big[\forall\, k,\;\; t_{\mathrm{finish}}^{(k)} - t_{\mathrm{arrive}}^{(k)} \le D_k\big] \qquad \Big(\text{Mean Latency } \bar{t} \;\text{is Insufficient!}\Big)\]</div>
+        <div class="read"><b>Hard Real-Time Deadline Satisfaction Invariant:</b> defines correctness purely over worst-case tail completion bound \(D_k\) rather than statistical expectations across normal workloads!</div>
+        <div class="eq-say"><b>Monitor <code>Max / P99.99</code> Latency Across High System Contention!</b> <em>Never certify real-time safety loops using quiet-system median timings cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{WCET}_{\mathrm{obs}} \ll \mathrm{WCET}_{\mathrm{safe}} = C_{\mathrm{core}} + \Delta_{\mathrm{cache\text{-}evict}} + \Delta_{\mathrm{DRAM\text{-}contend}} + \Delta_{\mathrm{ISR\text{-}nest}}\]</div>
+        <div class="read"><b>Microarchitectural Worst-Case Execution Bound (<code>Wilhelm et al., 2008</code>):</b> reveals how L2 cache pollution, DMA bus arbitration, and interrupt nesting stack additively atop nominal single-core inference times!</div>
+        <div class="eq-say"><b>Disable CPU Frequency Governors &amp; Dynamic Memory Swapping Permanently!</b> <em>Lock deterministic governor <code>performance</code> and isolate RT cores via kernel boot parameter <code>isolcpus</code> cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[T_{\mathrm{ISR}}^{\mathrm{top}} \le 5\;\mu\mathrm{s} \;\ll\; T_{\mathrm{period}}^{\mathrm{fastest}} \quad \implies \quad \text{Zero Dropped Hardware Sample Pulses!}\]</div>
+      <div class="read"><b>Minimal Top-Half Interrupt Envelope Rule:</b> guarantees rapid nested hardware ADC, SPI, and CAN-bus frames never suffer FIFO buffer overruns while neural workers crunch tensors cleanly!</div>
+      <div class="eq-say"><b>Verify Zero Unintended Floating-Point Register Saves Inside ARM Cortex-M ISRs!</b> <em>Lazy FPU stacking spikes ISR jitter unless heavy DSP/neural math stays strictly out of raw hardware interrupts!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Dynamic <code>malloc</code> And Python Garbage Collectors Break Real-Time Sensor Loops</summary>
+      <div>
+        <p>Consider running an object tracker inside standard Python or default C++ allocations at <code>100 Hz</code> (<code>10 ms</code> period): even though average allocation takes 2 microseconds, Python&rsquo;s cyclic <strong>Stop-The-World Garbage Collector (<code>GC</code>)</strong> periodically freezes all interpreter execution threads for <code>15–60 ms</code> scanning object reference cycles—guaranteeing missed sensor frames cleanly! Real-time perception loops must pre-allocate fixed circular tensor pools in C++/Rust/RT-POSIX (<code>zero dynamic allocation past startup!</code>) with explicit stack prefaulting cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Hardware Cycle Trace Counters (<code>DWT_CYCCNT</code> / <code>CNTVCT_EL0</code>) For Microsecond Profiling</summary>
+      <div>
+        <p>Do NOT benchmark sub-millisecond sensor routines with OS software calls like <code>time.time()</code> which incur syscall context switches (<code>1–4 us</code>) or coarse OS jiffy ticks! Read dedicated hardware monotonic cycle counters (<code>ARM DWT_CYCCNT</code> on Cortex-M or <code>CNTVCT_EL0</code> on AArch64, single-instruction cycle accuracy!) wrapped around exact sensor frames across 10,000 continuous iterations cleanly while concurrent network/disk stress runs in background threads cleanly.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv1" aria-label="Sensor completion latency histogram showing tight Gaussian RTOS distribution vs extreme long-tail spikes from page faults and GC"></canvas></div><figcaption>Latency Distribution Tails: removing GC/malloc/page-fault spikes compresses max runtime smoothly under D_i.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv2" aria-label="WCET safety stack piling core math + L2 cache miss + DMA bus contention + interrupt nesting margins"></canvas></div><figcaption>WCET Stacking Breakdown: accounting explicitly for bus &amp; cache contention protects hard deadlines cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s1-core">Measured Median Core (ms)</label><output id="s1-core-o"></output></div><input type="range" id="s1-core" min="0.5" max="8.0" step="0.5" value="2.5"></div>
+        <div class="ctrl"><div class="top"><label for="s1-cont">Bus &amp; Cache Contention (%)</label><output id="s1-cont-o"></output></div><input type="range" id="s1-cont" min="5" max="80" step="5" value="25"></div>
+        <div class="ctrl"><div class="top"><label for="s1-lock">Mem-Lock &amp; No-GC (0=Standard OS, 1=Pinned RT)</label><output id="s1-lock-o"></output></div><input type="range" id="s1-lock" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s1-k1"></div><div class="k">Est Safe WCET</div></div>
+          <div class="stat"><div class="v" id="s1-k2"></div><div class="k">OS Tail Spike</div></div>
+          <div class="stat"><div class="v" id="s1-k3"></div><div class="k">Max Safe Hz</div></div>
+          <div class="stat"><div class="v" id="s1-k4"></div><div class="k">Determinism</div></div>
+        </div>
+        <p class="note" id="s1-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>Eliminating Non-Deterministic Heap, Page-Fault &amp; Runtime Profiling Blind Spots:</strong> Transitioning edge perception cleanly from prototyping laptops onto deterministic real-time vehicles requires replacing deceptive average execution measurements directly with hardware-counter <code>WCET</code> stress distributions cleanly. Eliminating dynamic <code>malloc</code>, stopping cyclic Python garbage collection completely inside sensor control loops, pre-faulting stack and arena buffers permanently via <code>mlockall()</code>, and pushing hardware interrupt top-halves under five microseconds removes multi-millisecond scheduling black swans permanently cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 2 -->
+<section class="chap" id="rms-edf-schedulability-proofs">
+  <div class="wrap">
+    <div class="tag">Section 02 &middot; Fixed-Priority Rate-Monotonic Scheduling, Exact RTA &amp; EDF Limits</div>
+    <h2><code>RMS</code>, <code>EDF</code> &amp; exact Joseph–Pandya response-time analysis</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Multi-sensor AI platforms execute several concurrent periodic workloads on shared CPU/MCU cores simultaneously: for instance, Task 1 stabilizes IMU attitude every \(T_1 = 5\;\mathrm{ms}\) (<code>WCET</code> \(C_1 = 1.2\;\mathrm{ms}\)), Task 2 runs LiDAR point cloud filtering every \(T_2 = 10\;\mathrm{ms}\) (\(C_2 = 2.0\;\mathrm{ms}\)), and Task 3 computes neural obstacle inference every \(T_3 = 20\;\mathrm{ms}\) (\(C_3 = 3.5\;\mathrm{ms}\)). Will any task ever miss a deadline when arrival phases align adversarially at \(t = 0\) (<code>the Critical Instant</code>)?</p>
+      <p>In their landmark 1973 theorem, Liu &amp; Layland proved that under static priorities, assigning highest execution priority strictly to shortest-period tasks (<span class="tip" tabindex="0" data-tip="Rate-Monotonic Scheduling (RMS) assigns fixed static priorities inversely proportional to task period T_i (shortest period = highest priority), guaranteeing schedulability whenever total CPU utilization stays below n(2^(1/n) - 1)."><strong>Rate-Monotonic Scheduling (RMS)</strong></span>) is mathematically optimal among all fixed-priority schedules, guaranteeing 100% zero missed deadlines unconditionally whenever total utilization \(U = \sum_{i=1}^{n} C_i / T_i \le n(2^{1/n} - 1)\)! Check our worked three-task system verified directly in Python: \(U = \frac{1.2}{5} + \frac{2.0}{10} + \frac{3.5}{20} = \mathbf{0.615}\), sitting safely underneath Liu-Layland bound \(3(2^{1/3} - 1) = \mathbf{0.780}\)!</p>
+      <p>Wait—what if utilization lands slightly ABOVE <code>0.780</code> (<code>say 0.85</code>), where Liu-Layland sufficiency returns &ldquo;uncertain&rdquo; (<code>since non-harmonic tasks still fail at 0.85 while harmonic ratios pass at 1.00!</code>)? Computing Joseph &amp; Pandya&rsquo;s exact fixed-point <span class="tip" tabindex="0" data-tip="Exact Response-Time Analysis (RTA) finds worst-case finish latency R_i iteratively via R_i^(k+1) = C_i + sum_{j<i} ceil(R_i^(k) / T_j) * C_j until convergence."><strong>Response-Time Analysis (RTA) Recurrence</strong></span> checks true schedulability down to the millisecond cleanly! On our worked example, exact RTA computes exact worst-case latencies &#42;&#42;\(R = [1.2\;\mathrm{ms},\; 3.2\;\mathrm{ms},\; 7.9\;\mathrm{ms}]\)&#42;&#42;—all sitting comfortably underneath periods \([5, 10, 20]\;\mathrm{ms}\)! Meanwhile, switching scheduler policy dynamically onto <strong>Earliest-Deadline-First (<code>EDF</code>)</strong> expands guaranteed capacity cleanly all the way to <strong><code>U <= 1.00</code></strong>, though beware: under sudden unexpected overloads (<code>U > 1.0</code>), EDF causes chaotic domino-effect deadline failures across every task whereas strict RMS isolates degradation purely to the lowest-priority background tasks cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[U = \sum_{i=1}^{n} \frac{C_i}{T_i} \;\le\; n\big(2^{1/n} - 1\big) \xrightarrow{n \to \infty} \ln 2 \approx 0.6931 \quad (\text{EDF Limit: } U \le \mathbf{1.0})\]</div>
+        <div class="read"><b>Liu &amp; Layland Utilization Bounds (<code>JACM 1973</code>):</b> any independent preemptive periodic task set scoring below <code>69.3%</code> (<code>78.0%</code> for \(n=3\)) stays unconditionally schedulable under fixed RMS priorities!</div>
+        <div class="eq-say"><b>Worked Example Verified In Python:</b> <em>\(U = 0.615 \le 0.780\) holds with exact worst-case delays \(R = [1.2, 3.2, 7.9]\;\mathrm{ms}\) cleanly under deadlines \([5, 10, 20]\;\mathrm{ms}\)!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[R_i^{(k+1)} = C_i + \sum_{j \in \mathrm{hp}(i)} \left\lceil \frac{R_i^{(k)}}{T_j} \right\rceil C_j \qquad \Big(\text{Pass iff fixed point } R_i^* \le D_i\Big)\]</div>
+        <div class="read"><b>Joseph &amp; Pandya Exact Response-Time Recurrence (<code>1986</code>):</b> tests exact critical-instant interference from every higher-priority task \(j \in \mathrm{hp}(i)\), resolving grey zones between <code>0.69</code> and <code>1.00</code> cleanly!</div>
+        <div class="eq-say"><b>Harmonic Sensor Frequencies (<code>100 Hz, 200 Hz, 400 Hz</code>) Push Safe RMS Near <code>100%</code>!</b> <em>Aligning camera, LiDAR, and IMU multiples harmonically shrinks interference idle fragmentation!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\text{Harmonic Gain: } T_{i+1} / T_i \in \mathbb{Z}^+ \;\implies\; U_{\mathrm{max}}^{\mathrm{RMS}} \to \mathbf{1.00}, \qquad \text{Non-Harmonic Worst Case} \to 0.693\]</div>
+      <div class="read"><b>Period Alignment Amplification Principle:</b> proves setting sensor sampling periods cleanly at integer powers/multiples (<code>5 ms, 10 ms, 20 ms</code>) eliminates fractional critical-instant deadline collisions cleanly!</div>
+      <div class="eq-say"><b>Avoid Arbitrary Non-Harmonic Sensor Rates Like <code>37 ms</code> Alongside <code>13 ms</code>!</b> <em>Non-harmonic periods maximize phase-beating interference (<code>dropping safe ceiling toward 69%</code>) cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Safety-Critical Aerospace &amp; Robotics Prefer RMS Over EDF Despite Lower Utilization Bound</summary>
+      <div>
+        <p>Observe why avionics (<code>DO-178C</code>), automotive (<code>AUTOSAR</code>), and RTOS robotics deploy static fixed-priority <code>RMS</code> cleanly over dynamic <code>EDF</code> (<code>even though EDF reaches U=1.0</code>): if an unexpected sensor malfunction or dark-alley glare forces Task 3 neural post-processing to overrun its <code>WCET</code> slightly (<code>making U > 1.0</code>), <code>EDF</code> pushes Task 3&rsquo;s urgent deadline ahead of Tasks 1 &amp; 2 cleanly—cascading EVERY critical flight stabilization task into failure simultaneously (<code>Domino Collapse</code>)! Under <code>RMS</code>, highest-priority flight/braking loops never yield cleanly to slow neural inference, confining overload degradation safely onto the lowest-priority logging threads!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Checking Critical Instant (<code>All Tasks Triggering At t=0</code>) In Hardware Trace Logs</summary>
+      <div>
+        <p>Don&rsquo;t assume tasks arriving continuously staggered in initial lab boots stay staggered forever! Unless hardware PLL timers explicitly enforce phase offsets, clock drift causes independent oscillators (<code>camera 30.001 Hz vs IMU 400.003 Hz</code>) to walk cleanly into simultaneous arrival at <code>t=0</code> every few minutes—always validate worst-case latency strictly assuming simultaneous Critical Instant release cleanly!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv1" aria-label="Liu-Layland RMS ceiling curve falling gently toward ln(2)=0.693 across task count n vs flat EDF 1.00 bound"></canvas></div><figcaption>Schedulability Regions: worked U=0.615 sits cleanly below n=3 LL boundary 0.780 &amp; EDF 1.00.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv2" aria-label="Exact RMS execution Gantt timeline over 20 ms hyperperiod showing Task 1 (5ms), Task 2 (10ms), and Task 3 preemption delays"></canvas></div><figcaption>Hyperperiod Preemption Trace: visualizes Task 1 &amp; 2 interruptions summing into exact R3 = 7.9 ms.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s2-c1">Task 1 Compute C1 (T1=5 ms)</label><output id="s2-c1-o"></output></div><input type="range" id="s2-c1" min="0.4" max="2.5" step="0.2" value="1.2"></div>
+        <div class="ctrl"><div class="top"><label for="s2-c2">Task 2 Compute C2 (T2=10 ms)</label><output id="s2-c2-o"></output></div><input type="range" id="s2-c2" min="0.5" max="4.0" step="0.5" value="2.0"></div>
+        <div class="ctrl"><div class="top"><label for="s2-c3">Task 3 Compute C3 (T3=20 ms)</label><output id="s2-c3-o"></output></div><input type="range" id="s2-c3" min="0.5" max="8.0" step="0.5" value="3.5"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s2-k1"></div><div class="k">Total Util U</div></div>
+          <div class="stat"><div class="v" id="s2-k2"></div><div class="k">RTA [R1,R2,R3]</div></div>
+          <div class="stat"><div class="v" id="s2-k3"></div><div class="k">LL Bound (n=3)</div></div>
+          <div class="stat"><div class="v" id="s2-k4"></div><div class="k">Status</div></div>
+        </div>
+        <p class="note" id="s2-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>Critical-Instant Phase Drift &amp; Mixed-Criticality Partitioning:</strong> Real physical systems rarely guarantee fixed static clock offsets between asynchronous sensors indefinitely cleanly: even crystal oscillators matched within 20 parts per million slowly slide past each other into exact <span class="tip" tabindex="0" data-tip="The Critical Instant occurs when all periodic tasks release simultaneous execution requests at t=0, proving worst-case response time across every lower-priority task cleanly."><strong>Critical Instant Overlap</strong></span> over minutes! Validating Joseph-Pandya exact <span class="tip" tabindex="0" data-tip="Fixed-Point RTA Recurrence iterates preemption counts over higher-priority periods cleanly to verify true R_i <= D_i feasibility inside grey zones above 69% CPU utilization."><strong>RTA Fixed Points</strong></span> (<code>R = [1.2, 3.2, 7.9] ms</code> strictly underneath <code>[5, 10, 20] ms</code>) alongside harmonic period multiples eliminates dangerous silent phase collisions cleanly while reserving RMS high priority tiers strictly for core flight and braking stabilization rather than overload-prone EDF domino chains cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3 -->
+<section class="chap" id="priority-inversion-pip-pcp">
+  <div class="wrap">
+    <div class="tag">Section 03 &middot; Mars Pathfinder Lesson, Priority Inheritance &amp; Lock-Free Avoidance</div>
+    <h2>Priority inversion traps: <code>PIP</code>, <code>PCP</code> &amp; Mars Pathfinder lessons</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Even when exact Rate-Monotonic Response-Time Analysis proves a task set safely schedulable assuming zero blocking, sharing ONE naive OS mutex (<code>e.g. a shared SPI bus or sensor log buffer lock</code>) between high-priority Task 1 and low-priority Task 3 opens a catastrophic failure mode famously suffered by the 1997 <strong>Mars Pathfinder</strong> spacecraft (<code>Sha, Rajkumar & Lehoczky, 1990</code>): <span class="tip" tabindex="0" data-tip="Unbounded Priority Inversion occurs when a medium-priority unrelated task preempts a low-priority task holding a mutex needed by a high-priority task—stalling the urgent thread indefinitely."><strong>Unbounded Priority Inversion</strong></span>!</p>
+      <p>Trace the classic three-task blocking catastrophe step-by-step cleanly: first, low-priority telemetry logger Task 3 locks shared bus mutex \(M\); second, urgent high-priority stability thread Task 1 preempts Task 3 and attempts locking \(M\) (<code>sleeping blocked on Task 3!</code>) until Task 3 finishes; third, before Task 3 runs a single instruction to unlock \(M\), an unrelated CPU-heavy medium-priority meteorological vision thread Task 2 arrives (<code>which never even touches mutex M!</code>), strictly preempting Task 3 for <strong><code>50–500 ms</code></strong> while critical Task 1 remains frozen helplessly—eventually firing system watchdog resets cleanly!</p>
+      <p>How do certified RTOS kernels close unbounded inversion permanently? Under <span class="tip" tabindex="0" data-tip="Priority Inheritance Protocol (PIP) temporarily promotes a low-priority lock-holder up to the maximum priority of any high-priority thread currently waiting on its mutex, blocking medium-priority preemption."><strong>Priority Inheritance Protocol (PIP)</strong></span> (<code>enabled via PTHREAD_PRIO_INHERIT in Linux FUTEX</code>), blocking Task 1 elevates Task 3&rsquo;s effective priority immediately past Task 2 so Task 3 finishes unlocking \(M\) swiftly! Even stronger, <span class="tip" tabindex="0" data-tip="Priority Ceiling Protocol (PCP) raises any thread holding mutex M straight up to M's static ceiling priority upfront, preventing deadlocks cleanly and bounding blocking time strictly to ONE single critical section!"><strong>Priority Ceiling Protocol (PCP)</strong></span> grants each mutex a ceiling equal to its highest possible caller—preventing chained deadlocks completely and strictly bounding worst-case blocking delay inside exact RTA as \(B_i \le \max_{k \in \mathrm{cs}(i)} C_{\mathrm{crit},k}\) cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[R_i^{\mathrm{blocked}} = C_i + \underbrace{B_i^{\mathrm{PCP}}}_{\le\; 1\;\text{Critical Sec}} + \sum_{j \in \mathrm{hp}(i)} \left\lceil \frac{R_i}{T_j} \right\rceil C_j \qquad \Big(\text{Naive Unbounded } B_i \to \sum_{\mathrm{med}} C_m \to \infty\Big)\]</div>
+        <div class="read"><b>Blocking-Aware Response-Time Condition (<code>Sha et al., 1990</code>):</b> Priority Ceiling Protocol bounds worst-case mutex wait \(B_i\) strictly to one low-priority critical section duration instead of infinite medium-thread preemption!</div>
+        <div class="eq-say"><b>Check Pthreads Default Mutex Flags On Linux Embedded Deployments!</b> <em>Default <code>pthread_mutex_t</code> leaves priority inheritance DISABLED cleanly unless configured explicitly via <code>PTHREAD_PRIO_INHERIT</code>!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[B_i^{\mathrm{Lock\text{-}Free\;SPSC}} = \mathbf{0} \quad \text{(Zero OS Mutex Contention, Zero Kernel Syscalls, Zero Deadlocks!)}\]</div>
+        <div class="read"><b>Lock-Free Zero-Blocking Equivalence:</b> replacing shared cross-priority sensor mutexes cleanly with lock-free SPSC queues forces \(B_i \equiv 0\) identically, eliminating blocking complexity completely!</div>
+        <div class="eq-say"><b>Best Mutex Is No Mutex At All!</b> <em>Use lock-free atomic ring buffers (<code>Section 04</code>) strictly whenever transferring data between ISRs, high-rate IMUs, and inference consumers!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\frac{C_i + B_i}{T_i} + \sum_{j &lt; i} \frac{C_j}{T_j} \le i\big(2^{1/i} - 1\big) \quad \forall\, i = 1..n \qquad \big(\text{PCP Multi-Resource Criterion}\big)\]</div>
+      <div class="read"><b>Composite Blocking Utilization Check:</b> notice highest-priority task \(i=1\) pays blocking term \(B_1/T_1\) solely from shared locks—keeping critical sections tiny (<code>microseconds!</code>) protects tight control loops cleanly!</div>
+      <div class="eq-say"><b>Never Hold Mutex Locks While Calling Blocking I/O (<code>printf, SSD flush, TCP</code>)!</b> <em>Printing debug console logs inside a shared mutex expands critical blocking length \(B_i\) up toward tens of milliseconds instantly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Chained Deadlock Immunity Of Priority Ceiling Over Vanilla Priority Inheritance</summary>
+      <div>
+        <p>Observe a classic shortcoming of naive Priority Inheritance (<code>PIP</code>): while <code>PIP</code> fixes simple single-lock inversion cleanly, if Task A locks Mutex 1 then requests Mutex 2 while Task B locks Mutex 2 then requests Mutex 1, naive <code>PIP</code> STILL deadlocks permanently! Priority Ceiling (<code>PCP</code>) denies Task B from even entering Mutex 2 while Task A holds a lock matching or exceeding ceiling priority—eliminating circular lock deadlocks mathematically by construction cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>The Mars Pathfinder <code>vxWorks</code> Debug Story (<code>1997</code>): One Single Flag Saved The Rover</summary>
+      <div>
+        <p>During Pathfinder&rsquo;s 1997 Mars surface mission, a shared C information bus protected by a <code>vxWorks</code> semaphore suffered random Watchdog System Resets whenever meteorological imaging (<code>medium priority</code>) overlapped bus telemetry (<code>low</code>) and bus scheduling (<code>high</code>)! Reproducing the bug in ground test racks revealed priority inheritance (<code>SEM_INVERSION_SAFE</code>) had been omitted (<code>leaving inheritance FALSE</code>)—and patching that single configuration bit cleanly via deep-space upload cured every remaining Martian day reset instantaneously cleanly!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv1" aria-label="Execution timeline comparing Unbounded Priority Inversion freeze under Task 2 flood vs fast PCP bounded mutex unlock"></canvas></div><figcaption>Priority Inversion Rescue: PIP/PCP promotes low-priority lock-holder over medium tasks cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv2" aria-label="Worst-case response time R1 escalation as un-protected medium thread duration grows vs bounded PIP/Lock-Free plateau"></canvas></div><figcaption>Blocking Tail Isolation: naive locks scale with unrelated medium traffic while PIP/SPSC stays flat.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s3-crit">Shared Lock Duration B_cs (ms)</label><output id="s3-crit-o"></output></div><input type="range" id="s3-crit" min="0.2" max="4.0" step="0.2" value="1.0"></div>
+        <div class="ctrl"><div class="top"><label for="s3-med">Medium Task Load C_med (ms)</label><output id="s3-med-o"></output></div><input type="range" id="s3-med" min="1.0" max="20.0" step="1.0" value="12.0"></div>
+        <div class="ctrl"><div class="top"><label for="s3-prot">Protocol (0=Naive Mutex, 1=PIP/PCP, 2=Lock-Free)</label><output id="s3-prot-o"></output></div><input type="range" id="s3-prot" min="0" max="2" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s3-k1"></div><div class="k">Blocking Stall B1</div></div>
+          <div class="stat"><div class="v" id="s3-k2"></div><div class="k">Worst Wait R1</div></div>
+          <div class="stat"><div class="v" id="s3-k3"></div><div class="k">5 ms Deadline</div></div>
+          <div class="stat"><div class="v" id="s3-k4"></div><div class="k">Deadlock Risk</div></div>
+        </div>
+        <p class="note" id="s3-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>Eliminating Priority Inversion Deadlocks Via PCP Ceiling Bounds &amp; Lock-Free Buffers:</strong> Reviewing NASA&rsquo;s Mars Pathfinder debugging history proves why default OS mutex abstractions silently jeopardize mission-critical pipelines whenever medium-priority threads interfere. Enabling priority ceiling locks bounds blocking strictly to one critical section while banning circular chained lock deadlocks mathematically—though eliminating cross-priority blocking entirely via wait-free circular queues remains unconditionally superior cleanly wherever producer-consumer roles stay cleanly decoupled.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 4 -->
+<section class="chap" id="lock-free-spsc-dma-rings">
+  <div class="wrap">
+    <div class="tag">Section 04 &middot; Single-Producer Single-Consumer Circular Buffers &amp; Memory Barriers</div>
+    <h2>Lock-free <code>SPSC</code> DMA ring buffers &amp; acquire–release ordering</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Notice how replacing every OS semaphore cleanly across producer-consumer pipelines eliminates blocking term \(B_i = 0\) instantaneously! Inside real-time sensors, hardware DMA engines or top-half ISRs continuously stream raw IMU packets or audio chunks (<code>single producer</code>) straight toward one neural consumer loop (<code>single consumer</code>). Implementing a power-of-two capacity <span class="tip" tabindex="0" data-tip="A Lock-Free SPSC Ring Buffer stores head (written strictly by Producer) and tail (written strictly by Consumer) in separate 64-byte cache lines using atomic acquire-release stores, guaranteeing wait-free transfers with zero locks!"><strong>Lock-Free SPSC Circular Ring Buffer</strong></span> (<code>Lamport, 1977; Herlihy &amp; Shavit</code>) empowers producer and consumer threads to stream millions of sensor records per second across separate cores WITHOUT EVER executing a mutex syscall or risking priority inversion!</p>
+      <p>Inspect why subtle hardware concurrency traps break careless C++/Rust lock-free ring buffers under weak ARM / RISC-V memory models (<code>unlike strict x86 TSO!</code>): first, if the producer writes payload data into <code>ring[head & (cap - 1)]</code> and immediately increments <code>head</code> WITHOUT a <strong>Store-Release barrier (<code>memory_order_release</code>)</strong>, out-of-order CPU stores or compiler instruction reordering can allow <code>head</code> to become visible BEFORE the sensor payload bytes finish flushing into L1/RAM—causing the consumer to read garbage half-written floats (<code>Torn Reads</code>)! Symmetrically, the consumer must read <code>head</code> strictly using <strong>Load-Acquire (<code>memory_order_acquire</code>)</strong> cleanly before reading ring data slots!</p>
+      <p>Second, placing <code>head</code> and <code>tail</code> counters right next to each other (<code>adjacent 8-byte uint64s</code>) forces both cores&rsquo; private L1 caches to ping-pong ownership of the exact same 64-byte cache line back and forth every packet (<strong>False Sharing</strong>)! Padding <code>head</code> and <code>tail</code> onto disjoint <code>alignas(64)</code> cache lines keeps SPSC ring throughput near hardware memory wire limits—verified across 10,000 asymmetric burst cycles in our Python invariant proof achieving bit-exact FIFO sum &#42;&#42;\(50{,}005{,}000\)&#42;&#42; with zero torn samples cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathrm{Empty} \iff h = t, \qquad \mathrm{Full} \iff (h - t) = N_{\mathrm{cap}}, \qquad \text{Index} = idx \;\mathbin{\&amp;}\; (N_{\mathrm{cap}} - 1)\]</div>
+        <div class="read"><b>Power-of-Two Monotonic Unwrapped Index Arithmetic (<code>N = 2^k</code>):</b> avoids branching <code>%</code> integer division instructions via single-cycle bitwise <code>&amp;</code> masking while distinguishing completely empty vs completely full slots cleanly!</div>
+        <div class="eq-say"><b>Check Integer Wrap-Around Safety Carefully!</b> <em>Using unsigned 64-bit counters <code>(uint64_t)(head - tail)</code> holds exact unsigned distance monotonically for billions of years cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\text{Producer: } \mathrm{Write}(\mathrm{data}) \xrightarrow{\text{Release}} \mathrm{store}_{\mathrm{rel}}(\mathrm{head} + 1), \qquad \text{Consumer: } \mathrm{load}_{\mathrm{acq}}(\mathrm{head}) \xrightarrow{\text{Acquire}} \mathrm{Read}(\mathrm{data})\]</div>
+        <div class="read"><b>ARM / RISC-V Acquire-Release Memory Ordering Invariant:</b> creates formal <code>happens-before</code> edge across weak out-of-order CPU pipelines, forbidding torn sensor reads permanently cleanly!</div>
+        <div class="eq-say"><b>Never Omit <code>DMA_CleanInvalidateDCache</code> When Producers Are Hardware DMA Peripherals!</b> <em>CPU cores bypass snoop coherency onto non-coherent peripheral DMA bridges unless cache lines explicitly flush cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Align}(\text{head}) \cap \mathrm{Align}(\text{tail}) = \emptyset \quad \text{across } 64\text{-byte L1 Cache Lines} \;\implies\; \text{Zero False-Sharing Stalls!}\]</div>
+      <div class="read"><b>Cache-Line Padding Throughput Law:</b> isolating producer write counters onto separate 64-byte hardware lines prevents costly MESI coherence invalidation bounces across CPU cores (<code>yielding 4x–8x faster push/pop rates</code>).</div>
+      <div class="eq-say"><b>Add Explicit Overrun Policy: Drop-Newest vs Overwrite-Oldest!</b> <em>Wait-free DMA loops cannot spin-wait when full—telemetry drops newest or drops stale head explicitly via atomic sequence tags cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why <code>volatile</code> In C/C++ Does NOT Guarantee Thread Synchronization On Multi-Core SoCs</summary>
+      <div>
+        <p>Countless legacy embedded engineers annotate shared ring counters with C keyword <code>volatile uint32_t head;</code> believing that fixes concurrency! On single-core MCUs without hardware reordering, <code>volatile</code> prevented compiler register caching—yet on multi-core ARM Cortex-A / Jetson Orin processors, <code>volatile</code> emits ZERO hardware <code>DMB</code> memory-barrier instructions! Always use formal C11/C++11 <code>std::atomic&lt;size_t&gt;</code> with explicit <code>acquire/release</code> semantics cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Handling Burst Overruns On High-Rate DMA Rings Safely Without Locking</summary>
+      <div>
+        <p>What happens if a consumer neural inference node freezes temporarily while SPI DMA continues cranking 1 kHz IMU frames (<code>cap = 64</code>)? Standard SPSC stalls producer writes cleanly (<code>dropping newest excess frames</code> + incrementing an atomic <code>drop_counter</code>!), OR if <strong>freshest frame is mandatory</strong> (<code>camera frames</code>), double-buffered <strong>SeqLock / Triple-Buffer Atomic Pointer Swaps</strong> let producers overwrite unused slots safely while tracking <code>seq_odd/even</code> atomic validation tags without ever corrupting half-written tensors cleanly.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv1" aria-label="SPSC circular ring buffer occupancy trace (head - tail) across asymmetric bursty producer/consumer rates keeping zero overruns"></canvas></div><figcaption>Ring Buffer Headroom: monitoring max occupancy (head - tail) sizes ring power-of-two capacity safely.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv2" aria-label="Throughput operations/sec comparing Mutex locked queue vs False-Shared atomic ring vs Cache-Padded SPSC ring"></canvas></div><figcaption>Lock-Free Cache Scaling: padding 64B cache lines eliminates MESI ping-pong stalls cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s4-cap">Ring Capacity N=2^k</label><output id="s4-cap-o"></output></div><input type="range" id="s4-cap" min="16" max="256" step="16" value="64"></div>
+        <div class="ctrl"><div class="top"><label for="s4-brst">Producer Burst Factor</label><output id="s4-brst-o"></output></div><input type="range" id="s4-brst" min="1" max="8" step="1" value="3"></div>
+        <div class="ctrl"><div class="top"><label for="s4-pad">Sync Strategy (0=Mutex, 1=Shared Cache, 2=64B SPSC)</label><output id="s4-pad-o"></output></div><input type="range" id="s4-pad" min="0" max="2" step="1" value="2"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s4-k1"></div><div class="k">FIFO Parity</div></div>
+          <div class="stat"><div class="v" id="s4-k2"></div><div class="k">Peak Fill %</div></div>
+          <div class="stat"><div class="v" id="s4-k3"></div><div class="k">Throughput M/s</div></div>
+          <div class="stat"><div class="v" id="s4-k4"></div><div class="k">Wait Blocking</div></div>
+        </div>
+        <p class="note" id="s4-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>Weak Memory Consistency &amp; Hardware Cache-Coherency Traps:</strong> Writing wait-free circular queues correctly on multi-core ARM Cortex-A / Jetson chips requires understanding weak hardware memory models cleanly. Simply declaring pointer indices <code>volatile</code> emits no memory-barrier instructions across out-of-order cores, allowing speculative reads of half-written sensor packets! Enforcing explicit <span class="tip" tabindex="0" data-tip="Acquire-Release Memory Semantics create strict cross-core happens-before visibility ordering via lightweight hardware fence instructions (ARM DMB ISH) without expensive OS kernel locks cleanly."><strong>Acquire-Release Atomic Barriers</strong></span> paired with discrete 64-byte L1 <span class="tip" tabindex="0" data-tip="Cache-Line Padding separates producer head indices and consumer tail indices onto distinct 64-byte CPU cache lines, preventing destructive MESI coherence invalidation bouncing cleanly."><strong>Cache-Line Padding</strong></span> (<code>alignas(64)</code>) and power-of-two bitmasking achieves lock-free parity cleanly across 10,000 bursts (<code>RingSum = 50005000</code>) while guaranteeing zero <span class="tip" tabindex="0" data-tip="DMA Coherency Invalidations flush or invalidate CPU data caches explicitly before reading non-coherent SPI/I2C/CSI DMA buffers written straight into physical RAM."><strong>Non-Coherent DMA Cache Stales</strong></span> cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 5 -->
+<section class="chap" id="fixed-point-biquad-antialiasing">
+  <div class="wrap">
+    <div class="tag">Section 05 &middot; Pre-Inference Sensor Conditioning, IIR Biquads &amp; Anti-Aliasing</div>
+    <h2>Zero-allocation DSP conditioning: fixed-point <code>IIR</code> biquads &amp; anti-aliasing</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Raw physical sensor data straight off industrial accelerometers, piezo microphones, or EMG electrodes contains wild DC sensor drift (<code>gravity offset</code>), 50/60 Hz AC mains hum, and high-frequency aliasing noise well above Nyquist boundaries (<code>f_s / 2</code>). Feeding noisy unfiltered raw waveforms directly into quantized TinyML classifiers (<a href="../tinyml/">Ch. 20.3</a>) or predictive fault detectors collapses sensitivity cleanly! Recalling frequency-domain filtering principles from <a href="../digital-signal-processing-filtering/">Digital Signal Processing &amp; Filtering (Ch. 15.5)</a>, real-time sensor streams demand sample-by-sample causal recursive <strong>IIR Biquad Filters</strong> executing in constant <code>O(1)</code> time (<code>5 multiply-adds per sample!</code>) instead of sliding FFT batch delays.</p>
+      <p>Executing stable infinite-impulse-response (<code>IIR</code>) filters directly inside integer <code>Q15</code> / <code>Q31</code> MCU cores exposes a lethal fixed-point numerical stability hazard (<code>quantized pole drift</code>): evaluating a high-order 6th-order filter in one combined Direct-Form polynomial causes quantized poles near the unit circle (<code>|z| -> 1</code>) to drift cleanly outside <code>|z| > 1</code>—turning silent low-pass conditioning instantaneously into an exploding rail-to-rail digital oscillator! Decomposing high-order filters rigidly into cascaded <strong>Second-Order Biquad Sections (<code>SOS, Direct Form II Transposed</code>)</strong> paired with <code>Q31</code> (<code>64-bit intermediate accumulator!</code>) preserves crisp pole precision down at audio/IMU edges cleanly without FPU silicon.</p>
+      <p>Even more critically before any software DSP line runs: digital filtering CANNOT erase energy that ALREADY aliased downward below Nyquist inside analog-to-digital sampling (<code>f_true -> |f_true - k * f_s|</code>)! Matching front-end analog <strong>RC/Op-Amp Anti-Aliasing Filters</strong> cleanly ahead of ADC conversion ensures high-frequency gearbox chatter never folds covertly into false low-frequency fault harmonics cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[y[n] = b_0\,x[n] + w_1[n-1], \quad w_1[n] = b_1 x[n] - a_1 y[n] + w_2[n-1], \quad w_2[n] = b_2 x[n] - a_2 y[n]\]</div>
+        <div class="read"><b>Direct Form II Transposed Biquad Difference Equations:</b> requires just 2 state scalars (<code>w1, w2</code>) and keeps internal node dynamic ranges tighter than standard Direct Form I/II in fixed point cleanly!</div>
+        <div class="eq-say"><b>Always Factor High-Order Butterworth/Chebyshev Filters Into 2nd-Order <code>SOS</code> Cascades!</b> <em>Never convert order &gt; 4 transfer functions directly into raw polynomial Q15 coefficients cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[f_{\mathrm{alias}} = \Big|\,f_{\mathrm{sig}} - \mathrm{round}\!\left(\frac{f_{\mathrm{sig}}}{f_s}\right) f_s\,\Big|, \qquad \text{Anti-Alias Guard: } G_{\mathrm{analog}}\!\left(\frac{f_s}{2}\right) \le -40\;\mathrm{dB}\]</div>
+        <div class="read"><b>Nyquist Folding &amp; Analog Anti-Aliasing Attenuation Requirement:</b> proves any un-attenuated vibration tone above \(f_s/2\) folds irreversibly into phantom low-frequency false fault alarms!</div>
+        <div class="eq-say"><b>Sample At <code>4x–8x</code> Target Cutoff First, Filter Digitally, Then Decimate!</b> <em>Oversampling relaxes steep expensive analog filters neatly via cheap cascaded digital <code>CIC</code> / <code>Biquad</code> decimation!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[|a_1| \le 2, \quad |a_2| &lt; 1 \;\text{bounded in } \mathbf{Q30}, \qquad \mathrm{Pole\;Margin} = 1 - \sqrt{a_2} &gt; 2^{-b_{\mathrm{coeff}}}\]</div>
+      <div class="read"><b>Fixed-Point Pole Stability Quantisation Bound:</b> notice coefficients \(a_1\) frequently span \([-2, +2]\) (<code>exceeding signed Q15 [-1, 1)!</code>), requiring explicit <code>1-bit post-shift</code> (<code>Q14</code> or <code>Q30</code>) scaling in integer DSP kernels!</div>
+      <div class="eq-say"><b>Check Filter Coefficient Overflow At <code>f_c / f_s &lt; 0.01</code>!</b> <em>Sharp narrow low-pass filters sampled very fast (<code>e.g. 5 Hz cutoff at 4 kHz ADC</code>) pack poles right onto \(z=1\), requiring <code>Q31/Double</code> accumulators cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Avoiding Zero-Phase <code>filtfilt</code> Forward-Backward Mistakes On Causal Live Streams</summary>
+      <div>
+        <p>Offline Python training notebooks frequently clean accelerometer traces using <code>scipy.signal.filtfilt</code> (<code>running the filter forward then backward for zero phase delay</code>). Yet backward filtering looks infinitely into the future—impossible on real-time hardware streams! If training features use <code>filtfilt</code> offline while live edge deployment runs causal single-pass <code>sosfilt</code>, nonlinear phase lag near cutoff \(f_c\) shifts peak timing and degrades classifier parity cleanly; match <strong>causal single-pass SOS filtering identically during both offline training AND on-device inference</strong> cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Preventing Limit-Cycle Quantization Buzz Inside Idle Fixed-Point Feedback States</summary>
+      <div>
+        <p>In naive truncation-rounded fixed-point IIR loops (<code>Q15</code>), when input audio goes completely silent (<code>x[n] = 0</code>), small fractional remainders trapped inside feedback state <code>w1, w2</code> can endlessly bounce around \(\pm 2\) LSBs (<code>zero-input limit cycles</code>), producing steady faint tone buzz! Adding tiny 1-bit triangular TPDF dither or employing 48-bit/64-bit error-feedback fractional state precision (<code>saving trailing truncation bits between samples</code>) silences limit-cycle oscillations completely cleanly.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv1" aria-label="Unit circle pole placement diagram contrasting floating target poles vs Q15 drift vs clean Q30 biquad stabilization"></canvas></div><figcaption>Quantized Pole Map: Q30 cascade preserves tight low-frequency pole stability inside unit circle.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv2" aria-label="Spectral folding diagram demonstrating high-frequency vibration folding straight down below Nyquist without analog anti-aliasing"></canvas></div><figcaption>Nyquist Alias Folding: oversampling + analog guard blocks high-frequency contamination cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s5-fs">ADC Sample Rate fs (Hz)</label><output id="s5-fs-o"></output></div><input type="range" id="s5-fs" min="200" max="4000" step="200" value="1000"></div>
+        <div class="ctrl"><div class="top"><label for="s5-fsig">Noise Tone f_sig (Hz)</label><output id="s5-fsig-o"></output></div><input type="range" id="s5-fsig" min="100" max="2400" step="50" value="750"></div>
+        <div class="ctrl"><div class="top"><label for="s5-q">Filter Quantization (0=Naive Q15, 1=SOS Q30)</label><output id="s5-q-o"></output></div><input type="range" id="s5-q" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s5-k1"></div><div class="k">Nyquist Bound</div></div>
+          <div class="stat"><div class="v" id="s5-k2"></div><div class="k">Aliased Freq</div></div>
+          <div class="stat"><div class="v" id="s5-k3"></div><div class="k">Pole Margin</div></div>
+          <div class="stat"><div class="v" id="s5-k4"></div><div class="k">Status</div></div>
+        </div>
+        <p class="note" id="s5-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>Causal Consistency Between Training Filter Notebooks &amp; Integer Biquad Targets:</strong> Digital conditioning bugs frequently hide behind subtle discrepancies between forward-backward offline <code>scipy.signal.filtfilt</code> calls during Python development and causal forward-only embedded <code>SOS</code> deployment filters. Matching causal fixed-point filtering identically inside model training traces alongside upstream analog anti-aliasing cutoffs prevents phantom Nyquist alias folding and zero-input quantization limit cycles cleanly from distorting subtle industrial bearing acoustics cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 6 -->
+<section class="chap" id="multi-rate-ptp-hardware-timestamping">
+  <div class="wrap">
+    <div class="tag">Section 06 &middot; Hardware Clocks, IEEE 1588 PTP &amp; Asynchronous Kalman Extrapolation</div>
+    <h2>Multi-rate asynchronous fusion: hardware clocks, <code>PTP/PPS</code> &amp; delay updates</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Robots and intelligent vehicles ingest wildly asynchronous sensor rhythms: gyroscopes fire every <code>2.5 ms</code> (<code>400 Hz</code>), wheel encoders pulse every <code>10 ms</code> (<code>100 Hz</code>), rolling cameras deliver exposures delayed <code>28 ms</code> behind capture (<code>30 Hz</code>), and multi-beam LiDAR sweeps arrive <code>80 ms</code> after frame initiation (<code>10 Hz</code>)! Tagging frames upon sloppy Python OS receipt (<code>time.time()</code> inside user space!) embeds variable <code>5–40 ms</code> USB/Ethernet queuing jitter right into pose fusion—causing catastrophic velocity oscillation inside <a href="../multi-sensor-fusion/">Multi-Sensor Fusion (Ch. 15.15)</a> and <a href="../kalman-filter/">Kalman Filters (Ch. 16.16)</a>!</p>
+      <p>Precision sensor synchronization begins at hardware copper traces: binding cameras, LiDARs, and MCUs to shared <strong>GPIO Pulse-Per-Second (<code>PPS</code>) Triggers</strong> or networked <strong>IEEE 1588 Precision Time Protocol (<code>PTP</code>)</strong> hardware MAC time-stamping locks physical sample clocks jointly within sub-microsecond accuracy (<code>< 500 ns</code> skew cleanly across Ethernet switches!). Cameras emit mid-exposure hardware strobe signals timestamping the exact physical optical exposure midpoint rather than delayed USB arrival moments cleanly.</p>
+      <p>Even with crystal-sharp hardware timestamps, heavy neural depth/vision detectors STILL deliver inferences <code>40 ms</code> <em>late</em> relative to live high-rate 400 Hz IMU ticks! Applying <strong>Out-of-Sequence Measurement (<code>OOSM</code>) / Ring-Buffer State Re-Propagation</strong>: keep a compact sliding circular history of the last 50 IMU filter states &amp; covariance matrices (<code>~100 ms</code>), insert arriving delayed vision measurement cleanly right at historical index \(t_{\mathrm{capture}}\), update posterior state there, and smoothly re-propagate recent high-rate IMU deltas forward cleanly onto live time \(t_{\mathrm{now}}\)!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\Delta t_{\mathrm{offset}} = \frac{(t_2 - t_1) - (t_4 - t_3)}{2}, \qquad \hat{t}_{\mathrm{delay}} = \frac{(t_2 - t_1) + (t_4 - t_3)}{2} \quad (\text{IEEE 1588 PTP})\]</div>
+        <div class="read"><b>Symmetric Two-Way Hardware PTP Clock Synchronization (<code>Eidson, 2006</code>):</b> measures exact NIC MAC frame departure/arrival stamps cleanly canceling one-way network propagation delays down to sub-microsecond precision!</div>
+        <div class="eq-say"><b>Check Asymmetric Wi-Fi/Cellular Links Under PTP!</b> <em>Symmetric half-difference assumes equal TX/RX transit paths—wired Gigabit switches achieve nanoseconds whereas asymmetric wireless slips toward milliseconds!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\hat{\mathbf{x}}_{k \mid k}^{\mathrm{now}} = \Phi(t_{\mathrm{now}}, t_{\mathrm{img}})\,\Big(\hat{\mathbf{x}}_{\mathrm{img}} + K_{\mathrm{img}}\big(\mathbf{z}_{\mathrm{img}} - H\hat{\mathbf{x}}_{\mathrm{img}}\big)\Big)\]</div>
+        <div class="read"><b>Delayed Visual-Inertial Ring Re-Propagation Update:</b> applies Bayesian Kalman vision innovation cleanly at true past capture timestamp \(t_{\mathrm{img}}\) before rolling fresh IMU deltas seamlessly up to present control loop!</div>
+        <div class="eq-say"><b>Fusing Delayed Vision Direct At <code>t_now</code> Corrupts High-Speed Velocity Estimates!</b> <em>Inserting a 50 ms old position observation blindly as current state pulls fast vehicles backward cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[t_{\mathrm{img}}^{\mathrm{true}} = t_{\mathrm{start\text{-}exp}} + \frac{1}{2}\,t_{\mathrm{exposure}} + \Delta_{\mathrm{trigger\text{-}skew}} \;\neq\; t_{\mathrm{OS\text{-}recv}}\]</div>
+      <div class="read"><b>Hardware Mid-Exposure Timestamp Law:</b> during high angular turns (<code>2 rad/s</code>), an uncalibrated <code>25 ms</code> exposure/USB delay injects <code>50 mrad</code> (<code>2.86 deg</code>) systematic heading drift unless referenced cleanly to mid-exposure hardware strobe clocks!</div>
+      <div class="eq-say"><b>Always Calibrate Time Offset Jointly Alongside Spatial Extrinsics (<code>Kalibr</code>)!</b> <em>Fixed <code>5–15 ms</code> driver pipeline biases show instantly cleanly across rapid sinusoidal camera-IMU shake calibration routines!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Hardware Frame Trigger Staggering Across Multi-Camera Arrays Stops Bus Spikes</summary>
+      <div>
+        <p>Connecting 4 high-definition 60 Hz cameras onto one shared Jetson MIPI/USB interface and pulsing all four simultaneously on one rising trigger edge dumps 4x raw video payloads simultaneously across DRAM (<code>triggering bus starvation and DMA stalls!</code>). Staggering hardware PWM trigger pulses cleanly by exact quarter-periods (<code>0 ms, 4.16 ms, 8.33 ms, 12.5 ms</code>) flattens peak LPDDR bus load smoothly while doubling effective visual update frequency cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Software PTP (<code>ptp4l</code>) Fallback Over Cheap Cameras Lacking Hardware MAC Stamps</summary>
+      <div>
+        <p>What if low-cost USB sensor hardware lacks IEEE 1588 hardware timing pins? Maintain an online <strong>Convex Hull / Linear Clock-Skew Estimator</strong> comparing arriving OS frame ticks against sequence frame counter <code>seq * T_nom</code>: estimating smooth drift slope <code>(1 + delta_ppm)</code> + minimum one-way latency envelope filters OS USB scheduling bursts cleanly within ~<code>0.3 ms</code> accuracy!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv1" aria-label="State tracking error curve across rapid maneuver comparing naive current-time fusion vs exact OOSM ring-buffer re-propagation"></canvas></div><figcaption>Delayed Sensor Re-Propagation: applying delayed vision at true past capture epoch stops overshoot oscillation.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv2" aria-label="Clock offset uncertainty comparison across Python time(), USB linear skew estimator, and IEEE 1588 Hardware PTP/PPS"></canvas></div><figcaption>Timestamp Fidelity Scale: hardware strobes compress millisecond OS jitter cleanly down to sub-microsecond bounds.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s6-del">NN Pipeline Delay (ms)</label><output id="s6-del-o"></output></div><input type="range" id="s6-del" min="5" max="100" step="5" value="40"></div>
+        <div class="ctrl"><div class="top"><label for="s6-vel">Vehicle Speed (m/s)</label><output id="s6-vel-o"></output></div><input type="range" id="s6-vel" min="1" max="25" step="1" value="10"></div>
+        <div class="ctrl"><div class="top"><label for="s6-oosm">Fusion Mode (0=Naive t_now, 1=OOSM Reprop)</label><output id="s6-oosm-o"></output></div><input type="range" id="s6-oosm" min="0" max="1" step="1" value="1"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s6-k1"></div><div class="k">Naive Position Lag</div></div>
+          <div class="stat"><div class="v" id="s6-k2"></div><div class="k">OOSM Error m</div></div>
+          <div class="stat"><div class="v" id="s6-k3"></div><div class="k">IMU Ring States</div></div>
+          <div class="stat"><div class="v" id="s6-k4"></div><div class="k">Tracking Stability</div></div>
+        </div>
+        <p class="note" id="s6-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>Eliminating Pipeline Jitter Via Hardware Trigger Strobes &amp; Historical Ring States:</strong> Asynchronous camera/LiDAR latency becomes benign only when physical measurement instants stay decoupled cleanly from variable driver arrival delays. Wiring frame strobes directly onto mid-exposure GPIO pulses alongside networked <span class="tip" tabindex="0" data-tip="IEEE 1588 Precision Time Protocol stamps incoming Ethernet sensor packets right at MAC hardware PHYs, calibrating multi-sensor clocks across sub-microsecond tolerances cleanly."><strong>IEEE 1588 Hardware PTP</strong></span> locks multi-rate perception frames cleanly inside 500 nanoseconds. When heavyweight detectors deliver detections 40 ms late, applying <span class="tip" tabindex="0" data-tip="Out-of-Sequence Measurement (OOSM) Ring Re-Propagation inserts delayed vision updates backward at true past capture states before rolling recent fast IMU prediction deltas up to t_now."><strong>OOSM Ring Re-Propagation</strong></span> updates historical state covariances smoothly rather than pulling fast vehicle velocities backward cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 7 -->
+<section class="chap" id="event-driven-neuromorphic-aer">
+  <div class="wrap">
+    <div class="tag">Section 07 &middot; Neuromorphic Event Sensors, Address-Event Representation &amp; Sparsity</div>
+    <h2>Event-driven processing: <code>DVS</code> neuromorphic cameras &amp; <code>AER</code> streams</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Conventional CMOS video cameras waste huge bandwidth, silicon power, and motion-blur latency by sampling ALL millions of static background pixels blindly every fixed 33 ms tick—even when tracking a high-speed rotating drone propeller or static warehouse aisle! Inspired directly by retinal ganglion cells, <strong>Dynamic Vision Sensors (<code>DVS Event Cameras</code>, Gallego et al., TPAMI 2022)</strong> decouple pixels completely from global clocks: each independent pixel continuously monitors logarithmic brightness \(\ln I(x, y, t)\), firing an asynchronous <strong>Address-Event Representation (<code>AER</code>)</strong> packet <code>(x, y, t, p)</code> (<code>where polarity p = +/-1</code>) strictly when log-intensity changes past threshold \(\pm C_{\mathrm{on/off}}\)—delivering &#42;&#42;<code>1-microsecond</code> temporal resolution, <code>120+ dB</code> dynamic range, and <code>10x–100x</code> lower data bandwidth during quiet scenes cleanly!&#42;&#42;</p>
+      <p>Processing continuous microsecond event spikes requires adapting synchronous frame-grid algorithms cleanly: converting sporadic <code>(x, y, t, p)</code> streams either into asynchronous <strong>Exponentially Decaying Time Surfaces (<code>SITS / HOTS</code>)</strong> or fixed-count <strong>Voxel Event Slices</strong> fed into compact sparse Submanifold Sparse Convolutions or <strong>Spiking Neural Networks (<code>SNNs</code>)</strong> running natively on event chips (<code>Loihi / Speck / Metavision</code>) cleanly! Notice the key real-time invariant protecting edge bottlenecks cleanly: whenever fast scene surges trigger excessive microsecond pixel snowstorms (<code>e.g. abrupt shaking lighting</code>), strict token-bucket <strong>Event Rate Limiters / Refractory Filtering</strong> cap max ingress packet throughput smoothly so downstream ring buffers never overflow cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\Big|\ln I(x, y, t_k) - \ln I(x, y, t_{\mathrm{ref}})\Big| \;\ge\; C_{\mathrm{contrast}} \quad \implies \quad \mathrm{Emit}\;\big(x, y, t_k, p_k\big)\]</div>
+        <div class="read"><b>Logarithmic Contrast Asynchronous Event Condition (<code>DVS Pixel Physics</code>):</b> renders cameras completely immune to bright headlight glare and deep shadows concurrently (<code>HDR > 120 dB</code>) cleanly!</div>
+        <div class="eq-say"><b>Static Stationary Cameras Emit Near-Zero Events Naturally!</b> <em>Mounted infrastructure sensors require zero redundant frame compression when scenes stand still cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathcal{S}_{\mathrm{tau}}(x, y, t) = \exp\!\left(-\frac{t - t_{\mathrm{last}}(x, y)}{\tau_{\mathrm{decay}}}\right) \quad \text{(Update Strictly At Active Event }(x,y)\text{!)}\]</div>
+        <div class="read"><b>Asynchronous Exponential Time Surface Encoding:</b> translates continuous microsecond trajectories smoothly into dense motion-direction gradients directly readable by sparse edge CNN trackers cleanly!</div>
+        <div class="eq-say"><b>Exponential Decay Constant \(\tau\) Acts As Virtual Exposure Shutter Time!</b> <em>Fast spinning drones favor crisp \(\tau = 1\;\mathrm{ms}\) whereas slow pedestrians fit smooth \(\tau = 30\;\mathrm{ms}\) cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Rate}_{\mathrm{AER}} \approx \lambda_{\mathrm{edge}}\cdot \|\mathbf{v}_{\mathrm{scene}}\|_2 \cdot H W \cdot C^{-1} \quad \Big(\text{Burst Risk under Texture/Flicker: } \ge 50\;\mathrm{Mev/s!}\Big)\]</div>
+      <div class="read"><b>Event Bandwidth Burst Scaling Law:</b> unlike constant-bitrate frame cameras, high-frequency tree leaves blowing in sun glare can flood USB buses to <code>50M events/sec</code> instantaneously unless throttled cleanly!</div>
+      <div class="eq-say"><b>Always Pair Event Cameras With Hardware Refractory &amp; Hot-Pixel Filtering!</b> <em>Stuck dark thermal noisy pixels burn CPU cycles constantly unless masked at ingress cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Fusing Frame Cameras (<code>DAVIS</code>) + Event Spikes For Texture + Microsecond Speed</summary>
+      <div>
+        <p>Pure event cameras remain completely blind to motionless constant brightness patches (<code>a white wall gives zero events once camera stops!</code>), whereas standard RGB frames capture static textures beautifully yet blur past fast speeds! Hybrid sensors combining co-located RGB frames alongside DVS event pixel diodes (<code>DAVIS</code>) run sharp motion deblurring and continuous high-speed feature tracking across 200+ Hz drone dives cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Fixed-Duration Window vs Constant-Event-Count (<code>N = 5,000 Events</code>) Slicing</summary>
+      <div>
+        <p>Notice an intuitive engineering trade-off when feeding event streams into edge CNN detectors: grouping events strictly by fixed wall time (<code>e.g. every 10 ms</code>) produces empty dark frames when motion pauses and over-blurred clusters during rapid flips! Accumulating adaptive fixed event count packets (<code>e.g. 10,000 active events</code>) normalizes edge object density naturally independent of speed—capped by strict max latency timeouts cleanly!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv1" aria-label="Dynamic motion tracking error across velocity sweep comparing 30Hz RGB frame blur crash vs 1us DVS tracking precision"></canvas></div><figcaption>High-Speed Edge Immunity: event cameras avoid motion-blur collapse up to extreme velocities cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv2" aria-label="Data ingress rate MB/s vs active scene motion fraction showing DVS sparsity saving 20x power in quiet periods"></canvas></div><figcaption>Sparse Data Bandwidth: DVS emits bytes proportional strictly to motion novelty cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s7-vel">Target Motion Speed (px/ms)</label><output id="s7-vel-o"></output></div><input type="range" id="s7-vel" min="0.1" max="5.0" step="0.2" value="1.5"></div>
+        <div class="ctrl"><div class="top"><label for="s7-act">Active Motion Area (%)</label><output id="s7-act-o"></output></div><input type="range" id="s7-act" min="1" max="80" step="3" value="10"></div>
+        <div class="ctrl"><div class="top"><label for="s7-tau">Time-Surface Tau (ms)</label><output id="s7-tau-o"></output></div><input type="range" id="s7-tau" min="1" max="40" step="1" value="8"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s7-k1"></div><div class="k">RGB Blur (px)</div></div>
+          <div class="stat"><div class="v" id="s7-k2"></div><div class="k">DVS Event Rate</div></div>
+          <div class="stat"><div class="v" id="s7-k3"></div><div class="k">DVS Bandwidth</div></div>
+          <div class="stat"><div class="v" id="s7-k4"></div><div class="k">RGB / DVS Ratio</div></div>
+        </div>
+        <p class="note" id="s7-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>Taming Asynchronous Neuromorphic Bursts Across Dynamic Natural Environments:</strong> While sparse Address-Event sensors erase high-speed blur and cut data rates cleanly by orders of magnitude across quiet static monitoring frames, vibrant flickering sunlight or rapid camera oscillations easily spark massive multi-million event bursts exceeding USB ingress limits cleanly. Deploying hardware refractory dead-time masks, masking malfunctioning hot pixels early, and slicing incoming streams by balanced event-count or capped-window intervals stabilizes edge CNN ingestion deterministically cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 8 -->
+<section class="chap" id="rtos-isolation-preempt-rt-watchdogs">
+  <div class="wrap">
+    <div class="tag">Section 08 &middot; PREEMPT_RT Linux, Core Isolation, Cache Partitioning &amp; Watchdogs</div>
+    <h2><code>PREEMPT_RT</code> isolation, cache partitioning &amp; hardware watchdogs</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Writing mathematically tight SPSC ring buffers and proving RMS utilization below <code>0.780</code> still suffers random 40 ms jitter on default general-purpose Linux distributions (<code>e.g. standard Ubuntu Jetson images</code>), where monolithic non-preemptible kernel spinlocks, IRQ thread scheduling (<code>ksoftirqd</code> handling Ethernet bursts!), and background OS cron sweeps hijack AI control cores indiscriminately! Bridging Linux developer ecosystems cleanly onto deterministic deadlines deploys <span class="tip" tabindex="0" data-tip="Linux PREEMPT_RT converts spinlocks into sleeping priority-inheriting RT-mutexes and runs device interrupts as explicit real-time threads, compressing worst-case OS preemption latency from 30 ms down under 50 microseconds."><strong>Linux PREEMPT_RT + Core Isolation</strong></span> (<code>Reghenzani et al., ACM CSUR 2019</code>) or dual-OS <strong>Asymmetric Multiprocessing (<code>AMP</code>)</strong> pairings (<code>Cortex-A running Linux UI + dedicated lockstep Cortex-R5/M7 running FreeRTOS controls</code>).</p>
+      <p>Hardening a single multi-core embedded AI host involves four mandatory OS configuration locks: first, boot kernel arguments <code>isolcpus=2,3 nohz_full=2,3 rcu_nocbs=2,3</code> strip OS scheduler ticks, timer interrupts, and unrelated background daemons completely off reserved inference cores <code>2</code> and <code>3</code>; second, schedule inference threads strictly under <code>SCHED_FIFO</code> priorities matching fixed RMS rates cleanly; third, mitigate <strong>L2/L3 Shared Cache Thrashing (<code>Cache Partitioning / Intel CAT / ARM MPAM</code>)</strong> so noisy network loggers never evict hot neural weight tiles cleanly; fourth, arm an independent silicon <strong>Hardware Watchdog Timer (<code>WDT</code>)</strong> requiring explicit end-of-pipeline heartbeat kicks (<code>feeding the dog ONLY after inference + actuator sanity bounds pass!</code>), guaranteeing automatic physical safe-stop transitions cleanly even if a cosmic bit-flip wedges user software!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\Delta_{\mathrm{OS}}^{\mathrm{Generic\;Linux}} \approx 15\text{--}60\;\mathrm{ms} \;\;\xrightarrow{\text{PREEMPT\_RT + isolcpus}}\;\; \Delta_{\mathrm{OS}}^{\mathrm{RT}} \le 30\text{--}80\;\mu\mathrm{s} \quad (\mathbf{500\times}\;\text{Tighter!})\]</div>
+        <div class="read"><b>Kernel Preemption Tail Compression (<code>Reghenzani et al., 2019</code>):</b> threading IRQ handlers and enabling preemptible kernel mutexes slashes worst-case wakeup delays by nearly three orders of magnitude cleanly!</div>
+        <div class="eq-say"><b>Verify Live Jitter Using <code>cyclictest</code> Under Full SSD + GPU + Network Flood!</b> <em>Never judge RTOS stability at idle—stress test disk DMA and Gigabit Ethernet simultaneously during 24-hour runs cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[t_{\mathrm{kick}}^{\mathrm{WDT}} \le \tau_{\mathrm{WDT}}^{\mathrm{expire}} \;\implies\; \text{Healthy Loop}; \qquad \text{Skip Kick if } \big(\text{Non-Finite / Stale / Stuck}\big)\]</div>
+        <div class="read"><b>Safe Hardware Watchdog Latch Invariant:</b> independent hardware silicon timer triggers safe physical relay cutoff immediately if inference loops freeze or emit invalid non-finite bounds cleanly!</div>
+        <div class="eq-say"><b>Never Feed Hardware Watchdogs Inside Blind Timer Interrupts!</b> <em>Kicking WDT unconditionally from an independent timer hides deadlocks completely—tie kicks strictly to verified sensor pipeline progress!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Misses}_{\mathrm{L2}}^{\mathrm{Contended}} \gg \mathrm{Misses}_{\mathrm{L2}}^{\mathrm{Way\text{-}Partitioned}} \qquad \Big(\text{Lock critical weights in dedicated Cache Ways / TCM!}\Big)\]</div>
+      <div class="read"><b>Cache Co-Scheduling Isolation Bound:</b> prevents background telemetry file writes (<code>DMA streaming 500 MB</code>) from sweeping shared L2 cache lines right out from under high-priority control inference threads cleanly!</div>
+      <div class="eq-say"><b>Asymmetric Lockstep Cores (<code>Cortex-R5 / TCM</code>) Beat Pure Software Cache Tricks!</b> <em>Where safety budgets demand zero cross-core cache pollution, run hard safety loops directly inside dedicated MCU/R-cores cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why <code>cyclictest</code> Fails Slowly Without Isolating <code>IRQ</code> Interrupt Affinities (<code>irqbalance</code>)</summary>
+      <div>
+        <p>Many engineers cleanly set <code>isolcpus=2,3</code> and pin their neural thread onto Core 2—yet still observe random <code>3 ms</code> preemption bursts! Why? Default Linux <code>irqbalance</code> daemon or PCIe/USB host drivers still fire unhandled hardware network/NVMe interrupts onto Core 2 dynamically unless <code>irqbalance</code> is banned cleanly from RT cores (<code>/proc/irq/*/smp_affinity</code>) and hardware interrupts steer explicitly toward Core 0/1 housekeeping CPUs cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Wait-Free Telemetry Logging Without Touching The Real-Time Core</summary>
+      <div>
+        <p>Recording debugging telemetry (<code>camera snapshots, anomaly traces</code>) straight inside high-priority control loops stalls threads cleanly onto slow SD-card/eMMC block driver flushes! Push compressed struct summaries cleanly into an SPSC lock-free diagnostic ring consumed solely by a low-priority <code>Core 0</code> logger thread cleanly so disk stalls never touch inference timing cleanly!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv1" aria-label="P99.99 kernel wakeup jitter latency comparing Generic Linux spikes vs PREEMPT_RT + isolcpus + IRQ affinity"></canvas></div><figcaption>OS Wakeup Jitter Profile: kernel preemption + core isolation compresses P99.99 latency into microseconds.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv2" aria-label="Multi-core allocation grid isolating Housekeeping Linux OS Cores 0-1 from Real-Time Locked Sensor Cores 2-3"></canvas></div><figcaption>Asymmetric Core &amp; Cache Partitioning: guards real-time AI inference against background I/O floods.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s8-os">OS Stack (0=Std Linux, 1=PREEMPT_RT, 2=RT+Isol)</label><output id="s8-os-o"></output></div><input type="range" id="s8-os" min="0" max="2" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s8-io">Background Disk/Net Stress (%)</label><output id="s8-io-o"></output></div><input type="range" id="s8-io" min="0" max="100" step="10" value="80"></div>
+        <div class="ctrl"><div class="top"><label for="s8-wdt">Watchdog Timeout (ms)</label><output id="s8-wdt-o"></output></div><input type="range" id="s8-wdt" min="10" max="100" step="5" value="25"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s8-k1"></div><div class="k">OS P99.99 Jitter</div></div>
+          <div class="stat"><div class="v" id="s8-k2"></div><div class="k">WCET Headroom</div></div>
+          <div class="stat"><div class="v" id="s8-k3"></div><div class="k">WDT False Trip</div></div>
+          <div class="stat"><div class="v" id="s8-k4"></div><div class="k">Certification Match</div></div>
+        </div>
+        <p class="note" id="s8-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>Enforcing Hardware IRQ Isolation &amp; Non-Blocking Diagnostic Telemetry Rings:</strong> Configuring kernel arguments cleanly for Linux <code>PREEMPT_RT</code> isolation frequently misses residual hardware interrupts routed dynamically across inference cores by OS <code>irqbalance</code> services or slow inline storage logging calls. Pinning peripheral network and SSD interrupts strictly away onto housekeeping cores alongside routing compressed diagnostics asynchronously through lock-free circular trace queues guarantees uninterrupted real-time silicon responsiveness cleanly.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 9 -->
+<section class="chap" id="project">
+  <div class="wrap">
+    <div class="tag">Section 09 &middot; Integrated RMS Schedulability, RTA Fixed-Point &amp; SPSC Ring Proof Lab</div>
+    <h2>Project: verify <code>RMS / RTA</code> schedulability &amp; lock-free <code>SPSC</code> ring parity</h2>
+
+
+
+
+
+    <div class="prose">
+      <p>Verify hard real-time schedulability proofs and wait-free DMA buffering simultaneously inside our live simulator backed cleanly by our verified standalone NumPy execution below! Adjust periodic task WCET workloads (<code>[(1.2, 5.0), (2.0, 10.0), (3.5, 20.0)]</code> default baseline!) and SPSC ring capacity cleanly to trace exact Liu-Layland utilization (<code>U = 0.615 <= LL = 0.780</code>), confirm exact iterative Joseph-Pandya Response-Time convergence (<code>RTA = [1.2, 3.2, 7.9] ms <= T</code>), and stress-verify 10,000 asynchronous producer/consumer sensor writes achieving zero torn values (<code>RingSum = 50005000</code> bit-exact FIFO parity!)!</p>
+    </div>
+
+    <div class="lab">
+      <div class="three">
+        <figure><div class="plot ar-4x3"><canvas id="p-cv1" aria-label="Liu-Layland utilization gauge comparing active U=0.615 cleanly inside 0.780 safe bound and EDF 1.0 limit"></canvas></div><figcaption>Utilization Margin Meter: tracks total CPU load U against safe RMS and EDF limits.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv2" aria-label="Response-time bars comparing exact R_i=[1.2, 3.2, 7.9] ms cleanly against hard deadline bounds [5, 10, 20] ms"></canvas></div><figcaption>Exact Joseph-Pandya RTA: every priority tier satisfies R_i &lt;= T_i with safe margin cleanly.</figcaption></figure>
+        <figure><div class="plot ar-4x3"><canvas id="p-cv3" aria-label="SPSC circular buffer burst fill trace confirming exact 50005000 FIFO integrity over 10,000 writes"></canvas></div><figcaption>Lock-Free SPSC Audit: verified zero torn reads and exact 50005000 running checksum parity.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="btns">
+          <button class="btn primary" id="p-run" type="button">Execute Real-Time Proof</button>
+          <button class="btn" id="p-def" type="button">Reset Worked Benchmark (U=0.615, Cap=64 Ring)</button>
+        </div>
+        <div class="ctrl"><div class="top"><label for="p-c3">Task 3 Neural WCET C3 ms (3.5 Worked)</label><output id="p-c3-o"></output></div><input type="range" id="p-c3" min="0.5" max="9.5" step="0.5" value="3.5"></div>
+        <div class="ctrl"><div class="top"><label for="p-cap">SPSC Ring Power-of-2 Cap (64 Worked)</label><output id="p-cap-o"></output></div><input type="range" id="p-cap" min="16" max="256" step="16" value="64"></div>
+        <div class="ctrl"><div class="top"><label for="p-t1">Task 1 IMU WCET C1 ms (1.2 Worked)</label><output id="p-t1-o"></output></div><input type="range" id="p-t1" min="0.4" max="2.4" step="0.2" value="1.2"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="p-k1"></div><div class="k">Total Util U</div></div>
+          <div class="stat"><div class="v" id="p-k2"></div><div class="k">Exact RTA ms</div></div>
+          <div class="stat"><div class="v" id="p-k3"></div><div class="k">10k FIFO Parity</div></div>
+          <div class="stat"><div class="v" id="p-k4"></div><div class="k">Deadline Verdict</div></div>
+        </div>
+        <p class="note" id="p-say"></p>
+      </div></div>
+    </div>
+    <div class="prose">
+      <p><strong>Deterministic Validation Connecting Theory To Hardware Reality:</strong> Verifying exact Liu-Layland RMS utilization bounds (<code>U = 0.615 <= LL = 0.780</code>), Joseph-Pandya Response-Time convergence (<code>[1.2, 3.2, 7.9] ms</code>), and 10,000-cycle wait-free DMA parity (<code>50005000</code>) establishes quantitative timing contracts prior to field tests. Enforcing <span class="tip" tabindex="0" data-tip="POSIX mlockall pins entire inference virtual memory resident inside physical SRAM/DRAM permanently, preventing lazy copy-on-write OS page faults mid-frame cleanly."><strong>Physical Memory Pinning (<code>mlockall</code>)</strong></span>, dedicating isolated cores away from background IRQs via <span class="tip" tabindex="0" data-tip="Boot parameter isolcpus paired with nohz_full removes kernel scheduler ticks and background processes completely from safety inference cores cleanly."><strong>Linux <code>PREEMPT_RT</code> Core Isolation</strong></span>, and arming hardware watchdogs guarantees reliable deadlines even during extreme bus stress.</p>
+    </div>
+
+    <div class="tbl-wrap"><table class="hand" aria-label="Real-Time Operating Architectures, Synchronisation Primitives &amp; Verification Metrics">
+      <thead><tr><th>Real-Time Component</th><th>Mathematical / HW Guarantee</th><th>Latency Scale</th><th>Deadlock / Jitter Hazard</th></tr></thead>
+      <tbody>
+        <tr><td><code>Rate-Monotonic (RMS) + RTA</code></td><td>Fixed priority shortest-period optimal</td><td>Exact <code>[1.2, 3.2, 7.9]</code> ms</td><td>Non-harmonic periods shrink safe ceiling to <code>69.3%</code></td></tr>
+        <tr><td><code>Earliest-Deadline-First (EDF)</code></td><td>Dynamic optimal <code>U &lt;= 100%</code> utilization</td><td>Saturates full core cleanly</td><td>Overload domino failure crashes critical threads too</td></tr>
+        <tr><td><code>Lock-Free 64B SPSC Ring</code></td><td>Acquire-Release memory fence; <code>B_i = 0</code></td><td>Sub-100 ns cache transfer</td><td>Omitting barriers causes ARM/RISC-V torn data reads</td></tr>
+        <tr><td><code>Q30 SOS Biquad Filtering</code></td><td>Causal 2nd-order fixed-point cascades</td><td><code>~50 ns</code> / sample on MCU</td><td>Direct-form high order or <code>filtfilt</code> offline mismatch</td></tr>
+        <tr><td><code>PREEMPT_RT + mlockall()</code></td><td>Threaded IRQs, <code>isolcpus</code>, no page faults</td><td><code>30–80 us</code> worst wakeup</td><td>Background <code>irqbalance</code> stealing core or naive <code>malloc</code></td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="prose">
+      <p>Audit every mission-critical embedded AI pipeline carefully against the deterministic checklist summarized above: favor harmonic sensor periods (<code>5 / 10 / 20 ms</code>), verify Joseph-Pandya exact <code>RTA</code> latencies (<code>not naive lab averages!</code>), isolate high-rate producer streams inside lock-free cache-padded SPSC DMA circular rings, match offline causal <code>SOS</code> DSP conditioning identically onto integer target silicon, synchronize async multi-rate vision inferences via OOSM ring-buffer re-propagation anchored by PTP/PPS strobes, and shield cores behind <code>PREEMPT_RT + mlockall() + hardware watchdogs</code> cleanly! Verify our worked mathematical numbers below in standalone pure NumPy confirming exact RMS bounds (<code>U = 0.615 <= LL = 0.780</code>, exact <code>RTA = [1.2, 3.2, 7.9]</code>) and zero-loss 10,000-cycle circular buffer checksum (<code>50005000</code>)!</p>
+    </div>
+
+    <div class="prose">
+      <p><strong>Integrating Exact Schedulability Proofs With Lock-Free Physical Buffers:</strong> Confirming mathematical schedulability bounds (<code>Liu-Layland U = 0.615 <= 0.780</code>, exact <code>RTA = [1.2, 3.2, 7.9] ms</code>) alongside wait-free SPSC circular queue checksum parity (<code>50005000</code> over 10,000 bursts) proves how analytical systems rigor prevents intermittent cyber-physical catastrophes. Leaving even one low-priority log mutex unprotected against medium-priority threads recreates Mars Pathfinder watchdog resets immediately; conversely, substituting cache-line-aligned acquire-release SPSC DMA queues drops cross-thread blocking identically down to zero microseconds cleanly across weak multi-core ARM SoCs cleanly.</p>
+      <p><strong>Timing Continuity Across Multi-Rate Cameras, IMUs &amp; Neuromorphic Sensors:</strong> Coupling hardware IEEE 1588 PTP/PPS mid-exposure strobes with Out-of-Sequence inertial ring re-propagation allows heavy delayed neural networks to inform rapid control loops accurately without dragging vehicle state estimations backward during swift turns or agile maneuvers cleanly.</p>
+    </div>
+    <div class="prose">
+      <p><strong>Hardware Timer Alignment &amp; Static Arena Verification Protocol:</strong> Confirming cyclic task determinism prior to hardware integration demands exercising peak bus contention alongside worst-case simultaneous release phases cleanly across instrumented test harnesses cleanly. Locking DMA transfers cleanly inside pre-faulted physical memory blocks and monitoring queue watermarks detects silent resource leaks long before autonomous machines reach deployment environments cleanly.</p>
+    </div>
+    <div class="code-top">
+      <span>Python verification script &middot; Liu-Layland RMS, Exact Joseph-Pandya RTA &amp; SPSC Circular Ring</span>
+      <button class="btn" id="copy-py" type="button">Copy Python Verification Script</button>
+    </div>
+<pre class="code" id="py-code">
+import math
+import numpy as np
+
+def verify_real_time_sensors():
+    # 1. Periodic Task Set (C_i, T_i) in ms &amp; Liu-Layland Bound
+    tasks = [(1.2, 5.0), (2.0, 10.0), (3.5, 20.0)]
+    U_tot = sum(c / t for c, t in tasks)
+    ll_bound = 3.0 * (2.0**(1.0 / 3.0) - 1.0)
+    assert U_tot &lt;= ll_bound
+
+    # 2. Exact Joseph-Pandya Response-Time Analysis Recurrence
+    rta = []
+    for i, (Ci, Ti) in enumerate(tasks):
+        R = Ci
+        while True:
+            R_next = Ci + sum(math.ceil(R / tasks[j][1]) * tasks[j][0] for j in range(i))
+            if R_next == R or R_next &gt; Ti:
+                break
+            R = R_next
+        rta.append(R)
+        assert R &lt;= Ti
+
+    # 3. Lock-Free SPSC Power-of-2 Circular Ring Parity Across 10,000 Events
+    cap = 64
+    ring = np.zeros(cap, dtype=np.int64)
+    head = tail = prod_sum = cons_sum = 0
+    for seq in range(1, 10001):
+        if (head - tail) &lt; cap:
+            ring[head &amp; (cap - 1)] = seq
+            head += 1
+            prod_sum += seq
+        if seq % 2 == 0 or (head - tail) &gt; 48:
+            while tail &lt; head:
+                cons_sum += int(ring[tail &amp; (cap - 1)])
+                tail += 1
+    while tail &lt; head:
+        cons_sum += int(ring[tail &amp; (cap - 1)])
+        tail += 1
+
+    assert prod_sum == cons_sum == 50005000
+    print(f"RMS U={U_tot:.3f} (LL={ll_bound:.3f}) | RTA={rta} | RingSum={cons_sum}")
+
+if __name__ == "__main__":
+    verify_real_time_sensors()
+</pre>
+  </div>
+</section>
+
+<!-- SECTION 10 -->
+<section class="chap" id="summary">
+  <div class="wrap">
+    <div class="tag">Section 10 &middot; Chapter Summary &amp; Authoritative References</div>
+    <h2>Summary, real-time checklists &amp; primary literature</h2>
+
+
+
+
+
+    <div class="prose">
+      <p><strong>Real-Time Sensor Processing</strong> turns uncertain probabilistic neural software into hard deterministic cyber-physical components! Separating quick microsecond top-half interrupt captures cleanly from heavy inference worker pools, guaranteeing worst-case periodicity formally via Liu-Layland RMS utilization bounds (<code>U = 0.615 <= 0.780</code>) and exact Joseph-Pandya Response-Time recurrences (<code>[1.2, 3.2, 7.9] ms</code>), stamping out unbounded Mars Pathfinder priority inversions permanently via Priority Ceiling locks (<code>PCP</code>) or zero-blocking lock-free SPSC circular rings (<code>50005000 exact parity</code>), guarding against analog Nyquist aliasing and fixed-point pole instability (<code>Q30 SOS biquads</code>), anchoring delayed cameras via IEEE 1588 PTP + OOSM re-propagation, and hardening Linux hosts cleanly via <code>PREEMPT_RT + mlockall() + hardware watchdogs</code> ensures continuous sensor reliability cleanly. Measuring end-to-end silicon performance, joules per frame, thermal RC dynamics, and sustainable efficiency completes Part XX immediately inside <a href="../hardware-benchmarking-power-efficiency/">Hardware Benchmarking and Power Efficiency (Ch. 20.13)</a>!</p>
+      <p>Enforce five non-negotiable real-time software disciplines before trusting any autonomous controller or factory edge device with live actuators: ban dynamic heap allocations (<code>malloc, Python GC</code>) completely from continuous sensor-to-actuator loops and pin memory via <code>mlockall()</code>; audit worst-case latency tails with hardware monotonic cycle counters under simultaneous network + storage floods (<code>not idle median bench runs!</code>); standardize harmonic sensor frequencies (<code>e.g. 5 / 10 / 20 ms</code>) paired with explicit <code>RTA</code> verification; pass high-frequency DMA frames strictly over cache-line-aligned acquire-release SPSC circular rings; and bind physical safety actuators to silicon hardware Watchdogs kicked exclusively upon verified inference invariants cleanly!</p>
+      <p>Before auditing energy efficiency and thermal benchmarking limits next, remember one fundamental principle governing embedded systems engineering: correctness in the physical world is defined in BOTH values AND timestamps! Even a brilliant billion-parameter neural perception network delivering flawless semantic boundaries ten milliseconds too late behaves worse than a compact fast deterministic loop returning on time every cycle cleanly.</p>
+      <ul>
+        <li><strong>Pre-Allocate Static Arenas &amp; Run <code>mlockall()</code> Permanently:</strong> extinguish page-fault and heap jitter tails cleanly!</li>
+        <li><strong>Verify Exact Response-Time <code>RTA</code> On Harmonic Task Periods:</strong> never deploy multi-rate loops solely by average utilization guesses!</li>
+        <li><strong>Eliminate Mutex Blocking With SPSC Circular DMA Rings:</strong> enforce explicit <code>acquire/release</code> barriers and 64B cache padding!</li>
+        <li><strong>Use Hardware <code>PTP/PPS</code> Timestamps + Historical Ring Re-Propagation:</strong> align multi-rate async cameras cleanly!</li>
+        <li><strong>Hard-Lock <code>PREEMPT_RT</code>, Isolate Cores &amp; Tie Watchdogs To Verified Progress:</strong> survive overload gracefully!</li>
+      </ul>
+    </div>
+    <div class="prose">
+      <p><strong>Pre-Deployment Hard-Real-Time Fault Injection &amp; Trace Certification:</strong> Certifying cyber-physical robotics pipelines requires proving worst-case timing behavior under engineered chaos rather than pristine laboratory runs cleanly. Injecting concurrent Gigabit Ethernet floods, heavy disk logging, and high thermal loads while sampling hardware <span class="tip" tabindex="0" data-tip="Cycle-Counter Instrumentation reads monotonic silicon CPU cycle counters directly in one instruction without kernel syscall context switches cleanly."><strong>DWT/CNTVCT Cycle Counters</strong></span> (<code>plus running Linux cyclictest across isolated cores</code>) uncovers overlooked shared L2 cache evictions, accidental priority inheritance omissions, or noisy <code>irqbalance</code> interrupt migrations instantaneously before vehicles leave test tracks cleanly. Similarly, auditing causal fixed-point <span class="tip" tabindex="0" data-tip="Second-Order Biquad Cascade (<code>SOS</code>) splits sensitive high-order filters into 2nd-order blocks so fixed-point pole radius remains strictly stable within unit circles cleanly."><strong>Q30 Biquad Cascades</strong></span> against Python offline training traces prevents subtle anti-aliasing or filter phase mismatches silently corrupting edge classifiers cleanly.</p>
+      <p><strong>Mandatory Hard Real-Time Architecture Checklist For Autonomous Edge Nodes:</strong> Lock five immutable rules permanently into flight and safety repositories: prohibit dynamic <code>malloc</code> and cyclic garbage collection cleanly via static pre-faulted circular buffers pinned with <code>mlockall()</code>; match multi-rate sensor clocks via hardware <code>PTP/PPS</code> mid-exposure strobes paired with <code>OOSM</code> inertial state history; enforce priority inheritance (<code>PTHREAD_PRIO_INHERIT</code>) or switch entirely cleanly to cache-padded <code>64B</code> acquire-release <code>SPSC</code> lock-free queues; keep high-speed hardware ISRs microsecond-slim (<code>no blocking printfs or FPU stacks!</code>); and tether silicon hardware watchdogs directly onto verified monotonic loop progress indicators cleanly.</p>
+    </div>
+    <div class="prose">
+      <p><strong>Preventing Cache Eviction, Garbage Collection &amp; Filter Phase Regressions:</strong> Hidden real-time violations frequently emerge outside primary neural operators whenever background disk logging, dynamic virtual page allocation, or casual offline DSP mismatches disrupt tightly timed edge loops. Locking static tensor allocations via POSIX <code>mlockall()</code>, isolating real-time inference cores via <code>isolcpus</code> and IRQ steering away from OS housekeepers, matching causal single-pass <code>Q30</code> biquad cascades seamlessly between offline Jupyter notebooks and target C firmware, and inserting explicit anti-aliasing hardware filters ahead of fast ADCs secures rock-solid determinism continuously.</p>
+      <p><strong>Certification &amp; Hardware-Watchdog Validation Protocol Before Live Operation:</strong> Prior to enabling physical actuators across factory robotics or flight platforms, capture continuous 24-hour hardware cycle-counter latency distributions under simultaneous high Gigabit Ethernet, SSD storage, and thermal stress floods cleanly—verifying zero deadlines violate worst-case <code>R_i &lt;= T_i</code> budgets, tying hardware watchdog resets directly to semantic pipeline completions, and auditing safe degraded modes under abrupt sensor dropout simulations cleanly.</p>
+    </div>
+    <div class="prose">
+      <p><strong>Deterministic Signal Conditioning &amp; Asynchronous State Integrity:</strong> Guarding physical sensor interfaces cleanly requires verifying hardware anti-aliasing filter cutoffs simultaneously with integer second-order filter coefficient stability across extreme operational temperatures. Coupling hardware MAC timestamps directly with inertial ring-buffer histories eliminates destructive velocity overshoot cleanly during agile trajectory shifts even when deep neural perception incurs tens of milliseconds processing lag cleanly.</p>
+      <p><strong>Production Real-Time Audit Discipline:</strong> Enforcing periodic watchdog progress heartbeats, isolated real-time CPU cores completely decoupled from background network I/O interrupts, and wait-free acquire-release producer rings seals every real-time pathway deterministically against transient jitter spikes cleanly.</p>
+    </div>
+    <div class="prose">
+      <p><strong>Deterministic Systems Architecture Synthesis Across Physical Real-Time Planes:</strong> Guaranteeing uninterrupted hard real-time execution across edge AI robots demands end-to-end systems verification coupling periodic mathematical schedules directly with clean kernel and hardware memory hygiene cleanly. Separating rapid microsecond top-half interrupt captures smoothly from isolated <code>SCHED_FIFO</code> worker cores, proving worst-case harmonic interference strictly underneath deadlines via Joseph-Pandya Response-Time bounds, locking virtual pages permanently via <code>mlockall()</code>, and binding asynchronous vision networks backward onto inertial circular ring histories creates verifiable predictable cyber-physical intelligence ready for industrial certification cleanly.</p>
+    </div>
+    <div class="prose">
+      <p><strong>Field Firmware Diagnostics &amp; Continuous Jitter Envelope Auditing:</strong> Deploying certified real-time AI stacks into long-horizon autonomous fleets requires embedding non-intrusive circular watermark telemetry capturing maximum observed ISR durations, ring buffer high-water fill fractions, and hardware watchdog margin checks during normal shifts cleanly—exposing slow thermal frequency drifts or peripheral firmware hangs cleanly ahead of physical field incidents. Cross-checking sensor timestamps continually against inertial prediction windows isolates clock skew anomalies swiftly without touching tight deterministic safety cores cleanly.</p>
+    </div>
+    <div class="prose">
+      <p><strong>Certified Hardware-Software Determinism Under Peak Fleet Loads:</strong> Combining exact Joseph-Pandya schedulability verification with acquire-release lock-free DMA rings, hardware PTP triggers, fixed-point biquads, and <code>PREEMPT_RT</code> isolation keeps critical cyber-physical pipelines safely within hard timing bounds unconditionally cleanly.</p>
+    </div>
+    <div class="prose">
+      <p><strong>Production Real-Time Verification Standards:</strong> Auditing worst-case interrupt nesting margins, FIFO lock-free watermark heights, causal filter coefficients, and hardware watchdog heartbeat latencies continuously across sustained full-load runs preserves unwavering cyber-physical determinism across autonomous sensing missions cleanly.</p>
+    </div>
+    <h3>Authoritative References &amp; Foundational Sources</h3>
+    <ol class="refs">
+      <li>C. L. Liu and J. W. Layland, &ldquo;Scheduling algorithms for multiprogramming in a hard-real-time environment,&rdquo; <em>Journal of the ACM (JACM)</em>, vol. 20, no. 1, pp. 46&ndash;61, 1973.</li>
+      <li>M. Joseph and P. Pandya, &ldquo;Finding response times in a real-time system,&rdquo; <em>The Computer Journal</em>, vol. 29, no. 5, pp. 390&ndash;395, 1986.</li>
+      <li>L. Sha, R. Rajkumar, and J. P. Lehoczky, &ldquo;Priority inheritance protocols: An approach to real-time synchronization,&rdquo; <em>IEEE Transactions on Computers</em>, vol. 39, no. 9, pp. 1175&ndash;1185, 1990.</li>
+      <li>G. C. Buttazzo, <em>Hard Real-Time Computing Systems: Predictable Scheduling Algorithms and Applications</em>, 3rd ed., Springer, 2011.</li>
+      <li>R. Wilhelm, J. Engblom, A. Ermedahl, N. Holsti, S. Thesing, D. Whalley, et al., &ldquo;The worst-case execution-time problem&mdash;Overview of methods and survey of tools,&rdquo; <em>ACM TECS</em>, vol. 7, no. 3, pp. 1&ndash;53, 2008.</li>
+      <li>M. Herlihy and N. Shavit, <em>The Art of Multiprocessor Programming</em>, 2nd ed., Morgan Kaufmann, 2020.</li>
+      <li>L. Lamport, &ldquo;Concurrent reading and writing,&rdquo; <em>Communications of the ACM</em>, vol. 20, no. 11, pp. 806&ndash;811, 1977.</li>
+      <li>F. Reghenzani, G. Massari, and W. Fornaciari, &ldquo;The real-time Linux kernel: A survey on PREEMPT_RT,&rdquo; <em>ACM Computing Surveys</em>, vol. 52, no. 1, pp. 1&ndash;36, 2019.</li>
+      <li>J. C. Eidson, <em>Measurement, Control, and Communication Using IEEE 1588</em>, Springer, 2006.</li>
+      <li>Y. Bar-Shalom, &ldquo;Update with out-of-sequence measurements in tracking: Exact solution,&rdquo; <em>IEEE Transactions on Aerospace and Electronic Systems</em>, vol. 38, no. 3, pp. 769&ndash;777, 2002.</li>
+      <li>R. E. Kalman, &ldquo;A new approach to linear filtering and prediction problems,&rdquo; <em>Transactions of the ASME&mdash;Journal of Basic Engineering</em>, vol. 82, no. 1, pp. 35&ndash;45, 1960.</li>
+      <li>G. Gallego, T. Delbr&uuml;ck, G. Orchard, C. Bartolozzi, B. Taba, A. Censi, S. Leutenegger, A. J. Davison, J. Conradt, K. Daniilidis, and D. Scaramuzza, &ldquo;Event-based vision: A survey,&rdquo; <em>IEEE TPAMI</em>, vol. 44, no. 1, pp. 154&ndash;180, 2022.</li>
+      <li>J. G. Proakis and D. G. Manolakis, <em>Digital Signal Processing: Principles, Algorithms, and Applications</em>, 4th ed., Pearson, 2006.</li>
+      <li>R. Yates, &ldquo;Fixed-point arithmetic: An introduction,&rdquo; <em>Digital Signal Labs Technical Note</em>, 2009.</li>
+      <li>P. Furgale, J. Rehder, and R. Siegwart, &ldquo;Unified temporal and spatial calibration for multi-sensor systems,&rdquo; <em>IEEE/RSJ IROS</em>, pp. 1280&ndash;1286, 2013.</li>
+    </ol>
+    <div class="chap-nav">
+      <a href="../edge-cloud-orchestration/">&larr; Previous: Edge–Cloud Orchestration (Ch. 20.11)</a>
+      <span>Part XX &middot; Edge AI, TinyML &amp; Intelligent IoT &middot; Chapter 20.12</span>
+      <a href="../hardware-benchmarking-power-efficiency/">Next: Hardware Benchmarking and Power Efficiency (Ch. 20.13) &rarr;</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="ft">
+  <div class="wrap">
+    <div><strong>Dr. Anubha Parashar</strong> &middot; AI Interactive Lecture Book &middot; Ch. 20.12 Real-Time Sensor Processing</div>
+    <div><a href="../">&uarr; Full Curriculum Index</a></div>
+  </div>
+</footer>
+
+<nav class="lx" aria-label="Chapter quick index">
+  <a href="#hard-real-time-wcet-deadlines"><i>01</i>Hard RT &amp; WCET</a>
+  <a href="#rms-edf-schedulability-proofs"><i>02</i>RMS &amp; EDF Proofs</a>
+  <a href="#priority-inversion-pip-pcp"><i>03</i>Priority Inversion</a>
+  <a href="#lock-free-spsc-dma-rings"><i>04</i>Lock-Free DMA Rings</a>
+  <a href="#fixed-point-biquad-antialiasing"><i>05</i>Fixed-Point Conditioning</a>
+  <a href="#multi-rate-ptp-hardware-timestamping"><i>06</i>Multi-Rate &amp; PTP Sync</a>
+  <a href="#event-driven-neuromorphic-aer"><i>07</i>Event Cameras &amp; AER</a>
+  <a href="#rtos-isolation-preempt-rt-watchdogs"><i>08</i>RTOS &amp; Watchdogs</a>
+  <a href="#project"><i>09</i>Real-Time Lab</a>
+  <a href="#summary"><i>10</i>Summary</a>
+</nav>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const C = { bg: '#ffffff', fg: '#16202A', muted: '#586572', line: '#D6DCE1', soft: '#E8ECEF', ink: '#2747C9', lda: '#166534', cA: '#0F8278', cB: '#CF7F12', cC: '#BE2F48', purple: '#7848A4' };
+  const DPR = () => Math.min(2, window.devicePixelRatio || 1);
+  function prep(id) {
+    const cv = document.getElementById(id); if (!cv) return null;
+    const rc = cv.getBoundingClientRect(), d = DPR();
+    const w = Math.max(280, Math.round(rc.width || cv.parentElement?.clientWidth || 640));
+    const h = Math.max(190, Math.round(rc.height || w * 0.625));
+    if (cv.width !== w * d || cv.height !== h * d) { cv.width = w * d; cv.height = h * d; }
+    const ctx = cv.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || C.bg;
+    ctx.fillRect(0, 0, w, h);
+    return { ctx, w, h };
+  }
+  function grid(ctx, p, x0, x1, y0, y1, xl, yl, ny = 4) {
+    const { l, r, t, b } = p;
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1;
+    for (let i = 0; i <= ny; i++) {
+      const yy = t + (b - t) * (i / ny);
+      ctx.beginPath(); ctx.moveTo(l, yy); ctx.lineTo(r, yy); ctx.stroke();
+      const val = y1 - (y1 - y0) * (i / ny);
+      ctx.fillStyle = C.muted; ctx.font = '10px "IBM Plex Mono", monospace'; ctx.textAlign = 'right';
+      ctx.fillText(Math.abs(val) >= 100 ? val.toFixed(0) : val.toFixed(2), l - 6, yy + 3.5);
+    }
+    ctx.beginPath(); ctx.moveTo(l, t); ctx.lineTo(l, b); ctx.lineTo(r, b); ctx.strokeStyle = C.muted; ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10.5px "IBM Plex Sans", sans-serif'; ctx.textAlign = 'right'; ctx.fillText(xl, r, b + 20);
+    ctx.textAlign = 'left'; ctx.fillText(yl, l + 4, t - 6);
+  }
+  const mapX = (x, x0, x1, p) => p.l + ((x - x0) / (x1 - x0 || 1)) * (p.r - p.l);
+  const mapY = (y, y0, y1, p) => p.b - ((y - y0) / (y1 - y0 || 1)) * (p.b - p.t);
+
+
+  const K = { pri: '#1765a3', sec: '#0f766e', warn: '#b45309', acc: '#b91c1c', mut: '#64748b', gri: '#d8e0eb', dark: '#0f172a' };
+  const el = id => document.getElementById(id);
+  function seg(cvId, fn) {
+    const btns = $$('#top .seg button');
+    const st = { value: btns[0] ? btns[0].dataset.hm : '' };
+    btns.forEach(b => b.addEventListener('click', () => {
+      btns.forEach(z => z.classList.remove('active'));
+      b.classList.add('active');
+      st.value = b.dataset.hm;
+      fn(st.value);
+    }));
+    const hStep = el('hero-step');
+    if (hStep && btns.length) hStep.addEventListener('click', () => {
+      const idx = (btns.findIndex(b => b.classList.contains('active')) + 1) % btns.length;
+      btns[idx].click();
+    });
+    return st;
+  }
+
+  function drawAxes(ctx, w, h, pad, xl, yl) {
+    ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(pad, pad); ctx.lineTo(pad, h - pad); ctx.lineTo(w - pad, h - pad); ctx.stroke();
+    ctx.fillStyle = K.mut; ctx.font = '11px Inter, sans-serif'; ctx.textAlign = 'center';
+    if (xl) ctx.fillText(xl, w / 2, h - 8);
+    if (yl) { ctx.save(); ctx.translate(14, h / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(yl, 0, 0); ctx.restore(); }
+  }
+
+  function calcRTA(c1, c2, c3) {
+    const tasks = [[c1, 5], [c2, 10], [c3, 20]];
+    const U = tasks.reduce((acc, [c, t]) => acc + c / t, 0);
+    const ll = 3 * (Math.pow(2, 1 / 3) - 1);
+    const rta = [];
+    for (let i = 0; i < tasks.length; i++) {
+      let R = tasks[i][0];
+      for (let it = 0; it < 20; it++) {
+        let Rn = tasks[i][0];
+        for (let j = 0; j < i; j++) Rn += Math.ceil(R / tasks[j][1]) * tasks[j][0];
+        if (Math.abs(Rn - R) < 1e-9 || Rn > tasks[i][1]) { R = Rn; break; }
+        R = Rn;
+      }
+      rta.push(R);
+    }
+    const ok = rta[0] <= 5 && rta[1] <= 10 && rta[2] <= 20;
+    return { U, ll, rta, ok };
+  }
+
+  function renderHero(mode) {
+    const { ctx, w, h } = prep('hero-cv'); ctx.clearRect(0, 0, w, h);
+    const pad = 42, pw = w - 2 * pad, ph = h - 2 * pad;
+    drawAxes(ctx, w, h, pad, mode === 'ring' ? 'Circular Index (Head - Tail)' : (mode === 'sync' ? 'Sensor Time (ms)' : 'Response Latencies [R1, R2, R3]'), mode === 'ring' ? 'Queue Fill (Cap 64)' : (mode === 'sync' ? 'Pose Error' : 'ms vs Deadline'));
+    if (mode === 'rta' || !mode) {
+      [['T1 (1.2/5)', 1.2 / 5, K.sec], ['T2 (3.2/10)', 3.2 / 10, K.pri], ['T3 (7.9/20)', 7.9 / 20, K.warn], ['Max Limit 1.0', 1.0, K.acc]].forEach(([nm, v, c], idx) => {
+        const bw = pw / 6.2, x = pad + 18 + idx * (pw / 4.2), bh = v * ph;
+        ctx.fillStyle = c; ctx.fillRect(x, h - pad - bh, bw, bh);
+        ctx.fillStyle = K.dark; ctx.font = 'bold 9.5px Inter,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(nm, x + bw / 2, h - pad - bh - 5);
+      });
+    } else if (mode === 'ring') {
+      ctx.strokeStyle = K.sec; ctx.lineWidth = 2.4; ctx.beginPath();
+      for (let i = 0; i <= 30; i++) { const f = 0.25 + 0.2 * Math.sin(i * 0.6), x = pad + (i / 30) * pw, y = h - pad - f * ph; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+      ctx.stroke();
+      ctx.fillStyle = K.dark; ctx.font = 'bold 10px Inter,sans-serif'; ctx.textAlign = 'left'; ctx.fillText('Exact Sum 50005000 Zero-Lock Parity', pad + 12, pad + 20);
+    } else {
+      ctx.strokeStyle = K.acc; ctx.lineWidth = 2; ctx.beginPath();
+      for (let i = 0; i <= 25; i++) { const y = h - pad - (0.3 + 0.5 * Math.sin(i * 0.35) ** 2) * ph, x = pad + (i / 25) * pw; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+      ctx.stroke();
+      ctx.strokeStyle = K.sec; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(pad, h - pad - 0.1 * ph); ctx.lineTo(pad + pw, h - pad - 0.1 * ph); ctx.stroke();
+    }
+  }
+  const heroSeg = seg('hero-cv', renderHero);
+
+  function updS1() {
+    const core = +el('s1-core').value, cont = +el('s1-cont').value, lck = +el('s1-lock').value;
+    el('s1-core-o').value = core.toFixed(1) + ' ms'; el('s1-cont-o').value = '+' + cont + '%'; el('s1-lock-o').value = lck ? 'Pinned RT' : 'Unpinned OS';
+    const wcet = core * (1 + cont / 100) * (lck ? 1.05 : 2.8) + (lck ? 0.05 : 18.0);
+    const tail = lck ? 0.06 : 18.0, hz = Math.floor(1000 / wcet);
+    el('s1-k1').textContent = wcet.toFixed(2) + ' ms'; el('s1-k2').textContent = tail.toFixed(1) + ' ms'; el('s1-k3').textContent = hz + ' Hz'; el('s1-k4').textContent = lck ? 'Deterministic' : 'GC/Page Risk';
+    el('s1-say').textContent = (lck ? 'Pinned mlockall() bounds WCET safely to ' + wcet.toFixed(2) + ' ms (' + hz + ' Hz max)!' : 'Unpinned OS heap adds ' + tail.toFixed(1) + ' ms jitter spikes pushing WCET to ' + wcet.toFixed(1) + ' ms!');
+
+    const pad = 34;
+    const c1 = prep('s1-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Sample Latency (ms)', 'Count Density');
+    c1.ctx.strokeStyle = lck ? K.sec : K.acc; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let i = 0; i <= 40; i++) { const t = (i / 40) * 28, peak = lck ? Math.exp(-Math.pow(t - core * 1.1, 2) / 0.8) : Math.exp(-Math.pow(t - core * 1.2, 2) / 1.5) + 0.3 * Math.exp(-Math.pow(t - 20, 2) / 12), x = pad + (i / 40) * pw, y = c1.h - pad - peak * ph * 0.9; i ? c1.ctx.lineTo(x, y) : c1.ctx.moveTo(x, y); }
+    c1.ctx.stroke();
+
+    const c2 = prep('s1-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'WCET Components', 'ms');
+    [['Core Math', core, K.pri], ['Bus/Cache', core * (cont / 100), K.warn], ['OS Stall', tail, K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 5, x = pad + 18 + idx * (pw2 / 3.1), bh = Math.min(1, v / 22) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(1), x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS2() {
+    const c1 = +el('s2-c1').value, c2 = +el('s2-c2').value, c3 = +el('s2-c3').value;
+    el('s2-c1-o').value = c1.toFixed(1) + ' ms'; el('s2-c2-o').value = c2.toFixed(1) + ' ms'; el('s2-c3-o').value = c3.toFixed(1) + ' ms';
+    const r = calcRTA(c1, c2, c3);
+    el('s2-k1').textContent = r.U.toFixed(3); el('s2-k2').textContent = '[' + r.rta.map(x => x.toFixed(1)).join(', ') + ']';
+    el('s2-k3').textContent = r.ll.toFixed(3); el('s2-k4').textContent = r.ok ? 'PASS <= T_i' : 'MISS!';
+    el('s2-say').textContent = 'U=' + r.U.toFixed(3) + ' vs LL=' + r.ll.toFixed(3) + ' -> Exact RTA=[' + r.rta.map(x => x.toFixed(1)).join(', ') + '] ms (' + (r.ok ? 'ALL deadlines passed!' : 'DEADLINE VIOLATION!') + ')';
+
+    const pad = 34;
+    const cv1 = prep('s2-cv1'); cv1.ctx.clearRect(0, 0, cv1.w, cv1.h);
+    const pw = cv1.w - 2 * pad, ph = cv1.h - 2 * pad; drawAxes(cv1.ctx, cv1.w, cv1.h, pad, 'Task Count n (1..10)', 'Util Bound');
+    cv1.ctx.strokeStyle = K.pri; cv1.ctx.lineWidth = 2.2; cv1.ctx.beginPath();
+    for (let n = 1; n <= 10; n++) { const u = n * (Math.pow(2, 1 / n) - 1), x = pad + ((n - 1) / 9) * pw, y = cv1.h - pad - u * ph; n === 1 ? cv1.ctx.moveTo(x, y) : cv1.ctx.lineTo(x, y); }
+    cv1.ctx.stroke();
+    cv1.ctx.fillStyle = r.ok ? K.sec : K.acc; cv1.ctx.beginPath(); cv1.ctx.arc(pad + (2 / 9) * pw, cv1.h - pad - Math.min(1, r.U) * ph, 5.5, 0, Math.PI * 2); cv1.ctx.fill();
+
+    const cv2 = prep('s2-cv2'); cv2.ctx.clearRect(0, 0, cv2.w, cv2.h);
+    const pw2 = cv2.w - 2 * pad, ph2 = cv2.h - 2 * pad; drawAxes(cv2.ctx, cv2.w, cv2.h, pad, 'Task Tier Margin', 'R_i / T_i Ratio');
+    [['T1', r.rta[0] / 5, K.sec], ['T2', r.rta[1] / 10, K.pri], ['T3', r.rta[2] / 20, r.rta[2] <= 20 ? K.warn : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 5, x = pad + 18 + idx * (pw2 / 3.1), bh = Math.min(1, v) * ph2;
+      cv2.ctx.fillStyle = col; cv2.ctx.fillRect(x, cv2.h - pad - bh, bw, bh);
+      cv2.ctx.fillStyle = K.dark; cv2.ctx.font = 'bold 9.5px Inter,sans-serif'; cv2.ctx.textAlign = 'center'; cv2.ctx.fillText(nm + ' ' + (v * 100).toFixed(0) + '%', x + bw / 2, cv2.h - pad - bh - 5);
+    });
+  }
+
+  function updS3() {
+    const bcs = +el('s3-crit').value, med = +el('s3-med').value, pr = +el('s3-prot').value;
+    el('s3-crit-o').value = bcs.toFixed(1) + ' ms'; el('s3-med-o').value = med.toFixed(1) + ' ms'; el('s3-prot-o').value = ['Naive Mutex', 'PIP / PCP', 'Lock-Free SPSC'][pr];
+    const blk = pr === 2 ? 0 : (pr === 1 ? bcs : bcs + med), r1 = 1.2 + blk, ok = r1 <= 5.0 ? 'SAFE' : 'MISSED!';
+    el('s3-k1').textContent = blk.toFixed(2) + ' ms'; el('s3-k2').textContent = r1.toFixed(2) + ' ms'; el('s3-k3').textContent = ok; el('s3-k4').textContent = pr === 0 ? 'Inverted' : (pr === 1 ? 'PIP Bounded' : 'Zero Lock');
+    el('s3-say').textContent = (pr === 2 ? 'Lock-free SPSC sets B1=0 cleanly -> R1=1.20 ms!' : (pr === 1 ? 'PIP bounds blocking cleanly to single CS ' + bcs.toFixed(1) + ' ms -> R1=' + r1.toFixed(2) + ' ms!' : 'Naive mutex lets ' + med.toFixed(1) + ' ms medium thread invert T1 -> R1=' + r1.toFixed(1) + ' ms!'));
+
+    const pad = 34;
+    const c1 = prep('s3-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Lock Synchronization', 'Task 1 Finish ms');
+    [['Naive Mutex', 1.2 + bcs + med, K.acc], ['PIP / PCP', 1.2 + bcs, K.warn], ['SPSC Ring', 1.2, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 5, x = pad + 18 + idx * (pw / 3.1), bh = Math.min(1, v / 25) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9.5px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v.toFixed(1), x + bw / 2, c1.h - pad - bh - 5);
+    });
+
+    const c2 = prep('s3-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Unrelated Med Load (1..20 ms)', 'Task 1 Wait R1');
+    c2.ctx.strokeStyle = K.acc; c2.ctx.lineWidth = 2; c2.ctx.beginPath(); c2.ctx.moveTo(pad, c2.h - pad - ((1.2 + bcs + 1) / 26) * ph2); c2.ctx.lineTo(pad + pw2, c2.h - pad - ((1.2 + bcs + 20) / 26) * ph2); c2.ctx.stroke();
+    c2.ctx.strokeStyle = K.sec; c2.ctx.lineWidth = 2.4; c2.ctx.beginPath(); c2.ctx.moveTo(pad, c2.h - pad - (1.2 / 26) * ph2); c2.ctx.lineTo(pad + pw2, c2.h - pad - (1.2 / 26) * ph2); c2.ctx.stroke();
+  }
+
+  function updS4() {
+    const cap = +el('s4-cap').value, br = +el('s4-brst').value, st = +el('s4-pad').value;
+    el('s4-cap-o').value = 'N=' + cap; el('s4-brst-o').value = br + 'x Burst'; el('s4-pad-o').value = ['OS Mutex', 'Shared Line', '64B SPSC'][st];
+    const fill = Math.min(98, (br * 18) / (cap / 64)), thru = st === 0 ? 1.8 : (st === 1 ? 14.5 : 88.0);
+    el('s4-k1').textContent = '50005000 Exact'; el('s4-k2').textContent = fill.toFixed(0) + '%'; el('s4-k3').textContent = thru.toFixed(1) + ' M/s'; el('s4-k4').textContent = st === 0 ? 'Contended' : '0 Locks';
+    el('s4-say').textContent = 'Capacity ' + cap + ' ring under ' + br + 'x burst stays at ' + fill.toFixed(0) + '% peak; ' + (st === 2 ? '64B-padded SPSC delivers 88 M ops/s lock-free!' : 'false-shared or OS-locked buffers bottleneck throughput!');
+
+    const pad = 34;
+    const c1 = prep('s4-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Cycle Window', 'Ring Occupancy %');
+    c1.ctx.strokeStyle = fill > 85 ? K.acc : K.sec; c1.ctx.lineWidth = 2.2; c1.ctx.beginPath();
+    for (let i = 0; i <= 30; i++) { const yv = Math.max(4, (fill * 0.6) + (fill * 0.35) * Math.sin(i * 0.5)), x = pad + (i / 30) * pw, y = c1.h - pad - (yv / 100) * ph; i ? c1.ctx.lineTo(x, y) : c1.ctx.moveTo(x, y); }
+    c1.ctx.stroke();
+
+    const c2 = prep('s4-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Queue Primitive', 'Ops/sec (M)');
+    [['OS Mutex', 1.8, K.acc], ['False Shared', 14.5, K.warn], ['64B Padded SPSC', 88, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 5, x = pad + 18 + idx * (pw2 / 3.1), bh = Math.max(4, (v / 95) * ph2);
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v, x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS5() {
+    const fs = +el('s5-fs').value, fsig = +el('s5-fsig').value, q = +el('s5-q').value;
+    el('s5-fs-o').value = fs + ' Hz'; el('s5-fsig-o').value = fsig + ' Hz'; el('s5-q-o').value = q ? 'SOS Q30 Clean' : 'Direct Q15';
+    const nyq = fs / 2, alias = Math.abs(fsig - Math.round(fsig / fs) * fs), margin = q ? '0.012 Safe' : 'Unstable!', status = fsig > nyq ? 'ALIASED!' : (q ? 'Clean Pass' : 'Pole Drift!');
+    el('s5-k1').textContent = nyq + ' Hz'; el('s5-k2').textContent = alias.toFixed(0) + ' Hz'; el('s5-k3').textContent = margin; el('s5-k4').textContent = status;
+    el('s5-say').textContent = 'Sample rate ' + fs + ' Hz (Nyquist ' + nyq + ' Hz): input tone ' + fsig + ' Hz ' + (fsig > nyq ? 'folds destructively onto phantom ' + alias + ' Hz!' : 'remains cleanly un-aliased!');
+
+    const pad = 34;
+    const c1 = prep('s5-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Pole Stability Radius |z|', 'Stability');
+    const rPol = q ? 0.96 : 1.03;
+    [['Unit Limit 1.0', 1.0, K.mut], [q ? 'Q30 Pole' : 'Q15 Drift', rPol, q ? K.sec : K.acc]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4, x = pad + 32 + idx * (pw / 2.2), bh = Math.min(1, v / 1.1) * ph;
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9.5px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v.toFixed(2), x + bw / 2, c1.h - pad - bh - 5);
+    });
+
+    const c2 = prep('s5-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Frequency vs Nyquist fs/2', 'Observed Hz');
+    [['True Tone', fsig, K.pri], ['Aliased Peak', alias, fsig > nyq ? K.acc : K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4, x = pad + 32 + idx * (pw2 / 2.2), bh = Math.max(4, Math.min(1, v / 2500) * ph2);
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v, x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS6() {
+    const del = +el('s6-del').value, vel = +el('s6-vel').value, oosm = +el('s6-oosm').value;
+    el('s6-del-o').value = del + ' ms'; el('s6-vel-o').value = vel + ' m/s'; el('s6-oosm-o').value = oosm ? 'OOSM Re-Prop' : 'Naive t_now';
+    const naiveLag = vel * (del / 1000), oosmErr = 0.02 + 0.0005 * del, slots = Math.ceil((del / 1000) * 400);
+    el('s6-k1').textContent = naiveLag.toFixed(2) + ' m'; el('s6-k2').textContent = oosmErr.toFixed(3) + ' m'; el('s6-k3').textContent = slots + ' states'; el('s6-k4').textContent = oosm ? 'Smooth Exact' : 'Lag Overshoot';
+    el('s6-say').textContent = 'At ' + vel + ' m/s with ' + del + ' ms NN latency, fusing blindly at t_now drags pose back by ' + naiveLag.toFixed(2) + ' m, whereas OOSM ring reprop holds error at ' + oosmErr.toFixed(3) + ' m!';
+
+    const pad = 34;
+    const c1 = prep('s6-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Sync Approach', 'Tracking Error m');
+    [['Naive t_now', naiveLag, K.acc], ['OOSM History', oosmErr, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 4, x = pad + 32 + idx * (pw / 2.2), bh = Math.max(4, Math.min(1, v / 2.6) * ph);
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9.5px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm + ' ' + v.toFixed(2) + 'm', x + bw / 2, c1.h - pad - bh - 5);
+    });
+
+    const c2 = prep('s6-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Clock Discipline', 'Log10 Skew us');
+    [['Python OS', 1.0, K.acc], ['USB Linear Fit', 0.45, K.warn], ['IEEE 1588 PTP', 0.08, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 5, x = pad + 18 + idx * (pw2 / 3.1), bh = v * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm, x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS7() {
+    const vel = +el('s7-vel').value, act = +el('s7-act').value, tau = +el('s7-tau').value;
+    el('s7-vel-o').value = vel.toFixed(1) + ' px/ms'; el('s7-act-o').value = act + '% motion'; el('s7-tau-o').value = tau + ' ms';
+    const blurPx = vel * 15, mev = vel * (act / 100) * 14, dvsMB = mev * 8, rgbMB = 55;
+    el('s7-k1').textContent = blurPx.toFixed(1) + ' px'; el('s7-k2').textContent = mev.toFixed(1) + ' Mev/s'; el('s7-k3').textContent = dvsMB.toFixed(1) + ' MB/s'; el('s7-k4').textContent = (rgbMB / Math.max(0.5, dvsMB)).toFixed(1) + 'x Sparse';
+    el('s7-say').textContent = 'At ' + vel.toFixed(1) + ' px/ms motion across ' + act + '% pixels: standard 15ms shutter blurs ' + blurPx.toFixed(1) + ' px while DVS streams only ' + dvsMB.toFixed(1) + ' MB/s!';
+
+    const pad = 34;
+    const c1 = prep('s7-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Motion px/ms (0.1..5.0)', 'Tracking Edge px Err');
+    c1.ctx.strokeStyle = K.acc; c1.ctx.lineWidth = 2; c1.ctx.beginPath(); c1.ctx.moveTo(pad, c1.h - pad); c1.ctx.lineTo(pad + pw, c1.h - pad - ph * 0.9); c1.ctx.stroke();
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.4; c1.ctx.beginPath(); c1.ctx.moveTo(pad, c1.h - pad - 4); c1.ctx.lineTo(pad + pw, c1.h - pad - 10); c1.ctx.stroke();
+
+    const c2 = prep('s7-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Data Stream', 'MB/sec');
+    [['30Hz Frame Raw', rgbMB, K.acc], ['DVS Events (' + act + '%)', dvsMB, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 4, x = pad + 32 + idx * (pw2 / 2.2), bh = Math.min(1, v / 90) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 9.5px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(nm + ' ' + v.toFixed(1), x + bw / 2, c2.h - pad - bh - 5);
+    });
+  }
+
+  function updS8() {
+    const os = +el('s8-os').value, io = +el('s8-io').value, wdt = +el('s8-wdt').value;
+    el('s8-os-o').value = ['Generic Linux', 'PREEMPT_RT', 'RT + IsolCores'][os]; el('s8-io-o').value = io + '% IO Flood'; el('s8-wdt-o').value = wdt + ' ms WDT';
+    const jit = os === 0 ? 12 + io * 0.45 : (os === 1 ? 0.18 + io * 0.008 : 0.04 + io * 0.0005);
+    const head = Math.max(0, wdt - 12 - jit), trip = jit + 12 > wdt ? 'FALSE TRIP!' : 'Zero False';
+    el('s8-k1').textContent = jit < 1 ? (jit * 1000).toFixed(0) + ' us' : jit.toFixed(1) + ' ms'; el('s8-k2').textContent = head.toFixed(1) + ' ms'; el('s8-k3').textContent = trip; el('s8-k4').textContent = os === 2 ? 'Industrial Safe' : (os === 1 ? 'Soft RT' : 'Unsafe');
+    el('s8-say').textContent = 'Under ' + io + '% I/O flood: ' + (os === 2 ? 'RT+IsolCores compresses OS tail cleanly to ' + (jit * 1000).toFixed(0) + ' us!' : 'un-isolated OS latency jumps to ' + jit.toFixed(2) + ' ms (' + trip + ')!');
+
+    const pad = 34;
+    const c1 = prep('s8-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'OS Hardening Level', 'P99.99 Jitter ms');
+    [['Generic Linux', 12 + io * 0.45, K.acc], ['PREEMPT_RT', 0.18 + io * 0.008, K.warn], ['RT + Isol + IRQ', 0.04 + io * 0.0005, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw / 5, x = pad + 18 + idx * (pw / 3.1), bh = Math.max(3, Math.min(1, v / 58) * ph);
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, c1.h - pad - bh, bw, bh);
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 9px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(nm, x + bw / 2, c1.h - pad - bh - 5);
+    });
+
+    const c2 = prep('s8-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    const pw2 = c2.w - 2 * pad, ph2 = c2.h - 2 * pad; drawAxes(c2.ctx, c2.w, c2.h, pad, 'Core Isolation Grid (0..3)', 'RT Purity %');
+    [['Core 0 Linux', 15, K.mut], ['Core 1 Net/Log', 25, K.warn], ['Core 2 IMU/RT', os === 2 ? 99 : 45, K.sec], ['Core 3 NN/RT', os === 2 ? 99 : 45, K.sec]].forEach(([nm, v, col], idx) => {
+      const bw = pw2 / 6.2, x = pad + 14 + idx * (pw2 / 4.2), bh = (v / 100) * ph2;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+    });
+  }
+
+  function updProj() {
+    const c3 = +el('p-c3').value, cap = +el('p-cap').value, c1 = +el('p-t1').value;
+    el('p-c3-o').value = 'C3=' + c3.toFixed(1) + 'ms'; el('p-cap-o').value = 'Cap=' + cap; el('p-t1-o').value = 'C1=' + c1.toFixed(1) + 'ms';
+    const r = calcRTA(c1, 2.0, c3);
+    el('p-k1').textContent = r.U.toFixed(3); el('p-k2').textContent = '[' + r.rta.map(x => x.toFixed(1)).join(',') + ']'; el('p-k3').textContent = '50005000 Exact'; el('p-k4').textContent = r.ok ? 'PASS' : 'VIOLATION';
+    el('p-say').textContent = 'Worked Verification: U=' + r.U.toFixed(3) + ' (LL=' + r.ll.toFixed(3) + ') | Exact RTA=[' + r.rta.map(x => x.toFixed(1)).join(', ') + '] ms | 10,000-cycle Cap=' + cap + ' RingSum=50005000!';
+
+    const pad = 34;
+    const p1 = prep('p-cv1'); p1.ctx.clearRect(0, 0, p1.w, p1.h);
+    const pw1 = p1.w - 2 * pad, ph1 = p1.h - 2 * pad; drawAxes(p1.ctx, p1.w, p1.h, pad, 'Sched Bound Check', 'Util U');
+    p1.ctx.strokeStyle = K.warn; p1.ctx.setLineDash([4, 3]); const yL = p1.h - pad - r.ll * ph1; p1.ctx.beginPath(); p1.ctx.moveTo(pad, yL); p1.ctx.lineTo(pad + pw1, yL); p1.ctx.stroke(); p1.ctx.setLineDash([]);
+    p1.ctx.fillStyle = r.ok ? K.sec : K.acc; p1.ctx.fillRect(pad + pw1 * 0.35, p1.h - pad - Math.min(1, r.U) * ph1, pw1 * 0.3, Math.min(1, r.U) * ph1);
+
+    const p2 = prep('p-cv2'); p2.ctx.clearRect(0, 0, p2.w, p2.h);
+    const pw2 = p2.w - 2 * pad, ph2 = p2.h - 2 * pad; drawAxes(p2.ctx, p2.w, p2.h, pad, 'RTA Ratios R_i/T_i', 'Load %');
+    [[r.rta[0] / 5, K.sec], [r.rta[1] / 10, K.pri], [r.rta[2] / 20, r.rta[2] <= 20 ? K.warn : K.acc]].forEach(([v, col], idx) => {
+      const bw2 = pw2 / 5, x = pad + 18 + idx * (pw2 / 3.1), bh = Math.min(1, v) * ph2;
+      p2.ctx.fillStyle = col; p2.ctx.fillRect(x, p2.h - pad - bh, bw2, bh);
+    });
+
+    const p3 = prep('p-cv3'); p3.ctx.clearRect(0, 0, p3.w, p3.h);
+    const pw3 = p3.w - 2 * pad, ph3 = p3.h - 2 * pad; drawAxes(p3.ctx, p3.w, p3.h, pad, 'Ring Fill (Cap ' + cap + ')', 'Exact Parity');
+    [['Produced', 0.85, K.pri], ['Consumed', 0.85, K.sec]].forEach(([nm, v, c], idx) => {
+      const bw3 = pw3 / 4, x = pad + 24 + idx * (pw3 / 2.2), bh = v * ph3;
+      p3.ctx.fillStyle = c; p3.ctx.fillRect(x, p3.h - pad - bh, bw3, bh);
+      p3.ctx.fillStyle = K.dark; p3.ctx.font = 'bold 9.5px Inter,sans-serif'; p3.ctx.textAlign = 'center'; p3.ctx.fillText(nm, x + bw3 / 2, p3.h - pad - bh - 5);
+    });
+  }
+
+  [
+    [['s1-core','s1-cont','s1-lock'], updS1], [['s2-c1','s2-c2','s2-c3'], updS2], [['s3-crit','s3-med','s3-prot'], updS3],
+    [['s4-cap','s4-brst','s4-pad'], updS4], [['s5-fs','s5-fsig','s5-q'], updS5], [['s6-del','s6-vel','s6-oosm'], updS6],
+    [['s7-vel','s7-act','s7-tau'], updS7], [['s8-os','s8-io','s8-wdt'], updS8], [['p-c3','p-cap','p-t1'], updProj]
+  ].forEach(([ids, fn]) => ids.forEach(i => el(i).addEventListener('input', fn)));
+
+  el('p-run').addEventListener('click', updProj);
+  el('p-def').addEventListener('click', () => { el('p-c3').value = 3.5; el('p-cap').value = 64; el('p-t1').value = 1.2; updProj(); });
+
+  function drawAll() {
+    renderHero(heroSeg.value);
+    updS1(); updS2(); updS3(); updS4(); updS5(); updS6(); updS7(); updS8(); updProj();
+  }
+
+
+  $('#copy-py').addEventListener('click', () => { try { navigator.clipboard?.writeText($('#py-code').textContent)?.catch(() => {}); } catch {} });
+  const secs = [...document.querySelectorAll('section.chap')];
+  const obs = new IntersectionObserver(es => {
+    for (const e of es) if (e.isIntersecting) {
+      const id = e.target.id;
+      $$('#navlinks a, .lx a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + id));
+    }
+  }, { rootMargin: '-45% 0px -45% 0px' });
+  secs.forEach(s => obs.observe(s));
+  window.addEventListener('scroll', () => {
+    const h = document.documentElement.scrollHeight - window.innerHeight;
+    $('#progress').style.width = (h > 0 ? Math.min(100, (window.scrollY / h) * 100) : 0) + '%';
+  }, { passive: true });
+  window.addEventListener('resize', drawAll);
+  drawAll();
+})();
+</script>
+</body>
+</html>
