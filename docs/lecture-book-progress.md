@@ -438,8 +438,8 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 | 26.2 | Active Learning and Weak Supervision | active-learning-weak-supervision | done | `139KB, 8517w, 20cv, 24eq, 9how` | OK | desktop+mobile clean | indexed (branch) |
 | 26.3 | Imbalanced Learning, Long-Tail Distributions and Rare Events | imbalanced-long-tail-learning | done | `139KB, 8561w, 20cv, 24eq, 9how` | OK | desktop+mobile clean | indexed (branch) |
 | 26.4 | Semi-Supervised and Positive-Unlabelled Learning | semi-supervised-pu-learning | done | `142KB, 8621w, 20cv, 24eq, 9how` | OK | desktop+mobile clean | indexed (branch) |
-| 26.5 | Continual and Lifelong Learning | continual-lifelong-learning | pending | pending | pending | pending | planned |
-| 26.6 | Meta-Learning and Few-Shot Adaptation | meta-learning-few-shot | pending | pending | pending | pending | planned |
-| 26.7 | Domain Generalisation, Distribution Shift and Test-Time Adaptation | domain-generalisation-tta | pending | pending | pending | pending | planned |
-| 26.8 | AutoML, Hyperparameter Optimisation and Neural Architecture Search | automl-hpo-nas | pending | pending | pending | pending | planned |
+| 26.5 | Continual and Lifelong Learning | continual-lifelong-learning | done | `142KB, 8812w, 20cv, 24eq, 9how` | OK | desktop+mobile clean | indexed (branch) |
+| 26.6 | Meta-Learning and Few-Shot Adaptation | meta-learning-few-shot | done | `144KB, 8893w, 20cv, 24eq, 9how` | OK | desktop+mobile clean | indexed (branch) |
+| 26.7 | Domain Generalisation, Distribution Shift and Test-Time Adaptation | domain-generalisation-tta | done | `146KB, 8915w, 20cv, 24eq, 9how` | OK | desktop+mobile clean | indexed (branch) |
+| 26.8 | AutoML, Hyperparameter Optimisation and Neural Architecture Search | automl-hpo-nas | done | `148KB, 9132w, 20cv, 24eq, 9how` | OK | desktop+mobile clean | indexed (branch) |
 
