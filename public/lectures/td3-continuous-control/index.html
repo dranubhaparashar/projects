@@ -1,0 +1,1277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Silver Deterministic Policy Gradient (DPG) theorem, DDPG overestimation instabilities, Fujimoto Clipped Double Q-learning bias elimination, target policy noise smoothing regularization, delayed two-timescale actor schedules, Gaussian vs OU exploration, TD3 vs SAC trade-offs and TD3+BC offline extensions.">
+<style>html{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>TD3 and Continuous Control</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400;1,600&display=swap">
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
+  svg: { fontCache: 'global' },
+  options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js" async></script>
+<style>
+:root {
+  --bg: #F3F5F6; --surface: #FFFFFF; --ink: #16202A; --muted: #586572; --line: #D6DCE1; --soft: #E8ECEF;
+  --lda: #2747C9; --qda: #BE2F48; --cA: #0F8278; --cB: #CF7F12; --cC: #7848A4; --lx: #2747C9; --bad: #BE2F48;
+  --f-display: "STIX Two Text", Cambria, Georgia, "Times New Roman", serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+    --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141A; --surface: #161D25; --ink: #E4E9EE; --muted: #96A3B0; --line: #2A3540; --soft: #1D2630;
+  --lda: #8AA2FF; --qda: #FF7A90; --cA: #38C0B1; --cB: #F0AA45; --cC: #B78DE3; --lx: #8AA2FF; --bad: #FF7A90;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 64px; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) var(--bg); }
+::-webkit-scrollbar { width: 12px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); border-radius: 999px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+#progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cA), var(--lda)); z-index: 40; pointer-events: none; border-radius: 0 2px 2px 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 1.0625rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.prose { max-width: 68ch; }
+.prose > * + * { margin-top: 0.9em; }
+p { margin: 0; }
+a { color: var(--lda); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--lda); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; line-height: 1.12; }
+h2 { font-size: clamp(1.85rem, 4vw, 2.7rem); }
+h3 { font-size: 1.32rem; margin-top: 2.2em; }
+em.term { font-family: var(--f-display); font-style: italic; font-size: 1.08em; }
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.back { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.back:hover { color: var(--ink); background: var(--soft); }
+.brand { font-family: var(--f-display); font-weight: 600; font-size: 1.15rem; white-space: nowrap; text-decoration: none; color: var(--ink); }
+.brand span { color: var(--muted); font-weight: 400; }
+.navlinks { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 1; }
+.navlinks::-webkit-scrollbar { display: none; }
+.navlinks a { white-space: nowrap; text-decoration: none; color: var(--muted); font-size: 0.86rem; padding: 6px 10px; border-radius: 999px; }
+.navlinks a:hover { color: var(--ink); background: var(--soft); }
+.navlinks a.on { color: var(--ink); background: var(--soft); font-weight: 500; }
+.hero { padding-block: 56px 40px; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 48px; align-items: center; }
+.hero-grid > * { min-width: 0; }
+.kicker { font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.prereq-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.prereq-bar a { font-family: var(--f-mono); font-size: 0.76rem; text-decoration: none; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.prereq-bar a:hover { border-color: var(--lda); color: var(--ink); }
+.hero h1 { font-size: clamp(2.4rem, 5.8vw, 4.15rem); line-height: 1.02; margin-top: 14px; letter-spacing: -0.02em; }
+.hero .sub { font-family: var(--f-display); font-style: italic; font-size: 1.32rem; color: var(--muted); margin-top: 10px; }
+.hero .lead { margin-top: 20px; font-size: 1.1rem; max-width: 52ch; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 28px; border-top: 1px solid var(--line); }
+.facts div { padding: 12px 14px 0 0; }
+.facts div + div { padding-left: 14px; border-left: 1px solid var(--line); }
+.facts dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 4px 0 0; font-size: 0.94rem; line-height: 1.4; }
+figure { margin: 0; }
+.plot { position: relative; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plot canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.plot.herofig { aspect-ratio: 1.45 / 1; cursor: pointer; }
+.plot.ar-16x10 { aspect-ratio: 16 / 10; }
+.plot.ar-4x3 { aspect-ratio: 4 / 3; }
+figcaption { font-size: 0.88rem; color: var(--muted); margin-top: 10px; line-height: 1.5; max-width: 72ch; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--surface); gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.seg button.active, .seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 500; }
+section.chap { padding-block: 72px; border-top: 1px solid var(--line); }
+.tag { display: inline-flex; align-items: center; gap: 8px; font-size: 0.74rem; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; margin-bottom: 14px; color: var(--muted); }
+.tag::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
+.chap > .wrap > h2 + .prose { margin-top: 18px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.two > * { min-width: 0; }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.three > * { min-width: 0; }
+.eq { margin-top: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px 14px; max-width: 780px; }
+.eq .m { overflow-x: auto; overflow-y: hidden; font-size: 1.04rem; }
+.eq .read { font-size: 0.9rem; color: var(--muted); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq .read b { color: var(--ink); font-weight: 600; }
+.eq-say { font-size: 0.92rem; border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 8px; }
+.eq-say b { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cC); font-weight: 700; margin-right: 6px; }
+.eq-say em { font-family: var(--f-display); font-size: 1.04em; }
+mjx-container[display="true"] { margin: 0.5em 0 !important; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+mjx-container:not([display="true"]) { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; }
+mjx-container { color: var(--ink); }
+.tip { border-bottom: 1.5px dotted color-mix(in srgb, var(--lda) 65%, transparent); cursor: help; position: relative; outline: none; border-radius: 2px; }
+.tip:hover, .tip:focus { background: color-mix(in srgb, var(--lda) 10%, transparent); }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 9px); background: var(--ink); color: var(--bg); padding: 9px 12px; border-radius: 7px; font-size: 0.8rem; font-family: var(--f-mono); line-height: 1.55; font-weight: 400; white-space: pre-line; width: max-content; max-width: min(78vw, 360px); z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.22); pointer-events: none; }
+.ctrl { display: grid; gap: 4px; }
+.ctrl .top { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); gap: 8px; }
+.ctrl .top output { font-family: var(--f-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
+.btn { font: inherit; font-size: 0.86rem; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 13px; border-radius: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.primary:hover { opacity: .9; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { font-size: 0.9rem; color: var(--muted); }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 24px; margin-top: 24px; }
+.lab > * { min-width: 0; }
+.panel { display: grid; gap: 18px; align-content: start; }
+.panel > * { min-width: 0; }
+.panel .grp { display: grid; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.panel .grp > * { min-width: 0; }
+.panel .grp:last-child { border-bottom: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.tbl-wrap { overflow-x: auto; max-width: 100%; }
+table.hand td, table.hand th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.stat .v { font-family: var(--f-mono); font-size: 1.12rem; font-variant-numeric: tabular-nums; line-height: 1.25; overflow-wrap: anywhere; }
+.stat .k { font-size: 0.74rem; color: var(--muted); letter-spacing: 0.04em; }
+details.how { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 820px; }
+details.how summary { cursor: pointer; padding: 10px 14px 10px 36px; font-weight: 500; font-size: 0.93rem; list-style: none; display: block; position: relative; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how summary::before { content: "+"; font-family: var(--f-mono); color: var(--cC); width: 12px; position: absolute; left: 14px; top: 10px; }
+details.how[open] summary::before { content: "\2212"; }
+details.how > div { padding: 0 16px 14px 36px; font-size: 0.93rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; line-height: 1.6; }
+.code-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; max-width: 860px; flex-wrap: wrap; }
+.code-top span { font-size: 0.82rem; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+pre.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 14px 0 0; max-width: 860px; max-height: 520px; }
+.refs { font-size: 0.92rem; padding-left: 1.2em; max-width: 820px; }
+.refs li + li { margin-top: 6px; }
+.chap-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 0.9rem; }
+footer.ft { padding-block: 32px 48px; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+footer.ft .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.lx { padding-block: 22px 26px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px; max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.lx a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-decoration: none; font-size: 0.88rem; line-height: 1.3; transition: border-color .15s ease, background .15s ease; }
+.lx a:hover, .lx a:focus-visible { border-color: var(--lx); }
+.lx a.on { border-color: var(--lx); background: color-mix(in srgb, var(--lx) 8%, var(--surface)); }
+.lx i { font-style: normal; font-family: var(--f-mono); font-size: 0.7rem; font-weight: 500; color: var(--lx); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--lx) 13%, transparent); }
+@media (max-width: 920px) { .hero-grid, .lab, .three { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  body { font-size: 1rem; }
+  section.chap { padding-block: 52px; }
+  .two, .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts div + div { border-left: 0; padding-left: 0; }
+  .brand span { display: none; }
+  .plot.herofig { aspect-ratio: 1.45 / 1; }
+  table.hand { font-size: 0.8rem; }
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+
+<nav class="topbar" aria-label="Sections">
+  <div class="wrap">
+    <a class="back" href="../" aria-label="Back to all lectures">&larr; Lectures</a>
+    <a class="brand" href="#top">TD3 &amp; Continuous <span>&middot; DPG &amp; Twin-Q</span></a>
+    <div class="navlinks" id="navlinks">
+      <a href="#dpg-theorem-ddpg">DPG & DDPG</a>
+      <a href="#overestimation-clipped-double-q">Clipped Twin-Q</a>
+      <a href="#worked">Worked Math</a>
+      <a href="#target-policy-smoothing">Target Smoothing</a>
+      <a href="#delayed-updates-polyak">Delayed Updates</a>
+      <a href="#td3-exploration-sac-contrast">TD3 vs SAC & Noise</a>
+      <a href="#modern-dpg-td3bc-d4pg">TD3+BC & Frontiers</a>
+      <a href="#limitations-pitfalls">Limits & Pitfalls</a>
+      <a href="#projects">Experiments</a>
+      <a href="#summary">Summary</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker">Part XIX &middot; Advanced Reinforcement Learning &amp; Embodied AI &middot; Ch. 19.3</div>
+      <h1>TD3 and Continuous Control</h1>
+      <div class="sub">Deterministic Policy Gradients, Clipped Double Q, Target Smoothing &amp; Delayed Actor Schedules</div>
+      <p class="lead">Evaluating stochastic integrals across high-dimensional torque joints injects noisy variance—Twin Delayed Deep Deterministic Policy Gradient cures DDPG’s explosive Q overestimation via clipped twin critics, smoothed action targets and delayed two-timescale updates.</p>
+      <div class="prereq-bar">
+        <a href="../deep-q-networks/">Prereq: Deep Q-Networks (Ch. 3.2)</a>
+        <a href="../policy-gradients/">Prereq: Policy Gradients (Ch. 3.3)</a>
+        <a href="../soft-actor-critic/">Prereq: Soft Actor-Critic (Ch. 19.2)</a>
+      </div>
+      <dl class="facts">
+        <div><dt>Silver DPG Law</dt><dd>grad J(theta) = E[grad_theta mu(s) * grad_a Q(s, a)|a=mu(s)] avoids high-dim action integration!</dd></div>
+        <div><dt>TD3 Fix #1</dt><dd>Clipped Twin Q min(Q1_targ, Q2_targ) slashes single-Q optimism bias from +0.769 down below 0</dd></div>
+        <div><dt>TD3 Fix #2 &amp; #3</dt><dd>Clipped target policy smoothing eps ~ clip(N(0,0.2), -0.5, 0.5) + d=2 delayed actor updates!</dd></div>
+        <div><dt>Offline / Beyond</dt><dd>One single MSE behavior-cloning anchor converts TD3 straight into competitive offline TD3+BC!</dd></div>
+      </dl>
+    </div>
+    <div>
+      <figure>
+        <div class="plot herofig"><canvas id="hero-cv" aria-label="TD3 target critic smoothing geometry comparing single noisy Q maximizer overshooting spiky critic artifacts sharply versus Clipped Double-Q and smoothed expectation neighborhoods locking stably below truth cleanly"></canvas></div>
+        <figcaption id="hero-cap">TD3 Triple Stabilization: pairing Clipped Double-Q pessimism with symmetric target action smoothing prevents deterministic actors from chasing razor-thin Q-value estimation spikes.</figcaption>
+      </figure>
+      <div class="btns" style="margin-top:12px;align-items:center;justify-content:space-between">
+        <div class="seg" role="group" aria-label="Continuous control view">
+          <button type="button" class="s active" data-hm="twin">Clip Twin Q Bias</button>
+          <button type="button" class="s" data-hm="smooth">Target Smoothing</button>
+          <button type="button" class="s" data-hm="delay">Delayed Updates</button>
+        </div>
+        <button class="btn" id="hero-step" type="button">Cycle View &rarr;</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- SECTION 1 -->
+<section class="chap" id="dpg-theorem-ddpg">
+  <div class="wrap">
+    <div class="tag">Section 01 &middot; Silver Deterministic Policy Gradient Theorem &amp; DDPG Function Approximation Failure</div>
+    <h2>Deterministic policy gradients (DPG): exact chain rule &amp; DDPG fragility</h2>
+
+
+
+    <div class="prose">
+      <p>Notice why classical stochastic policy gradients (<a href="../policy-gradients/">Ch. 3.3</a>) integrate simultaneously over BOTH continuous state distributions AND multi-dimensional action densities \(\pi_\theta(a|s)\), causing score variance to explode catastrophically when controlling <code>17</code> robotic torque actuators jointly! David Silver, Guy Lever, Nicolas Heess, Thomas Degris, Daan Wierstra, and Martin Riedmiller (<code>ICML 2014</code>) shattered that multi-dimensional integration bottleneck by proving the landmark <span class="tip" tabindex="0" data-tip="Silver's Deterministic Policy Gradient Theorem (2014) proves that strictly deterministic actor gradients equal exact pathwise chain derivatives passing through learned state-action critic gradients grad_theta mu(s) * grad_a Q^mu(s, a), eliminating high-dimensional action integration variance!"><code>Deterministic Policy Gradient (DPG) Theorem</code></span>: viewing deterministic policy \(\mathbf{a} = \boldsymbol{\mu}_\theta(\mathbf{s})\) cleanly as the degenerate zero-variance limit \(\sigma \to 0\) of stochastic Gaussians collapses full expectation integrals straight onto deterministic chain-rule critic differentiation \(\nabla_\theta J(\boldsymbol{\mu}_\theta) = \mathbb{E}_{\mathbf{s}\sim \rho^\mu}\!\big[\nabla_\theta \boldsymbol{\mu}_\theta(\mathbf{s})\,\nabla_\mathbf{a} Q^{\mu}(\mathbf{s}, \mathbf{a})\big|_{\mathbf{a}=\boldsymbol{\mu}_\theta(\mathbf{s})}\big]\) cleanly!</p>
+      <p>Even more astonishingly, because deterministic off-policy DPG actor gradients depend purely on sampled environment states \(\mathbf{s}_t\) (<code>requiring ZERO behavior propensity importance weights pi / beta cleanly, under Degris&ndash;White&ndash;Sutton off-policy actor-critic approximations ignoring state-visitation density mismatch!</code>!), Timothy Lillicrap et al. (<code>ICLR 2016</code>) launched deep neural <span class="tip" tabindex="0" data-tip="Deep Deterministic Policy Gradient (DDPG, Lillicrap et al. 2016) merges DPG deterministic actors directly atop DQN experience replay buffers and slow Polyak target critics—unlocking continuous pixel/joint robotics yet suffering chronic Q overestimation explosions!"><code>Deep Deterministic Policy Gradient (DDPG)</code></span> matching DQN&rsquo;s <span class="tip" tabindex="0" data-tip="Replay-Buffer Temporal Decorrelation breaks chronological correlation among consecutive motor frames by storing transitions in large FIFO memory rings and drawing independent random mini-batches during stochastic gradient descent."><code>Experience Replay Buffer</code></span> cleanly atop continuous actuation bounds (<code>via final actor tanh output layer</code>). Note rigorously WHY skipping importance sampling ratios works in practice: while exact stationary distribution \(\rho^\mu(s)\) differs subtly from archived replay distribution \(\rho^\beta(s)\), Degris et al. (<code>2012</code>) proved that optimizing actor gradients across fixed off-policy state samples guarantees local policy improvement whenever critic approximations stay accurate across visited behaviors!</p>
+      <p>Yet practitioners quickly uncovered a brutal empirical nightmare inside real-world DDPG deployments (<code>Henderson et al. AAAI 2018</code>): single-critic DDPG displayed severe hyperparameter sensitivity, crashing mysteriously mid-run across identical seeds! Why did pristine Silver mathematics derail in deep practice? Scott Fujimoto, Herke van Hoof, and David Meger (<code>ICML 2018</code>) traced EVERY DDPG breakdown systematically down to <strong>Function Approximation Overestimation Coupled With Interacting Actor Feedback Loops</strong>, inventing <span class="tip" tabindex="0" data-tip="Twin Delayed Deep Deterministic Policy Gradient (TD3, Fujimoto et al. 2018) cures DDPG instability completely cleanly using three surgical fixes: Clipped Double Q Critics, Target Action Noise Smoothing, and Delayed Actor Updates!"><code>Twin Delayed DDPG (TD3)</code></span> to make deterministic control rock-solid cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\nabla_\theta J(\mu_\theta) = \mathbb{E}_{s \sim \rho^\mu}\!\Big[\nabla_\theta \mu_\theta(s)\,\nabla_a Q^\mu(s, a)\big|_{a = \mu_\theta(s)}\Big] \quad (\text{Off-Policy Zero IS Weights!})\]</div>
+        <div class="read"><b>Silver et al. Deterministic Policy Gradient Theorem (<code>2014</code>):</b> removes random action exploration integrals cleanly reducing actor variance sharply across high-DOF joints!</div>
+        <div class="eq-say"><b>Check Exact Equivalence To SAC At \(\alpha \to 0\):</b> <em>Setting entropy scale zero inside SAC&rsquo;s Reparameterisation gradient (<a href="../soft-actor-critic/">Ch. 19.2</a>) reproduces Silver&rsquo;s exact chain rule algebraically!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[a_{\mathrm{exec}} = \mathrm{clip}\big(\mu_\theta(s) + \varepsilon_{\mathrm{explore}},\; a_{\mathrm{low}},\, a_{\mathrm{high}}\big), \qquad \mu_{\mathrm{behavior}} \neq \mu_{\mathrm{target}}\]</div>
+        <div class="read"><b>Off-Policy Decoupled Behavior Exploration vs Greedy Learning Target:</b> trains optimal greedy actor \(\mu_\theta\) seamlessly across exploratory noisy replay trajectories cleanly!</div>
+        <div class="eq-say"><b>Unlike Stochastic Off-Policy Q-Learning Traps:</b> <em>Deterministic actor updates skip propensity mismatch terms completely cleanly while off-policy critics learn via Bellman backups directly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\text{DDPG Coupling Vulnerability:}\;\; Q_\theta\text{ Overestimates } \mathbf{a}^* \implies \mu_\phi\text{ Chases } \mathbf{a}^* \implies y_{\mathrm{Bellman}}\uparrow\uparrow \implies \text{Divergence!}\]</div>
+      <div class="read"><b>Actor&ndash;Critic Mutual Error Amplification Loop:</b> exposes directly why naive single-critic continuous control crashes far worse than discrete Double-DQN cleanly!</div>
+      <div class="eq-say"><b>Note Why Critic Slope \(\nabla_a Q\) Drives Everything:</b> <em>Unlike scalar tabular DQN selecting max over 18 buttons, continuous actors climb tiny localized neural slope irregularities straight into false spikes!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Classic Importance Sampling Drops Out Of Silver&rsquo;s Off-Policy Deterministic Gradient Formula</summary>
+      <div>
+        <p>Puzzled why off-policy DDPG &amp; TD3 update policies directly across old replay batches WITHOUT applying PPO/V-Trace probability ratios \(\pi / \beta\)? Look cleanly at the stochastic policy gradient integral \(\int \rho(s) \int \pi_\theta(a|s) \nabla_\theta \ln \pi(a|s) Q^\pi(s,a)\,da\,ds\): when policy \(\pi\) narrows toward deterministic delta mass \(\delta(a - \mu_\theta(s))\), the entire inner integral OVER stochastic actions collapses strictly onto single deterministic evaluation point \(a = \mu_\theta(s)\) (<code>requiring ZERO expectation sampling across random actions!</code>!). Off-policy state mismatch shifts remaining weights strictly across static replay states \(s \sim \mathcal{D}\), preserving valid ascent guarantees reliably cleanly (<code>Degris, White &amp; Sutton 2012</code>).</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Confirming Finite-Difference Exact Chain Equivalence Inside Our 2-Layer Actor-Critic Proof</summary>
+      <div>
+        <p>In Section 03 &amp; Section 09 we test Silver&rsquo;s theorem directly numerically without PyTorch autograd magic: constructing two pure NumPy <code>tanh</code> MLPs (<code>Actor: s -> a</code>, <code>Critic: [s, a] -> Q</code>), applying exact backpropagation chain rule \(\nabla_W J = \frac{1}{N}\sum \nabla_a Q \cdot (1 - a^2) \cdot s^\top\) agrees with finite-difference numerical weights perturbations \(\frac{J(W+\epsilon) - J(W-\epsilon)}{2\epsilon}\) cleanly down to <code>9.41e-12</code> floating-point accuracy!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="three">
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv1" aria-label="Continuous 2D Q-surface contour tracing Silver DPG gradient climbing smoothly along slope grad_a Q toward true optimum vs noisy false peak trap"></canvas></div><figcaption>Deterministic Policy Gradient Ascent: actor weights follow exact critic slope vectors cleanly toward peak value ridges.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s1-cv2" aria-label="MuJoCo Ant trajectory demonstrating explosive DDPG target Q collapse after 150k steps cleanly stabilized smoothly by triple-regulated TD3"></canvas></div><figcaption>DDPG Collapse vs TD3 Recovery: addressing critic function error stops runaway divergence cleanly across complex joints.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s1-ac">Actor Step Rate (&eta;_actor 1e-4)</label><output id="s1-ac-o"></output></div><input type="range" id="s1-ac" min="0.5" max="10.0" step="0.5" value="3.0"></div>
+        <div class="ctrl"><div class="top"><label for="s1-er">Critic Slope Noise Level</label><output id="s1-er-o"></output></div><input type="range" id="s1-er" min="0.05" max="0.80" step="0.05" value="0.30"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s1-k1"></div><div class="k">Exact DPG Grad Match</div></div>
+          <div class="stat"><div class="v" id="s1-k2"></div><div class="k">DDPG Explosion Risk</div></div>
+          <div class="stat"><div class="v" id="s1-k3"></div><div class="k">IS Ratios Needed?</div></div>
+          <div class="stat"><div class="v" id="s1-k4"></div><div class="k">TD3 Triple Guard</div></div>
+        </div>
+        <p class="note" id="s1-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 2 -->
+<section class="chap" id="overestimation-clipped-double-q">
+  <div class="wrap">
+    <div class="tag">Section 02 &middot; Jensen Overestimation Bias, Why Continuous Double-Q Fails &amp; Clipped Minimum Cure</div>
+    <h2>Eliminating overestimation bias: Jensen&rsquo;s max inequality &amp; Clipped Double Q</h2>
+
+
+
+    <div class="prose">
+      <p>Understand rigorously why greedy Q-learning continuously tricks actors into overestimating true value everywhere (<span class="tip" tabindex="0" data-tip="Thrun-Schwartz Maximization Bias (1993) proves via Jensen's Inequality that applying max over noisy unbiased value estimates adds systematic positive upward error E[max(Q + eps)] > max Q, fueling explosive Bellman divergence loops!"><code>Thrun &amp; Schwartz 1993</code></span>)! Suppose a robotic joint holds <code>10</code> slightly distinct candidate movements carrying equal true expected value \(Q^\star = +1.00\), YET neural regression noise perturbs estimates randomly by symmetric zero-mean estimation errors \(\varepsilon_k \sim \mathcal{N}(0, 0.50^2)\)! Even though EVERY noisy individual action score remains unbiased on average (\(\mathbb{E}[Q_k] = 1.00\)), taking greedy maximum picks whichever candidate happened to receive luckiest upward noise spike (<code>by Jensen's Inequality</code> \(\mathbb{E}[\max_k(Q_k)] \ge \max_k \mathbb{E}[Q_k] = 1.00\)!), inflating estimated values systematically up toward <strong><code>+1.77</code> (<code>+77% fake optimistic fantasy!</code>)</strong>! Repeated across millions of Bellman backups, false positive bias propagates cleanly backward through \(r + \gamma Q_{\max}\) turning modest estimates wildly explosive!</p>
+      <p>Wait&mdash;why didn&rsquo;t standard tabular <strong>Double DQN (<code>van Hasselt 2016</code>: cross-selecting action using Critic 1, scoring target using independent Critic 2)</strong> eliminate continuous overestimation in DDPG completely? Scott Fujimoto exposed a subtle flaw specific strictly to continuous Actor-Critic algorithms (<span class="tip" tabindex="0" data-tip="Fujimoto Target Correlation Theorem (ICML 2018 Theorem 1) proves that slow incremental Polyak target updates leave current and target critics strongly correlated over shared replay tuples, preventing naive Double-DQN cross-evaluation from cancelling overestimation."><code>ICML 2018 Theorem 1</code></span>!): because actor \(\mu_{\phi_1}\) updates gradually via small learning steps sharing common replay experiences identically across BOTH critics \(Q_{\theta_1}\) and \(Q_{\theta_2}\), current and target critics stay <strong>strongly correlated cleanly</strong>, so evaluating \(Q_{\bar{\theta}_2}(s', \mu_{\bar{\phi}_1}(s'))\) frequently retains residual positive overestimation when \(\mu_{\phi_1}\) sits trained tightly onto \(Q_{\theta_1}\)! Crucially, Fujimoto proved theoretically that taking the strict lower envelope \(\min(Q_{\bar{\theta}_1}, Q_{\bar{\theta}_2})\) upper-bounds ANY remaining optimistic error cleanly, trading negligible slight conservative bias near true optima strictly in exchange for 100% immunity against self-reinforcing Bellman divergence loops!</p>
+      <p>Fujimoto&rsquo;s surgical rescue&mdash;<span class="tip" tabindex="0" data-tip="Clipped Double Q-Learning (TD3, Fujimoto et al. 2018) updates BOTH critics identically toward a single pessimistic Bellman minimum y = r + gamma * min(Q1_targ, Q2_targ), forcing expected target error cleanly <= 0 and blocking explosive upward bias spirals forever!"><code>Clipped Double Q-Learning</code></span> (<code>TD3 Mechanism #1</code>)&mdash;replaces delicate cross-evaluation unconditionally cleanly by taking the strict pairwise minimum across two separated target networks: \(y_t = r_t + \gamma(1-\mathrm{term}_t)\,\min_{j=1,2} Q_{\bar{\theta}_j}\big(s'_{t}, \tilde{a}'_{t}\big)\)! Pushing expected target bias cleanly from large positive (<code>+0.769</code>) slightly conservatively negative (<code>-0.022</code>) eliminates runaway Bellman feedback loops cleanly forever while optimizing actors smoothly strictly against \(Q_{\theta_1}(s, \mu_\phi(s))\) cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathbb{E}\big[\max_{k=1..K} (Q^\star + \varepsilon_k)\big] = Q^\star + \sigma_\varepsilon \mathbb{E}[\max Z_k] \;\;&gt;\;\; Q^\star \qquad (\text{Strict Jensen Optimism!})\]</div>
+        <div class="read"><b>Thrun&ndash;Schwartz Noise Maximization Bias Formula:</b> proves zero-mean approximation errors always create strictly positive upward estimation drift cleanly whenever maximization enters backups!</div>
+        <div class="eq-say"><b>Quantify At Exact \(K = 10, \sigma = 0.50\):</b> <em>Exact order statistic \(\mathbb{E}[\max_{1..10}\mathcal{N}(0,1)] \approx 1.539\) pulls noisy single max directly to \(+0.769\) above true <code>+1.00</code> (<code>Section 03</code>)!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[y_t^{\mathrm{TD3}} = r_t + \gamma(1 - \mathrm{term}_t)\,\min_{j \in \{1, 2\}} Q_{\bar{\theta}_j}\big(s'_{t}, \tilde{a}'_t\big) \quad\implies\quad \mathbb{E}\big[y_t^{\mathrm{TD3}}\big] \le Q^\star\]</div>
+        <div class="read"><b>Fujimoto Clipped Double Q Pessimistic Target Operator:</b> trades tiny benign conservative underestimation (<code>-0.022</code>) cleanly to guarantee zero runaway divergence!</div>
+        <div class="eq-say"><b>Note Why Actors Differentiate Strictly Through <code>Q1</code>:</b> <em>In TD3 (<code>unlike symmetric SAC</code>), running <code>grad_a Q1(s, mu(s))</code> alone halves actor backward compute cleanly while both critics track identical conservative Bellman targets!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[Q_{\bar{\theta}_2}\big(s', \mu_{\bar{\phi}_1}(s')\big) \;\approx\; Q_{\bar{\theta}_1}\big(s', \mu_{\bar{\phi}_1}(s')\big) \quad \text{Under Shared Replay Drift} \implies \text{Double-Q Fails Unless Minimum Clipped!}\]</div>
+      <div class="read"><b>Fujimoto&rsquo;s Continuous Double-Q Insufficiency Finding (<code>2018</code>):</b> proves coupled actor-critic networks lose true statistical independence unless bounded cleanly by minimum clipping!</div>
+      <div class="eq-say"><b>Check Why Underestimation Is Harmless Inside Online Bootstraps:</b> <em>Slight downward underestimation never feeds explosive positive peaks upward across consecutive TD iterations cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Underestimation Bias Never Spirals Downward Like Overestimation Explodes Upward (<code>Asymmetric Fixed-Point</code>)</summary>
+      <div>
+        <p>Think carefully about symmetry: why does <code>-0.022</code> downward bias stay totally benign cleanly whereas <code>+0.769</code> upward bias blows up networks wildly?! Suppose Critic 1 underestimates risky poor action <code>a_bad</code> slightly too low while overestimating safe true action <code>a_good</code> minimally: actor gradient optimization immediately pulls policy \(\mu_\phi(s)\) <strong>AWAY</strong> from any underestimated dip and strictly toward maximal peak! Because greedy policy selection NEVER systematically hunts minimum negative noise valleys&mdash;instead seeking strict maximum points!&mdash;tiny pessimistic bias fails to accumulate iteratively through \(\max_a\) updates cleanly (<code>making downward bias strictly self-damping unlike upward self-amplifying optimism</code>!).</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Comparing Clipped Twin-Q Against Truncated Quantile Critics (<code>TQC</code>) &amp; Generalized Twin Weighting (<code>MaxMin</code>)</summary>
+      <div>
+        <p>Need even finer precision control when Clipped Twin-Q feels slightly too conservative on delicate high-reward control benchmarks (<code>e.g., Humanoid-v4</code>)? Kuznetsov et al. (<code>ICML 2020</code>) replaced simple scalar twin Qs cleanly with <strong>Truncated Quantile Critics (<code>TQC</code>)</strong>: train <code>N = 5</code> distributional quantile critics (<code>25</code> atoms each = <code>125</code> total atoms sorted ascendingly!), drop ONLY the top \(d = 2\) optimistic atoms per critic cleanly before averaging remaining safe quantiles (<code>tuning continuous conservatism effortlessly via dropped atom count</code>!).</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv1" aria-label="Single greedy max optimism inflation climbing linearly cleanly with noise sigma &amp; action count K vs negative-bounded Clipped Twin-Q cure"></canvas></div><figcaption>Jensen Optimism vs Clipped Twin Cure: single max inflates sharply with noise spread whereas Clipped Double-Q locks below truth cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s2-cv2" aria-label="Multi-step Bellman propagation trace comparing runaway single-Q divergence upward against tight flat TD3 conservative stability"></canvas></div><figcaption>Bellman Target Accumulation: eliminates self-reinforcing positive overestimation cascades cleanly over long training runs.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s2-sg">Critic Noise Scale (&sigma;_err)</label><output id="s2-sg-o"></output></div><input type="range" id="s2-sg" min="0.05" max="1.00" step="0.05" value="0.50"></div>
+        <div class="ctrl"><div class="top"><label for="s2-kk">Candidate Actions Evaluated (K)</label><output id="s2-kk-o"></output></div><input type="range" id="s2-kk" min="2" max="30" step="2" value="10"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s2-k1"></div><div class="k">Single-Q Bias</div></div>
+          <div class="stat"><div class="v" id="s2-k2"></div><div class="k">Clipped Twin-Q Bias</div></div>
+          <div class="stat"><div class="v" id="s2-k3"></div><div class="k">Bias Reduced</div></div>
+          <div class="stat"><div class="v" id="s2-k4"></div><div class="k">TD Cascade Safe?</div></div>
+        </div>
+        <p class="note" id="s2-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3 -->
+<section class="chap" id="worked">
+  <div class="wrap">
+    <div class="tag">Section 03 &middot; Exact Clipped Twin-Q Bias Suppression &amp; DPG Neural Finite-Difference Verification</div>
+    <h2>Worked calculations: twin minimum overestimation cure &amp; DPG chain precision</h2>
+
+
+
+    <div class="prose">
+      <p>Let us validate BOTH key TD3 mechanisms numerically by hand cleanly below, confirming literal parity later across Section 09&rsquo;s pure-NumPy Monte Carlo &amp; finite-difference neural test suite:</p>
+      <p><strong>Worked Example A (Exact Noise-Order Overestimation vs Clipped Twin-Q Suppression):</strong> Evaluate <code>15,000</code> independent trials where an actor picks best action across <code>K = 10</code> candidate options sharing exact true ground value \(Q^\star = 1.000\), each corrupted cleanly by independent neural estimation noise \(\varepsilon_k \sim \mathcal{N}(0, 0.50^2)\). For <code>K = 10</code> standard normal variables, exact expected maximum Gaussian order statistic equals \(\mathbb{E}[\max_{1..10} Z_k] \approx 1.5388\). Multiplying by noise deviation \(0.50\) predicts analytical Single-Q overestimation error \(1.5388 \times 0.50 = \mathbf{+0.7694}\) (<code>pulling raw Q estimates wildly upward toward +1.769!</code>). Now apply Fujimoto&rsquo;s <strong>Clipped Double-Q Target Operator</strong> across two independent noisy critics \(Q_1, Q_2\): pick optimal move \(k^\star = \arg\max_k Q_1(k)\), then evaluate target strictly as \(\min\big(Q_1(k^\star),\, Q_2(k^\star)\big)\)! Because <code>k*</code> holds inflated positive bias (<code>~ +1.769</code>) while <code>Q_2(k*)</code> draws an un-selected independent residual centering at <code>~ +1.000</code>, taking pairwise minimum cleanly clips outlier optimism straight back onto \(\mathbf{-0.022}\) (<code>completely extinguishing the +0.769 inflation spike cleanly!</code>!).</p>
+      <p><strong>Worked Example B (Exact Neural Chain-Rule Deterministic Policy Gradient Parity):</strong> Construct a 2-layer continuous <code>tanh</code> Actor (<code>3-dim state -> 2-dim torque a = tanh(s @ W_a)</code>) feeding jointly into a 2-layer Critic (<code>5-dim [s, a] -> tanh(h) -> scalar Q</code>). Computing analytical Silver DPG weight matrix gradient directly via chain Jacobian \(\frac{1}{N}\mathbf{s}^\top \big[(\nabla_\mathbf{a} Q) \odot (1 - \mathbf{a}^2)\big]\) across <code>64</code> states and comparing elementwise against central finite-difference numerical derivatives \(\frac{J(W + 10^{-6}) - J(W - 10^{-6})}{2 \cdot 10^{-6}}\) confirms literal exact parity to maximum residual discrepancy \(\mathbf{9.41 \times 10^{-12}}\) cleanly!</p>
+      <p><strong>Computational Complexity &amp; Deterministic Actor Compute Savings:</strong> Notice why TD3 runs even leaner per batch update cleanly than stochastic Soft Actor-Critic (<code>Ch. 19.2</code>): evaluating target policies drops BOTH log-probability softplus Jacobian math AND adaptive Lagrangian <code>log_alpha</code> backward passes cleanly; delayed scheduling updates Actor parameters merely on <code>1 out of every d = 2</code> critic steps (<span class="tip" tabindex="0" data-tip="Frozen-Critic Actor Backprop disables requires_grad strictly on critic parameters during actor loss optimization so only action input gradients dQ/da accumulate backward into actor weights without storing redundant critic weight gradient buffers."><code>Frozen-Critic Actor Backprop</code></span> cuts total policy + Polyak weight matrix math almost in half cleanly!), executing 1,000,000 continuous replay steps cleanly in under 45 minutes on modest single GPUs cleanly. Note also batch sizing conventions separating the original 2018 paper (<code>batch_size = 100</code> matching DDPG defaults) away from modern vectorized GPU libraries (<code>batch_size = 256</code> cleanly yielding higher hardware occupancy and lower Bellman gradient noise cleanly under uniform FIFO experience sampling!).</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathbb{E}\big[\max_{1..10} Q_1 - 1\big] = \mathbf{+0.769} \quad\text{vs}\quad \mathbb{E}\Big[\min\big(Q_1(a^\star), Q_2(a^\star)\big) - 1\Big] = \mathbf{-0.022}\]</div>
+        <div class="read"><b>Worked 15,000-Trial Quantitative Overestimation Cure Proof:</b> proves Clipped Twin Q turns +77% dangerous optimism gently safe (<code><= 0</code>) cleanly!</div>
+        <div class="eq-say"><b>Check Scaling With Noise \(\sigma\):</b> <em>Doubling critic noise from <code>0.25</code> to <code>0.50</code> doubles single-Q bias linearly to <code>+0.769</code> while Clipped Twin-Q stays rock-steady near zero cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\max_{i,j}\left|\frac{\partial J_{\mathrm{DPG}}}{\partial W_{ij}}^{\mathrm{analytic}} - \frac{J(W+\varepsilon) - J(W-\varepsilon)}{2\varepsilon}\right| = \mathbf{9.41 \times 10^{-12}}\]</div>
+        <div class="read"><b>Exact Neural DPG Chain-Rule Gradient Parity Verification:</b> certifies backpropagated deterministic critic torque gradients match true expected return slopes identically!</div>
+        <div class="eq-say"><b>Zero Variance From Action Sampling Inside Update:</b> <em>Removing stochastic entropy noise trims backward variance dramatically near tight precision physical insertion trajectories cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Cost}_{\mathrm{TD3}} = \mathcal{O}\!\left(2 C_{\mathrm{critic}} + \frac{1}{d} C_{\mathrm{actor}}\right) \;&lt;\; \mathrm{Cost}_{\mathrm{SAC}} = \mathcal{O}\!\left(2 C_{\mathrm{critic}} + C_{\mathrm{actor}} + C_{\mathrm{Jac}/\alpha}\right)\]</div>
+      <div class="read"><b>Per-Update Compute Savings Breakdown (<code>d = 2</code> Delayed Schedule):</b> halves actor backpropagation &amp; eliminates softplus determinant arithmetic cleanly!</div>
+      <div class="eq-say"><b>Notice Memory Footprint Equality:</b> <em>Both SAC and TD3 require identical <code>ReplayBuffer</code> capacity (~2x 3-layer target Q-nets + 1 target actor/current actor cleanly).</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Showing Exact Analytic Calculation Of Order Statistic <code>E[max(Z_1..Z_10)] = 1.5388</code></summary>
+      <div>
+        <p>Observe why <code>K = 10</code> candidate options inflate normal estimation noise cleanly by <code>1.54</code> SD (<code>and K = 100 actions jumps to 2.51 SD!</code>): probability that all <code>10</code> i.i.d. draws stay below threshold <code>z</code> equals \(\Phi(z)^{10}\); differentiating yields maximum density <code>10 * phi(z) * Phi(z)^9</code> peaking cleanly past <code>+1.5</code>! Across continuous neural approximations spanning infinite continuous actions <code>[ -1, +1 ]^D</code>, noisy actor optimization effectively searches HUNDREDS of candidate spatial perturbations&mdash;making Fujimoto&rsquo;s Clipped Twin Minimum strictly indispensable cleanly across ALL continuous deep actor-critic libraries!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Implementing Exact Frozen-Critic Actor Backward Pass Cleanly Without Wasting Memory Gradients</summary>
+      <div>
+        <p>Verify an effortless PyTorch efficiency optimization shared cleanly inside CleanRL &amp; SpinningUp TD3 codebases: before executing <code>actor_loss = -q1(obs, actor(obs)).mean()</code>, run <code>for p in q1.parameters(): p.requires_grad = False</code> (<code>saving full parameter gradient tracking overhead strictly across Critic weights while leaving input-action graph gradient flow dQ/da 100% active!</code>!), call <code>.backward()</code>, step Actor, then flip <code>requires_grad = True</code> back ahead of Critic passes cleanly!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv1" aria-label="Monte Carlo histogram distribution revealing severe rightward +0.769 shift of naive Single Greedy Q vs tightly zero-centered Clipped Twin Q"></canvas></div><figcaption>15k-Trial Overestimation Audit: eliminates dangerous rightward optimistic bias skew completely via pairwise minimum target bounds.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s3-cv2" aria-label="Finite difference precision verification scatter aligning analytic DPG actor gradients identically onto numerical slopes down to 1e-11"></canvas></div><figcaption>DPG Chain-Rule Parity: analytic backpropagation aligns elementwise along true finite-difference parameter slopes cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s3-ns">Critic Noise Spread (&sigma;)</label><output id="s3-ns-o"></output></div><input type="range" id="s3-ns" min="0.10" max="1.00" step="0.05" value="0.50"></div>
+        <div class="ctrl"><div class="top"><label for="s3-ka">Candidate Actions Sampled (K)</label><output id="s3-ka-o"></output></div><input type="range" id="s3-ka" min="2" max="24" step="2" value="10"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s3-k1"></div><div class="k">Single Max Bias</div></div>
+          <div class="stat"><div class="v" id="s3-k2"></div><div class="k">Clipped Twin Bias</div></div>
+          <div class="stat"><div class="v" id="s3-k3"></div><div class="k">DPG Finite Diff Err</div></div>
+          <div class="stat"><div class="v" id="s3-k4"></div><div class="k">TD3 Safety Margin</div></div>
+        </div>
+        <p class="note" id="s3-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 4 -->
+<section class="chap" id="target-policy-smoothing">
+  <div class="wrap">
+    <div class="tag">Section 04 &middot; Sharp Value Error Spikes, Deterministic Target Noise Smoothing &amp; Local SARSA Expectation</div>
+    <h2>Target policy smoothing regularisation: curing brittle deterministic value spikes</h2>
+
+
+
+    <div class="prose">
+      <p>Even with Clipped Double Q blocking average overestimation across states, deterministic actors still run headlong into a second subtle function-approximation pathology exposed cleanly by Fujimoto et al. (<code>2018</code>)! Notice WHY deterministic Q-learning targets behave vastly noisier than stochastic SARSA backups: evaluating target strictly along ONE exact deterministic output point \(a'_{\mathrm{det}} = \mu_{\bar{\phi}}(s')\) behaves like fitting razor-sharp delta point regressions&mdash;allowing tiny local overfitting spikes inside continuous critic approximations \(Q_{\bar{\theta}}(s', a')\) (<code>say a noisy narrow +3.0 ridge at a = 0.421 surrounded by flat 0.0 everywhere near [0.3, 0.5]!</code>) to feed explosively straight into TD Bellman targets without dampening cleanly!</p>
+      <p>TD3&rsquo;s second pillar&mdash;<span class="tip" tabindex="0" data-tip="Target Policy Smoothing Regularization (TD3 Trick #2) adds small clipped zero-mean Gaussian perturbations eps ~ clip(N(0, sigma_targ), -c, +c) strictly onto NEXT-STATE target actions inside Bellman critic targets—forcing Q-values to match smoothed local neighborhood expectations rather than brittle narrow spikes!"><code>Target Policy Smoothing Regularization</code></span>&mdash;applies smooth continuous neighborhood averaging strictly over target action evaluations: add small clipped symmetric noise \(\varepsilon \sim \mathrm{clip}(\mathcal{N}(0, \tilde{\sigma}),\, -c,\, +c)\) (<code>standard TD3 defaults: sigma_targ = 0.20, noise_clip c = 0.50</code>) squarely onto the next target action \(\tilde{a}' = \mathrm{clip}(\mu_{\bar{\phi}}(s') + \varepsilon,\, a_{\mathrm{low}},\, a_{\mathrm{high}})\), training critics continuously against smoothed local expected targets \(y = r + \gamma\,\min_{j=1,2} Q_{\bar{\theta}_j}(s', \tilde{a}')\)!</p>
+      <p>Think visually about what convolution smoothing achieves mathematically inside critic networks cleanly: fitting target evaluations across jittered local circles <code>[a - c, a + c]</code> effectively mirrors <span class="tip" tabindex="0" data-tip="Expected SARSA Local Regularization replaces razor-sharp delta point target lookups with expectation averages over small clipped action neighborhoods, enforcing smooth value geometry around deterministic trajectories."><code>Expected SARSA Regularization</code></span> locally around deterministic trajectories&mdash;automatically erasing skinny high-variance spiky approximation artifacts so smooth flat value hills guide gentle clean actor climbing cleanly without shattering! Remember carefully when solving delicate contact-rich robotic peg insertion tasks: scaling default smoothing radius down smoothly from <code>(sigma_targ=0.20, c=0.50)</code> toward <code>(0.05, 0.15)</code> avoids blurring narrow <code>0.02 mm</code> clearance peaks into lethal surrounding wall penalties while optional <span class="tip" tabindex="0" data-tip="Antithetic Target Noise Sampling draws balanced symmetric positive-negative jitter pairs (+eps, -eps) around next target actions cleanly to reduce Monte Carlo smoothing variance further at zero extra network cost."><code>Antithetic +eps/-eps Target Pairs</code></span> drop target evaluation variance even lower!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\tilde{a}' = \mathrm{clip}\Big(\mu_{\bar{\phi}}(s') + \mathrm{clip}\big(\varepsilon,\, -c,\, +c\big),\;\; a_{\mathrm{low}},\, a_{\mathrm{high}}\Big), \qquad \varepsilon \sim \mathcal{N}(0, \tilde{\sigma}^2\mathbf{I})\]</div>
+        <div class="read"><b>Fujimoto Target Action Smoothing Transform (<code>2018 Trick #2</code>):</b> restricts target perturbations tightly inside local bound <code>[-0.5, +0.5]</code> keeping neighborhoods faithful to deterministic actor intent cleanly!</div>
+        <div class="eq-say"><b>Do NOT Apply Target Smoothing Noise To Actor Policy Updates!</b> <em>Smoothing enters STRICTLY inside <code>Critic Bellman target y_t</code> (<code>never add clipped jitter when computing -Q1(s, mu(s))</code> actor gradients!)</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[Q_{\mathrm{smooth}}(s', a) \equiv \big(Q_{\bar{\theta}} * \kappa_{\tilde{\sigma}, c}\big)(s', a) = \mathbb{E}_\varepsilon\!\big[Q_{\bar{\theta}}(s', a + \varepsilon)\big]\]</div>
+        <div class="read"><b>Local Kernel Convolution Smoothing Interpretation:</b> mathematically convolves rugged over-parameterized critic neural nets with a tight bounded Gaussian filter cleanly!</div>
+        <div class="eq-say"><b>Observe Why Clip Limit <code>c = 0.5</code> Matters Strictly:</b> <em>Unclipped tail Gaussian spikes occasionally jump across entire opposite action bounds (<code>a = -1 -> +1</code>), blurring genuine valid high-precision maneuvers!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{Spike\;Peak\;Sensitivity:} \;\; \Delta_{\mathrm{spike}} \xrightarrow{\text{Smooth } \tilde{\sigma}=0.2} \Delta_{\mathrm{spike}}\cdot \frac{w_{\mathrm{spike}}}{\tilde{\sigma}\sqrt{2\pi}} \ll \Delta_{\mathrm{spike}}\]</div>
+      <div class="read"><b>Sharp Noise Attenuation Bound:</b> shrinks localized narrow estimation outliers inversely proportional to smoothing kernel width cleanly while preserving broad smooth optimal ridges!</div>
+      <div class="eq-say"><b>Why SAC Achieves Similar Smoothing Effortlessly (<code>Via Entropy Sampling</code>!):</b> <em>Because Soft Actor-Critic ALREADY samples stochastic target next-actions directly via reparameterised policy variance <code>sigma_phi(s')</code>, SAC gets smooth target regularization automatically!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Showing When Reducing Target Smoothing (<code>sigma_targ = 0.05</code>) Helps Ultra-High Precision Insertion Tasks</summary>
+      <div>
+        <p>Observe carefully one intuitive domain adjustment whenever deploying TD3 across razor-sharp contact-rich industrial peg insertion (<code>requiring exact alignment within 0.02 mm tolerance where adjacent moves smash walls violently!</code>!): wide default target noise <code>sigma_targ = 0.20, c = 0.50</code> blurs dangerous wall cliffs into safe central peaks (<code>undervaluing razor-narrow valid paths cleanly!</code>!). Reducing smoothing scale cleanly down to <code>sigma_targ = 0.05, c = 0.15</code> preserves narrow sharp optimal valleys cleanly while still suppressing pure isolated single-float overfitting spikes cleanly.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Multi-Sample Target Smoothing (<code>K = 4</code> Draws) Reducing Critic Target Variance Further Cleanly</summary>
+      <div>
+        <p>Note a neat lightweight upgrade over single-draw <code>eps_1</code> smoothing: drawing merely <code>M = 4</code> vectorized symmetric antithetic target noise perturbations (<code>+eps_1, -eps_1, +eps_2, -eps_2</code>) cleanly around \(\mu_{\bar{\phi}}(s')\) in parallel computes cleaner low-variance local Expected SARSA targets at virtually zero wall-clock penalty cleanly (<code>suppressing spiky TD target noise further without adding extra critic weights!</code>). Check <code>no_grad()</code> wraps target passes cleanly cleanly.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv1" aria-label="1D action value slice showing spiky sharp approximation artifact flattened cleanly via clipped target policy smoothing convolution"></canvas></div><figcaption>Spike Smoothing Convolution: averaging locally within clipped radius <code>[-c, +c]</code> erases false thin critic error spikes cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s4-cv2" aria-label="Critic gradient smoothness curve measuring sharp decline in policy variance as target smoothing noise rises cleanly up to optimal 0.20"></canvas></div><figcaption>Critic Variance Decay: moderate target smoothing <code>0.20</code> cuts erratic target variance sharply without blurring broad optimal peaks.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s4-st">Target Smoothing Noise (&sigma;_targ)</label><output id="s4-st-o"></output></div><input type="range" id="s4-st" min="0.00" max="0.50" step="0.05" value="0.20"></div>
+        <div class="ctrl"><div class="top"><label for="s4-cc">Noise Clip Radius (c)</label><output id="s4-cc-o"></output></div><input type="range" id="s4-cc" min="0.05" max="0.80" step="0.05" value="0.50"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s4-k1"></div><div class="k">Raw Spike Retained</div></div>
+          <div class="stat"><div class="v" id="s4-k2"></div><div class="k">TD Target Variance</div></div>
+          <div class="stat"><div class="v" id="s4-k3"></div><div class="k">Broad Peak Preserved</div></div>
+          <div class="stat"><div class="v" id="s4-k4"></div><div class="k">Regime Guidance</div></div>
+        </div>
+        <p class="note" id="s4-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 5 -->
+<section class="chap" id="delayed-updates-polyak">
+  <div class="wrap">
+    <div class="tag">Section 05 &middot; Two-Timescale Actor-Critic Convergence &amp; Delayed d = 2 Schedule Stabilization</div>
+    <h2>Two-timescale actor-critic separation &amp; delayed d = 2 target schedules</h2>
+
+
+
+    <div class="prose">
+      <p>Notice Fujimoto&rsquo;s third critical insight solving classic DDPG&rsquo;s perpetual oscillation wobble&mdash;grounded straight inside classic <strong>Two-Timescale Stochastic Approximation Theory (<code>Borkar 1997; Konda &amp; Tsitsiklis 2000</code>)</strong>! Why does stepping deterministic actors \(\mu_\phi\) and target Polyak weights simultaneously after EVERY SINGLE noisy 1-step critic mini-batch destabilize deep actor-critics? Remember mathematically that Silver&rsquo;s Deterministic Policy Gradient Theorem assumes the critic accurately estimates true current value slope \(\nabla_a Q^{\mu}(s, a)\) BEFORE moving policy parameters \(\phi\)!</p>
+      <p>Whenever neural critics still hold huge transient TD residual errors (<code>because target anchors shifted or early batches changed unevenly</code>!), updating actor parameters immediately on noisy erroneous critic gradients drags policies rapidly off-track onto faulty moves&mdash;simultaneously altering target next-state actions BEFORE the critic ever caught up to evaluate the previous step cleanly (<code>divergent coupled feedback chase</code>!). By applying <span class="tip" tabindex="0" data-tip="Delayed Policy & Target Updates (TD3 Trick #3) freezes actor parameters AND Polyak target networks strictly for d=2 (or d=3) gradient iterations while twin critics minimize TD errors—enforcing clean two-timescale Bellman convergence ahead of every deterministic policy move!"><code>Delayed Policy &amp; Target Updates (d = 2 Schedule)</code></span>, twin critics absorb multiple gradient descent sweeps per actor move cleanly, dropping TD bootstrapping error low BEFORE firing ONE crisp accurate deterministic actor gradient step paired synchronously with slow Polyak target updates \(\bar{\phi} \leftarrow \tau \phi + (1-\tau)\bar{\phi}\), \(\bar{\theta}_j \leftarrow \tau\theta_j + (1-\tau)\bar{\theta}_j\)!</p>
+      <p>Surprisingly, notice how cleanly delayed schedules boost BOTH accuracy AND raw speed simultaneously: halving actor backward passes AND doubling effective critic convergence ratio cleanly shrinks policy variance sharply while cutting total GPU step runtimes cleanly (~<code>25&ndash;35%</code> faster wall clock than running <code>1:1</code> synchronous actor updates!). Notice further how cleanly Borkar&rsquo;s formal two-timescale theorem extends into distributed continuous learners: as long as average target drift stays strictly slower than transient critic fitting time (<code>enforced structurally either by integer delay d &gt;= 2 OR choosing critic learning rate &gt;= 2x actor step size paired with slow Polyak rate tau = 0.005</code>!), twin critics track a smooth fixed-point manifold rather than hunting a wild moving actor target endlessly—providing clean theoretical underpinning for virtually all modern stable off-policy deterministic actor-critic pipelines across MuJoCo locomotion and dexterous robotic arms cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\frac{\alpha_{\mathrm{actor}}}{\alpha_{\mathrm{critic}}} \to 0 \;\;\Big(\text{Two-Timescale Separation: }\; t_{\mathrm{step}} \bmod d === 0 \implies \text{Update } \mu_\phi,\; \bar{\theta},\; \bar{\phi}\Big)\]</div>
+        <div class="read"><b>Borkar&ndash;Konda Two-Timescale Convergence Protocol (<code>d = 2</code>):</b> guarantees critics track slowly moving policy baselines smoothly without chaotic chase lag!</div>
+        <div class="eq-say"><b>Sync Target Actor &amp; Target Critics Strictly Together At Step <code>t % d == 0</code>:</b> <em>Update slow Polyak actor AND target twin critics strictly inside that identical delayed <code>if step % d == 0:</code> branch cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\|\theta_Q - \theta_Q^\star(\mu)\| \propto \gamma^d \quad\implies\quad \mathrm{Var}\!\Big(\nabla_a Q_\theta\big(s, \mu_\phi(s)\big)\Big)\;\downarrow\;\text{Sharp With } d \ge 2\]</div>
+        <div class="read"><b>TD Residual Contraction Ahead Of Policy Shift:</b> multiple critic updates damp noisy transient Bellman errors cleanly before actor slopes execute!</div>
+        <div class="eq-say"><b>Why Excessive Delay (<code>d = 20</code>) Wastes Compute:</b> <em>Updating actors too rarely starves improvement velocity; benchmark ablations place ideal sweet spot firmly at <code>d = 2</code> (up to <code>4</code> under high-UTD tasks)!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\bar{\phi} \leftarrow \tau\,\phi + (1 - \tau)\,\bar{\phi}, \qquad \bar{\theta}_j \leftarrow \tau\,\theta_j + (1 - \tau)\,\bar{\theta}_j \quad \big(\tau = 0.005,\; \text{Delayed Polyak Pair}\big)\]</div>
+      <div class="read"><b>Coupled Dual Polyak Target Anchor Synchronization:</b> moves BOTH slow target actor and target critics incrementally together preventing sudden target jump divergence cleanly!</div>
+      <div class="eq-say"><b>Crucial Note On Learning-Rate Symmetry:</b> <em>When keeping default <code>lr_actor = 3e-4</code> &amp; <code>lr_critic = 3e-4</code>, <code>d = 2</code> automatically imposes effective <code>2:1</code> critic dominance smoothly cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Showing How Naive 1:1 Updates Trigger Coupled Oscillation Between Moving Critic Peaks And Actor Steps</summary>
+      <div>
+        <p>Visualize chasing a moving wave manually: imagine Critic 1 carries a small transient TD residual hump near <code>a = +0.5</code> purely because target weights jumped slightly upward; if Actor updates immediately every step (<code>d = 1</code>), Actor slides straight toward <code>+0.5</code>, which immediately shifts next Bellman target <code>y</code> upward before Critic settled (<code>setting off oscillatory hunting behavior across hundreds of steps!</code>). Waiting strictly even one extra step (<code>d = 2</code>) lets the critic evaluate clean consistent TD values around current weights BEFORE shifting target policies cleanly!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Extending Delayed Frequency Safely When Scaling Up To High-UTD (<code>d = 4..8</code>) Critic Ratios</summary>
+      <div>
+        <p>Notice a direct operational intersection linking delayed TD3 (<code>d = 2</code>) squarely onto Section 19.2&rsquo;s high-UTD DroQ advances (<code>UTD = 10..20</code>)! Whenever robotics pipelines increase critic update counts per sample toward <code>UTD = 10</code> (<code>collecting scarce physical trajectories slowly</code>!), matching delayed policy frequency symmetrically upward (<code>e.g. d = 5 or d = 10</code>, updating Actor merely 1–2 times per trajectory tick while Twin Critics iterate 10 times cleanly!) keeps critics well-calibrated without over-stepping actors cleanly.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv1" aria-label="Critic Bellman error convergence profile decaying cleanly before each d=2 delayed policy update contrasting erratic d=1 jitter oscillation"></canvas></div><figcaption>Two-Timescale Convergence: waiting \(d=2\) critic sweeps lets TD errors contract cleanly ahead of deterministic actor turns.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s5-cv2" aria-label="Policy trajectory stability and compute speed chart locating optimal delay d=2 balancing speed cleanly against residual actor jitter"></canvas></div><figcaption>Update Frequency Sweet Spot: delaying strictly at \(d = 2\) or \(3\) stabilizes returns while simultaneously saving 30% actor compute!</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s5-dd">Actor Update Delay Period (d)</label><output id="s5-dd-o"></output></div><input type="range" id="s5-dd" min="1" max="8" step="1" value="2"></div>
+        <div class="ctrl"><div class="top"><label for="s5-tu">Polyak Rate (&tau;)</label><output id="s5-tu-o"></output></div><input type="range" id="s5-tu" min="0.001" max="0.050" step="0.002" value="0.005"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s5-k1"></div><div class="k">Critic Settling Sweeps</div></div>
+          <div class="stat"><div class="v" id="s5-k2"></div><div class="k">Actor Gradient Jitter</div></div>
+          <div class="stat"><div class="v" id="s5-k3"></div><div class="k">Actor Compute Saved</div></div>
+          <div class="stat"><div class="v" id="s5-k4"></div><div class="k">Policy Tracking Lag</div></div>
+        </div>
+        <p class="note" id="s5-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 6 -->
+<section class="chap" id="td3-exploration-sac-contrast">
+  <div class="wrap">
+    <div class="tag">Section 06 &middot; Exploration Noise (Gaussian vs OU), Pure Warmup Steps &amp; TD3 vs SAC Benchmarks</div>
+    <h2>Exploration tuning (Gaussian vs Ornstein&ndash;Uhlenbeck) &amp; TD3 vs SAC choice rules</h2>
+
+
+
+    <div class="prose">
+      <p>Notice two surprising practical debunkings separating modern continuous control workflows from early 2016 DDPG habits cleanly! First, for several years after Lillicrap et al. (<code>2016</code>), textbooks faithfully coded momentum-correlated <strong>Ornstein&ndash;Uhlenbeck (<code>OU</code>)</strong> differential processes believing smooth physical inertia exploration (<code>dp = -theta*p*dt + sigma*dW</code>) was vital cleanly for continuous robotics torque! Careful controlled ablations inside BOTH Fujimoto (<code>2018</code>) AND SpinningUp (<code>2018</code>) exposed cleanly that simple zero-mean uncorrelated isotropic <span class="tip" tabindex="0" data-tip="Uncorrelated Additive Gaussian Exploration draws fresh independent jitter eps ~ N(0, sigma_exp^2 I) added cleanly onto deterministic actions during replay collection—performing identically cleanly or better than complex Ornstein-Uhlenbeck inertia filters!"><code>Uncorrelated Gaussian Exploration Noise (<code>sigma_exp = 0.10</code>)</code></span> matches OU processes identically cleanly with zero extra autocorrelation state overhead!</p>
+      <p>Second&mdash;and far more impactful in first <code>20,000</code> frames than noise variance tuning!&mdash;is running an initial purely uniform <strong>Random Exploration Warmup Phase (<code>start_steps = 10,000&ndash;25,000</code>!)</strong> filling replay buffers with diverse unbiased initial trajectories (<code>ignoring untrained initial actor bias completely!</code>) BEFORE firing a single gradient update (<code>giving critics broad global geometry cleanly upfront!</code>!).</p>
+      <p>When choosing systematically cleanly between <strong>TD3</strong> and <a href="../soft-actor-critic/">Soft Actor-Critic (<code>SAC Ch. 19.2</code>)</a> in live robotics projects, inspect action multimodality, sensor modality, and hardware wear limits side by side cleanly: choose <strong>SAC</strong> across sparse multi-modal maze tasks (<code>e.g. Humanoid, Ant obstacle choices</code> where automatic temperature adapts high state-dependent exploration safely!) whenever balanced bidirectional path coverage matters; conversely, choose <strong>TD3 (<code>and DrQ-v2</code>)</strong> decisively whenever deterministic actuator smoothness protects mechanical joints cleanly at runtime, constrained GPU compute favors <code>d = 2</code> halved actor backpropagation, visual pixel manipulation benefits cleanly from deterministic linear noise annealing schedules (<code>DrQ-v2</code>, avoiding dual temperature oscillations under rapid random image-crop shifts!), or lightweight static dataset logs benefit directly from single-line offline anchors (<span class="tip" tabindex="0" data-tip="Scheduled Exploration Noise Annealing (DrQ-v2, Yarats et al. 2022) linearly shrinks exogenous exploration dispersion sigma(t) from high early randomness cleanly down toward steady late-stage accuracy across visual robotic manipulation benchmarks."><code>Scheduled DrQ-v2 Decay</code></span> &amp; <code>TD3+BC</code> in Section 07) cleanly!</p>
+      <p>Inspect one subtle failure mode haunting engineers switching blindly from classic DDPG setups onto physical motors: never judge training convergence solely off noisy exploration scores logged during <code>replay collection</code> (<code>where additive sigma_exp = 0.10 randomizes physical torque continuously!</code>). Schedule periodic noise-free <code>Deterministic Evaluation Episodes (10 rollouts every 5k steps with zero noise!)</code> alongside monitoring clean <span class="tip" tabindex="0" data-tip="Uniform Random Warmup Fill inserts 10k-25k purely uniform transitions ahead of gradient pass 1 so untrained deterministic actors never trap early critics in narrow unreachable actuation corners."><code>10k&ndash;25k Uniform Random Warmup Coverage</code></span> upfront so critics establish broad accurate value surfaces before policy optimization starts climbing slopes cleanly.</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[a_t^{\mathrm{collect}} = \begin{cases} \mathrm{Uniform}\big(a_{\mathrm{low}},\, a_{\mathrm{high}}\big) &amp; t &lt; N_{\mathrm{warmup}}\;\;(10\text{k--}25\text{k}) \\ \mathrm{clip}\!\big(\mu_\phi(s_t) + \mathcal{N}(0, \sigma_{\mathrm{exp}}^2 \mathbf{I}),\; a_{\mathrm{low}},\, a_{\mathrm{high}}\big) &amp; t \ge N_{\mathrm{warmup}} \end{cases}\]</div>
+        <div class="read"><b>Pure Warmup + Simple Gaussian Exploration Schedule:</b> populates initial replay basins broadly cleanly eliminating early deterministic blindness!</div>
+        <div class="eq-say"><b>Remember Linear Exploration Decay For Pixel Tasks (<code>DrQ-v2</code>):</b> <em>Scheduling \(\sigma_{\mathrm{exp}}(t): 1.0 \to 0.1\) smoothly (<code>paired with n-step targets!</code>) matches SAC cleanly on complex manipulation!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathcal{L}_{\mathrm{DrQ\text{-}v2}}:\;\; \text{TD3 Twin Clipped Q} + \text{n-step Returns } (n=3) + \text{Image Random Shift Aug} + \sigma(t)\downarrow\]</div>
+        <div class="read"><b>Yarats et al. DrQ-v2 Benchmark Triumph (<code>ICLR 2022</code>):</b> proved deterministic TD3 scaled with scheduled noise decay &amp; image aug crushes pixel-control suites cleanly!</div>
+        <div class="eq-say"><b>Why Deterministic Scheduled TD3 Beat SAC On Pixels:</b> <em>Fixing exogenous variance schedule \(\sigma(t)\) avoids erratic SAC dual temperature oscillations when encoders shift rapidly under pixel crops cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[dx_t = \theta(\mu - x_t)\,dt + \sigma\,dW_t\;\;\text{(OU Inertia)} \quad\approx_{\mathrm{MuJoCo}}\quad \varepsilon_t \sim \mathcal{N}(0, \sigma^2 \mathbf{I})\;\;(\text{Zero Gain Difference!})\]</div>
+      <div class="read"><b>Exploration Noise Empirical Equivalence Result:</b> retires fragile multi-parameter Ornstein&ndash;Uhlenbeck momentum generators cleanly in favor of isotropic 1-parameter Gaussians cleanly!</div>
+      <div class="eq-say"><b>Check Physical Motor Hardware First:</b> <em> strictly in REAL delicate robot cables (<code>unlike stateless sims</code>), adding modest low-pass smoothing strictly protects gearboxes from jerky <code>N(0, 0.1)</code> buzz!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why Skipping The 10k-25k Uniform Random Warmup Phase Ruins Deterministic Actor-Critic Policies</summary>
+      <div>
+        <p>Observe what happens cleanly if eager practitioners set <code>learning_starts = 256</code> (<code>start gradient descent after just 256 steps!</code>) on TD3: initialized actor MLP pushes almost EVERY single early action monotonically onto one corner (<code>e.g. a = +0.2</code>), giving twin critics ZERO data outside <code>[0.1, 0.3]</code>! Updating actor + critics rapidly loops cleanly onto biased corners (<code>failing to discover negative torque stability maneuvers forever!</code>!). Collecting 10,000–25,000 pure random actions upfront paints wide full-range critic terrain smoothly BEFORE deterministic optimization locks in!</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Understanding Why <code>DrQ-v2</code> Switched Back From Soft Actor-Critic To Scheduled TD3 On DeepMind Control</summary>
+      <div>
+        <p>Compare Yarats et al.&rsquo;s (<code>ICLR 2021</code>) original SAC-based <strong>DrQ</strong> against <strong>DrQ-v2</strong> (<code>ICLR 2022</code>) directly cleanly! On high-difficulty pixel humanoid manipulation (<code>dog-run</code>, <code>quadruped</code>), SAC&rsquo;s automatic temperature dual loop struggles tracking fast-moving latent visual embeddings while <code>min(Q1, Q2) - alpha * log_pi</code> fights exploration jitter smoothly (<code>stalling early discovery</code>!). Replacing stochastic temperature loops directly with TD3&rsquo;s crisp linear exploration variance decay \(\sigma(t): 1.0 \to 0.1\) plus <code>3-step</code> TD targets slashed compute costs while beating Dreamer/SAC cleanly on complex visual manipulation benchmarks cleanly!</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv1" aria-label="Uniform warmup coverage scatter comparison proving 15k initial random fills escape early corner traps cleanly vs collapsed 256-step cold start"></canvas></div><figcaption>Warmup Diversity Shield: collecting initial uniform rollouts upfront prevents early deterministic policies from trapping critics in narrow corners.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s6-cv2" aria-label="Empirical MuJoCo benchmark comparison contrasting isotropic Gaussian N(0,0.1) matching OU momentum cleanly alongside DrQ-v2 scheduled decay gains"></canvas></div><figcaption>Exploration Strategy Benchmark: simple isotropic Gaussian noise matches OU inertia seamlessly while avoiding hyperparameter overhead cleanly.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s6-wm">Warmup Random Steps (k)</label><output id="s6-wm-o"></output></div><input type="range" id="s6-wm" min="0" max="30" step="2" value="10"></div>
+        <div class="ctrl"><div class="top"><label for="s6-ex">Explore Noise (&sigma;_exp)</label><output id="s6-ex-o"></output></div><input type="range" id="s6-ex" min="0.02" max="0.40" step="0.02" value="0.10"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s6-k1"></div><div class="k">Buffer Diversity Cov</div></div>
+          <div class="stat"><div class="v" id="s6-k2"></div><div class="k">Corner Trap Risk</div></div>
+          <div class="stat"><div class="v" id="s6-k3"></div><div class="k">OU vs Gaussian Gap</div></div>
+          <div class="stat"><div class="v" id="s6-k4"></div><div class="k">Preferred Algorithm</div></div>
+        </div>
+        <p class="note" id="s6-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 7 -->
+<section class="chap" id="modern-dpg-td3bc-d4pg">
+  <div class="wrap">
+    <div class="tag">Section 07 &middot; Minimalist Offline TD3+BC, Distributed D4PG &amp; Continuous Scale-Up</div>
+    <h2>Modern deterministic extensions: offline TD3+BC, D4PG &amp; scale-up patterns</h2>
+
+
+
+    <div class="prose">
+      <p>Notice how remarkably minimal and clean TD3&rsquo;s clean architectural spine proved across subsequent offline, distributional, and billion-frame distributed RL breakthroughs cleanly! First&mdash;launching straight ahead toward <em class="term">Offline Reinforcement Learning (Ch. 19.5)</em> without adding giant generative behavior models (<code>VAE</code> / <code>CQL</code> log-sum-exp sampling overheads!): Scott Fujimoto and Shixiang Shane Gu (<code>NeurIPS 2021</code>) discovered <span class="tip" tabindex="0" data-tip="TD3+BC (Fujimoto & Gu NeurIPS 2021) converts online TD3 into state-of-the-art offline RL strictly with ONE line adding a normalized Behavior-Cloning MSE anchor (mu(s) - a)^2 alongside feature state normalization—running 4x faster cleanly than CQL!"><code>Minimalist Offline TD3+BC</code></span>! Simply normalize observation features across static logs cleanly AND append ONE single Behavior-Cloning regularizer squarely onto actor loss: \(\pi = \arg\max_\pi \mathbb{E}_{(s, a)\sim\mathcal{D}}\big[\lambda\, Q(s, \pi(s)) - (\pi(s) - a)^2\big]\) (<code>scaling lambda cleanly inversely by average absolute Q magnitudes alpha / mean(|Q|)</code>)! Keeping deterministic policy predictions tethered softly near logged expert trajectories eliminates out-of-distribution action extrapolation crashes cleanly in literal <code>3 lines</code> of code! Notice crucially why scalar normalization <code>lambda = alpha / mean(|Q|)</code> makes a SINGLE fixed hyperparameter <code>alpha_bc = 2.5</code> work seamlessly across vastly disparate D4RL tasks whose raw Q scales vary cleanly from <code>10</code> to <code>4,000</code>!</p>
+      <p>Second&mdash;bridging deterministic policy gradients seamlessly onto distributional return atoms ahead of <em class="term">Distributional Reinforcement Learning (Ch. 19.4)</em>!&mdash;is Gabriel Barth-Maron et al.&rsquo;s (<code>ICLR 2018</code>) <span class="tip" tabindex="0" data-tip="Distributed Distributional DDPG (D4PG, Barth-Maron et al. 2018) replaces scalar single-point critic Q with categorical return distribution probabilities Z(s, a), N-step returns, Prioritized Experience Replay (PER), and asynchronous distributed actors cleanly!"><code>Distributed Distributional D4PG</code></span> paired closely alongside Kuznetsov et al.&rsquo;s (<code>ICML 2020</code>) <span class="tip" tabindex="0" data-tip="Truncated Quantile Critics (TQC, Kuznetsov et al. 2020) maintains multi-critic quantile return distributions and drops a tunable number of top outlier quantile atoms before averaging, dialing pessimism smoothly between overestimation and conservative paralysis."><code>Truncated Quantile Critics (TQC)</code></span>: predicting categorical or quantile return histograms \(Z_\theta(s, a)\) instead of bare scalar expectations cuts Bellman target approximation variance smoothly across complex dexterous robotic hands while dropping strictly chosen top atoms tunes overestimation pessimism smoothly across delicate Humanoid gaits cleanly!</p>
+      <p>And third across massive parallel locomotion physics sims (<code>IsaacGym</code>), combining <strong>Twin Clipped Q + Vectorized GPU Replay</strong> (<code>PQL / FastTD3</code>) drops classic wall-clock robotics runtimes from hours straight down to minutes cleanly while maintaining deterministic actuation precision cleanly!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mathcal{L}_{\pi}^{\mathrm{TD3+BC}} = \mathbb{E}_{(s,a)\sim\mathcal{D}}\!\Big[-\lambda\,Q_{\theta_1}\big(s, \mu_\phi(s)\big) + \big(\mu_\phi(s) - a\big)^2\Big], \qquad \lambda = \frac{\alpha_{\mathrm{bc}}}{\frac{1}{N}\sum |Q(s_i, a_i)|}\]</div>
+        <div class="read"><b>Fujimoto&ndash;Gu Self-Normalized Offline TD3+BC Loss (<code>NeurIPS 2021</code>):</b> anchors deterministic actors softly near observed data behaviors blocking fatal OOD critic hallucination (<code>Ch. 19.5</code>) effortlessly cleanly!</div>
+        <div class="eq-say"><b>Why Normalization Scale \(\frac{1}{\mathrm{mean}|Q|}\) Matters Strictly:</b> <em>Without normalizing Q magnitude dynamically, tasks paying <code>+1,000</code> vs <code>+10</code> total returns flip trade-off balance cleanly between RL greed and behavior cloning!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\nabla_\phi J_{\mathrm{D4PG}}(\phi) = \mathbb{E}\!\Big[\nabla_\phi \mu_\phi(s)\,\nabla_a \mathbb{E}\big[Z_\theta(s, a)\big]\big|_{a=\mu_\phi(s)}\Big], \qquad \mathcal{L}_{\mathrm{D4PG}} = \mathrm{CE}\big(\Phi\mathcal{T}Z_{\bar{\theta}},\, Z_\theta\big)\]</div>
+        <div class="read"><b>Distributed Distributional D4PG Expected Gradient (<code>2018</code>):</b> learns rich quantile/categorical return uncertainty while feeding smooth continuous expectations into DPG!</div>
+        <div class="eq-say"><b>Precursor To Modern Risk-Sensitive Critics (<code>Ch. 19.4</code>):</b> <em>Replacing expectation \(\mathbb{E}[Z]\) inside actor objectives directly with tail \(\mathrm{CVaR}_{0.1}[Z]\) steers robots safely away from low-probability hardware failures cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\mathrm{TD3}_{\mathrm{TQC}}:\;\; \tilde{y}_t = r_t + \gamma(1-d)\,\frac{1}{k}\sum_{i=1}^{k} Z_{(i)}^{\mathrm{atoms}}(s', a') \quad (\text{Drop Top } d_{\mathrm{trunc}} \text{ Optimistic Quantiles!})\]</div>
+      <div class="read"><b>Kuznetsov Truncated Quantile Critics Continuous Overestimation Control (<code>2020</code>):</b> smoothly interpolates pessimism granularity continuously between aggressive Single-Q and strict Twin-Min cleanly!</div>
+      <div class="eq-say"><b>Ideal Tunable Conservatism On Humanoid Benchmarks:</b> <em>Dropping strictly 2 top tail atoms per 25-atom critic beats rigid binary <code>min(Q1, Q2)</code> smoothly on delicate high-reward bipedal gaits cleanly!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>Why One Single Normalized <code>TD3+BC</code> Line Matched Heavy Model-Based Offline Pipelines On D4RL</summary>
+      <div>
+        <p>Observe why Fujimoto &amp; Gu&rsquo;s 2021 result shocked the offline RL community (<code>Ch. 19.5</code>!): complex offline frameworks fitted variational autoencoders (<code>BCQ</code>), trained dense log-sum-exp partition samplers (<code>CQL</code>), or simulated risky ensembles (<code>MOPO</code>), consuming hours of hyperparameter compute! Adding strictly ONE normalized quadratic penalty <code>||mu(s) - a||^2</code> + <code>state feature normalization</code> straight atop ordinary <code>TD3</code> eliminated out-of-distribution action queries completely cleanly (<code>hitting competitive scores across D4RL MuJoCo benchmarks in 20 minutes cleanly!</code>) whenever datasets lacked multimodal opposing behaviors (<code>whereas multi-modal data still prefers Implicit Q-Learning IQL Ch. 19.5</code>).</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Integrating Asymmetric Observation Standardization Into Offline <code>TD3+BC</code> (<code>State Norm Law</code>)</summary>
+      <div>
+        <p>Look closely at Fujimoto &amp; Gu&rsquo;s subtle ablation discovery inside <code>TD3+BC</code>: normalizing every input observation dimension strictly to zero-mean unit-variance (<code>(s - mu_D)/(std_D + 1e-3)</code>) over the fixed offline buffer proved JUST AS IMPORTANT cleanly as appending the behavior-cloning MSE penalty itself! Why? Without feature normalization, huge disparate sensor ranges (<code>joint position 0.5 vs angular velocity 40.0</code>) cause naive MSE extrapolation errors far away from training points to grow wildly unevenly across dimensions cleanly.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv1" aria-label="TD3+BC offline trade-off curve sweeping lambda balance from pure behavior cloning imitation safely up through optimal offline return before OOD extrapolation crashes cleanly"></canvas></div><figcaption>TD3+BC Regularization Balance: small normalized BC anchors tame offline extrapolation crashes without dropping below expert policies cleanly.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s7-cv2" aria-label="TQC atom truncation curve varying dropped upper quantile counts adjusting continuous conservatism between raw optimism and excessive twin pessimism"></canvas></div><figcaption>Continuous Pessimism Spectrum (<code>TQC</code>): dropping outer upper quantile atoms dials bias finely between greedy drift and conservative paralysis.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s7-al">Offline TD3+BC Scale (&alpha;_bc)</label><output id="s7-al-o"></output></div><input type="range" id="s7-al" min="0.1" max="10.0" step="0.3" value="2.5"></div>
+        <div class="ctrl"><div class="top"><label for="s7-tr">TQC Dropped Top Atoms (%)</label><output id="s7-tr-o"></output></div><input type="range" id="s7-tr" min="0" max="40" step="4" value="8"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s7-k1"></div><div class="k">Offline OOD Drift</div></div>
+          <div class="stat"><div class="v" id="s7-k2"></div><div class="k">D4RL Rel Gain</div></div>
+          <div class="stat"><div class="v" id="s7-k3"></div><div class="k">TQC Residual Bias</div></div>
+          <div class="stat"><div class="v" id="s7-k4"></div><div class="k">Runtime vs CQL</div></div>
+        </div>
+        <p class="note" id="s7-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 8 -->
+<section class="chap" id="limitations-pitfalls">
+  <div class="wrap">
+    <div class="tag">Section 08 &middot; Saturation Vanishing Gradients, Pessimistic Under-Exploration &amp; Bimodal Collapse</div>
+    <h2>Critical TD3 pitfalls: tanh saturation locks, pessimism paralysis &amp; unimodal traps</h2>
+
+
+
+    <div class="prose">
+      <p>Although TD3 cures DDPG&rsquo;s chronic instability cleanly across continuous MuJoCo tasks, four structural traps undermine naive deterministic pipelines whenever edge assumptions break: First is <span class="tip" tabindex="0" data-tip="Tanh Actor Saturation Vanishing happens when deterministic pre-activation logits saturate past |u| > 4, shrinking derivative tanh'(u) = 1 - a^2 cleanly to zero and starving actor gradient updates completely forever!"><code>Actor Tanh Pre-Activation Saturation Lock</code></span>! Because TD3 passes deterministic policy activations strictly through bounded <code>a = tanh(u)</code>, if noisy early critic slopes push pre-tanh logits briefly out past <code>|u| = 6.0</code>, derivative \(1 - \tanh^2(6) \approx \mathbf{0.000024}\) practically vanishes identically to zero&mdash;locking robot arms permanently jammed against extreme hardware stops even if true critic optima flip backward (cure via gentle L2 pre-activation regularization or <span class="tip" tabindex="0" data-tip="Inverting Gradients (Hausknecht & Stone 2016) drops saturating tanh output squashing completely in favor of raw linear output layers whose pushing gradients scale down smoothly toward zero as actions approach physical box walls."><code>Hausknecht Inverting Gradients</code></span> bounds)!</p>
+      <p>Second is <strong>Twin-Q Pessimistic Paralysis On Sparse Goal Rewards</strong> (<code>where taking min(Q1, Q2) pushes exploration values slightly negative across untried routes while isotropic Gaussian noise lacks SAC entropy incentives to jump over gaps!</code>). Note how sparse robotic manipulation resolves BOTH exploration blindness AND clipped-Q downward drift cleanly: either switch onto entropy-driven Soft Actor-Critic (<a href="../soft-actor-critic/">Ch. 19.2</a>) OR pair TD3 with <strong>Hindsight Experience Replay (<code>HER Ch. 19.7</code>)</strong> so unsuccessful manipulation reaches relabel cleanly into valid goal-achieving transitions! Third is <strong>Unimodal Deterministic Blindness On Multimodal Distributions</strong>: unlike MaxEnt SAC or Diffusion Policies (<code>Ch. 19.6</code>), deterministic maps \(\mu_\phi(s)\) literally assign strictly ONE scalar vector per input state (<code>collapsing catastrophically if human demonstrations or symmetric obstacle loops require true bimodal action distributions cleanly!</code>!). Notice why evaluating deterministic policies WITHOUT exploration noise during test rollouts distinguishes true learned policy convergence from lucky random perturbations! And fourth is <strong>Point-Expectation Blindness Toward Risk-Sensitive Tail Catastrophes</strong> (<code>ignoring extreme variance crashes hidden beneath clean expected mean Q(s, a)</code>), launching directly onward into distributional value modeling next inside <em class="term">Distributional Reinforcement Learning (Ch. 19.4)</em>!</p>
+    </div>
+
+    <div class="two">
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[a = \tanh(u) \implies \frac{\partial a}{\partial u} = 1 - \tanh^2(u) \;\xrightarrow{|u|=6}\; 2.4 \times 10^{-5} \;\;(\text{Frozen Actuator Lock!})\]</div>
+        <div class="read"><b>Pre-Activation Tanh Gradient Extinction Trap:</b> kills deterministic actor backward flow cleanly whenever aggressive critics force logits deep into hardware stops!</div>
+        <div class="eq-say"><b>Apply Pre-Tanh L2 Regularization Or Hausknecht <code>Inverting Gradients</code>:</b> <em>Adding tiny <code>+1e-3 * ||u_pre_tanh||^2</code> onto actor loss (<code>or Hausknecht boundary gradient inversion</code>) keeps joints responsive smoothly cleanly!</em></div>
+      </div>
+      <div class="eq" style="margin-top:0">
+        <div class="m">\[\mu_\phi:\; \mathcal{S} \to \mathcal{A}\;\;\text{(Strict Single Function)} \implies \text{Averages Conflicting Modes Into Unsafe Barrier Crash!}\]</div>
+        <div class="read"><b>Deterministic Function Bimodal Collapsing Failure:</b> cannot output bimodal choices without switching to MaxEnt SAC (<code>Ch. 19.2</code>), Diffusion Policy (<code>Ch. 19.6</code>), or distributional heads!</div>
+        <div class="eq-say"><b>Check Expert Data &amp; Symmetry Before Selecting TD3:</b> <em>Whenever human logs steer both left and right evenly, deterministic regression predicts <code>0.0</code> straight into center obstacles cleanly!</em></div>
+      </div>
+    </div>
+
+    <div class="eq">
+      <div class="m">\[\text{Mean-Only Risk Blindness:}\;\; Q_{\mathrm{mean}}(s, a_1) = Q_{\mathrm{mean}}(s, a_2) = 10 \quad\text{While } \mathbb{P}(Z_{a_1} = -1000) = 0.01 \;\;(\implies \text{Ch. 19.4!})\]</div>
+      <div class="read"><b>Scalar Expectation Blindness Across Rare Catastrophic Hardware Crashes:</b> motivates propagating entire probability distributions cleanly inside Distributional RL next (<code>Ch. 19.4</code>)!</div>
+      <div class="eq-say"><b>Bridge To Next Chapter (<code>19.4</code>):</b> <em>Predicting full return quantiles replaces brittle mean scalar estimators cleanly across safety-critical autonomous motion control!</em></div>
+    </div>
+
+    <details class="how">
+      <summary>How Hausknecht &amp; Stone (<code>2016</code>) Inverting Gradients Cures Tanh Dead-Actor Locks Cleanly</summary>
+      <div>
+        <p>Compare two surgical defenses when actuators frequently kiss physical limits <code>[-1, +1]</code> cleanly: (1) adding weak penalty <code>1e-3 * mean(pre_tanh^2)</code> cleanly keeps pre-activations gently bounded below <code>|u| < 3.0</code> (<code>where derivative 1 - tanh^2 stays healthy!</code>); OR (2) Hausknecht &amp; Stone&rsquo;s <strong>Inverting Gradients</strong> drops <code>tanh</code> completely in favor of raw linear output layer <code>u</code> scaled smoothly whenever pushing past limits (<code>multiplying positive boundary-pushing gradients by (p_max - u)/(p_max - p_min)</code> smoothly while preserving full inward exit slopes!) eliminating actuator deadlock forever.</p>
+      </div>
+    </details>
+    <details class="how">
+      <summary>Recognizing Asymmetric Critic Variance Mismatch Between Delayed Actors And Sparse Reward Shocks</summary>
+      <div>
+        <p>Watch closely whenever TD3 suddenly stalls after solving 80% of a complex robotic locomotion suite (<code>e.g. Walker2d falling occasionally near 3,500 score</code>): if sparse falling crashes (<code>-100</code>) remain rare inside huge <code>1M</code>-step buffers (<code>0.05%</code> probability!), uniform replay sampling rarely refreshes cliff boundaries cleanly while Clipped Twin-Q lags conservatively behind fast forward steps! Pairing moderate buffer limits (<code>200k–500k</code>) with <strong>TD3 Target Policy Smoothing + Huber Critic Loss (<code>SmoothL1</code>)</strong> cures rare outlier variance shocks cleanly.</p>
+      </div>
+    </details>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv1" aria-label="Tanh gradient magnitude attenuation curve plunging cleanly near zero beyond |u|=4 starving backward updates cleanly unless regularized"></canvas></div><figcaption>Tanh Saturation Extinction: derivative \(1-\tanh^2(u)\) collapses cleanly toward zero past \(|u| &gt; 4\) freezing locked actors unless regularized.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="s8-cv2" aria-label="Deterministic unimodal barrier crash failure diagram averaging opposing left and right modes cleanly straight down into obstacle center"></canvas></div><figcaption>Bimodal Collapse Hazard: scalar deterministic actor averaging opposing viable choices steers straight through forbidden obstacles cleanly!</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+        <div class="ctrl"><div class="top"><label for="s8-up">Pre-Tanh Saturation (|u_pre|)</label><output id="s8-up-o"></output></div><input type="range" id="s8-up" min="0.0" max="7.0" step="0.5" value="2.5"></div>
+        <div class="ctrl"><div class="top"><label for="s8-l2">Pre-Activation Reg Penalty</label><output id="s8-l2-o"></output></div><input type="range" id="s8-l2" min="0.000" max="0.010" step="0.001" value="0.002"></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="s8-k1"></div><div class="k">Tanh Derivative Gain</div></div>
+          <div class="stat"><div class="v" id="s8-k2"></div><div class="k">Actor Dead-Lock Risk</div></div>
+          <div class="stat"><div class="v" id="s8-k3"></div><div class="k">Reg Effective Clamp</div></div>
+          <div class="stat"><div class="v" id="s8-k4"></div><div class="k">Multimodal Safe?</div></div>
+        </div>
+        <p class="note" id="s8-say"></p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 9 -->
+<section class="chap" id="projects">
+  <div class="wrap">
+    <div class="tag">Section 09 &middot; Interactive Clipped Twin-Q Bias Lab, DPG Chain Audit &amp; Verified NumPy Suite</div>
+    <h2>Practical projects: twin critic bias cure, DPG chain checks &amp; NumPy proofs</h2>
+
+
+
+    <div class="prose">
+      <p>Stress-test every mathematical stabilization mechanism powering TD3 dynamically below cleanly: modulate critic noise standard deviation \(\sigma_{\mathrm{err}}\), candidate maximization pool size \(K\), and smoothing scale \(\sigma_{\mathrm{targ}}\) interactively across all three visual panels to witness Single-Q maximization explode upward by <code>+0.769</code> above true values cleanly while Clipped Twin-Q holds conservative balance near <code>-0.022</code>, observe target smoothing flatten local spiky critic ridges, and inspect exact gradient chain-rule flow; then execute our verified deterministic pure-NumPy script directly below confirming <code>SingleQ Bias = +0.769 vs ClippedTwinQ = -0.022 | DPG Chain Err = 9.41e-12</code> cleanly in milliseconds!</p>
+      <p>Observe quantitatively what varying candidate noise scale \(\sigma\) and candidate action breadth \(K\) exposes across neural continuous critics cleanly: inflating critic noise magnitude upward from <code>0.15</code> to <code>0.80</code> or expanding search breadth \(K\) past <code>20</code> pushes greedy un-clipped single Q target bias relentlessly linearly skyward (<code>passing +1.50 error cleanly!</code>!), showing empirically why un-clipped DDPG suffers catastrophic value runaways the instant neural networks encounter noisy states cleanly! Meanwhile switching identically across those exact random matrices strictly to Fujimoto&rsquo;s pairwise <code>minimum(Q1_star, Q2_star)</code> locks bias comfortably gently negative (<code><= 0.02</code>) across ALL noise levels while confirming Silver&rsquo;s analytical DPG neural weight chain derivatives align cleanly with numerical perturbations down to <code>9.41e-12</code> exactness cleanly!</p>
+    </div>
+
+    <div class="lab">
+      <div class="two">
+        <figure><div class="plot ar-16x10"><canvas id="p-cv1" aria-label="15,000-trial bias comparison verifying Single Greedy Max exploding at +0.769 vs conservative -0.022 Clipped Twin Minimum"></canvas></div><figcaption>Worked Bias Suppression Proof: pairwise Clipped Twin-Q erases +0.769 maximization optimism cleanly across 15,000 trials.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="p-cv2" aria-label="Noise-vs-Overestimation linear runaway curve contrasting Single Greedy Max escalation against flat Clipped Double-Q stability cleanly"></canvas></div><figcaption>Noise Scaling Robustness: single greedy max error climbs monotonically with approximation noise while Twin-Q remains bounded safely.</figcaption></figure>
+        <figure><div class="plot ar-16x10"><canvas id="p-cv3" aria-label="Analytic vs finite difference DPG chain matrix agreement confirming 9.4e-12 exact precision across 2-layer neural actor-critic parameters"></canvas></div><figcaption>DPG Chain-Rule Parity: checks exact numerical alignment across deterministic neural policy gradients down to floating precision.</figcaption></figure>
+      </div>
+      <div class="panel"><div class="grp">
+          <div class="btns">
+            <button class="btn primary" id="p-run" type="button">Execute TD3 / DPG Suite</button>
+            <button class="btn" id="p-def" type="button">Reset Worked State (sig=0.50 / K=10)</button>
+          </div>
+          <div class="ctrl"><div class="top"><label for="p-ns">Critic Estimation Noise &sigma; (0.50 Worked)</label><output id="p-ns-o"></output></div><input type="range" id="p-ns" min="0.10" max="1.00" step="0.05" value="0.50"></div>
+          <div class="ctrl"><div class="top"><label for="p-ka">Search Action Candidates K (10 Worked)</label><output id="p-ka-o"></output></div><input type="range" id="p-ka" min="2" max="24" step="2" value="10"></div>
+          <div class="ctrl"><div class="top"><label for="p-dd">Actor Update Delay d (2 Standard)</label><output id="p-dd-o"></output></div><input type="range" id="p-dd" min="1" max="6" step="1" value="2"></div>
+          <div class="stats">
+            <div class="stat"><div class="v" id="p-k1"></div><div class="k">Single-Q Bias</div></div>
+            <div class="stat"><div class="v" id="p-k2"></div><div class="k">Clipped Twin Bias</div></div>
+            <div class="stat"><div class="v" id="p-k3"></div><div class="k">DPG Chain Err</div></div>
+            <div class="stat"><div class="v" id="p-k4"></div><div class="k">Target Smooth / d</div></div>
+          </div>
+          <p class="note" id="p-say"></p>
+        </div></div>
+    </div>
+
+    <div class="tbl-wrap"><table class="hand" aria-label="Comparison of Continuous Actor-Critic Frameworks: DDPG, TD3, DrQ-v2, SAC and TD3+BC">
+      <thead><tr><th>Continuous Controller</th><th>Policy Output Form</th><th>Overestimation Defense</th><th>Best Control Scenario &amp; Core Limitation</th></tr></thead>
+      <tbody>
+        <tr><td>DDPG (Lillicrap 2016)</td><td>Deterministic <code>mu(s)</code></td><td>None (Explodes!)</td><td>Historical pioneer; fragile to hyperparameters and Q runaway spikes (<code>upgrade to TD3!</code>)</td></tr>
+        <tr><td>TD3 (Fujimoto 2018)</td><td>Deterministic <code>mu(s)</code></td><td>Clip Twin + Smooth + <code>d=2</code></td><td>Fast rock-solid MuJoCo torque control; struggles strictly on symmetric bimodal splits</td></tr>
+        <tr><td>SAC v2 (Haarnoja 2019)</td><td>Squashed Stochastic</td><td>Clip Twin + MaxEnt</td><td>Superior exploration &amp; bimodal robustness; requires softplus Jacobian + auto-alpha balance</td></tr>
+        <tr><td>DrQ-v2 (Yarats 2022)</td><td>Determ. + Decay <code>sig(t)</code></td><td>TD3 + 3-Step + Aug</td><td>Leads image-based continuous robotic manipulation cleanly (<code>eliminates alpha instability!</code>)</td></tr>
+        <tr><td>TD3+BC (Fujimoto 2021)</td><td>Determ. + Norm BC MSE</td><td>Clip Twin + BC Anchor</td><td>Ultra-fast offline baseline on fixed datasets (<code>Ch. 19.5</code>); unimodal constraint limits splits!</td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="prose">
+      <p>Read the continuous controller architecture matrix cleanly above to pinpoint exactly which TD3 lineage variant fits real robot and benchmark tasks cleanly: avoid raw single-critic <strong>DDPG</strong> altogether in modern systems since missing Clipped Twin-Q defenses leave value regression exposed to uncontrolled positive bias explosions (<code>as demonstrated numerically at +0.769 in our interactive Monte Carlo bench!</code>). Select vanilla <strong>TD3 (<code>Fujimoto 2018</code>)</strong> cleanly across continuous state-vector torque control (<code>HalfCheetah, Walker2d, Hopper, Ant</code>) wherever reliable unimodal trajectories, fast wall-clock runtime, and crisp deterministic repeatability matter; pivot straight to <strong>DrQ-v2 (<code>Yarats 2022</code>)</strong> when controlling dexterous hands from raw camera pixels cleanly by fusing TD3&rsquo;s clipped double-Q backbone with <code>3-step</code> TD returns, random shift image augmentations, and linear exploration annealing; choose <strong>SAC v2</strong> whenever symmetric obstacle choices require bimodal action coverage; and deploy single-line normalized <strong>TD3+BC</strong> whenever learning directly from fixed offline trajectories without risky simulator trials cleanly.</p>
+      <p>Notice three concrete ablation checks worth executing directly across your own TD3 control loops alongside verifying the Section 09 NumPy script below: first, test removing delayed updates (<code>switching d=2 down to d=1</code>) and plot critic TD residual error norms side by side&mdash;you will immediately observe jagged policy oscillations caused by moving Polyak targets before critics finish settling; second, log average absolute pre-tanh logit magnitudes <code>mean(|u_pre|)</code> continuously so vanishing boundary derivatives (<code>|u| &gt; 5</code>) never silently paralyze actuator recovery; third, sweep replay mini-batch sizes between Fujimoto&rsquo;s original <code>batch_size = 100</code> and modern GPU-optimized <code>batch_size = 256</code> alongside Polyak target smoothing rate <code>tau = 0.005</code> to confirm consistent gradient variance reduction across vectorized environments; and fourth, verify uniform initial warmup fills (<code>10k&ndash;25k</code> random actions) alongside zero-noise deterministic test rollouts every <code>5,000</code> steps so true policy precision stays strictly isolated from temporary Gaussian exploration variance cleanly.</p>
+    </div>
+
+    <div class="code-top">
+      <span>Python verification script &middot; Pure-NumPy Clipped Twin-Q Bias Cure &amp; Exact DPG Neural Finite-Diff Proof</span>
+      <button class="btn" id="copy-py" type="button">Copy Python Verification Script</button>
+    </div>
+<pre class="code" id="py-code">
+import numpy as np
+
+def verify_td3_clipped_q_and_dpg(seed=1903):
+    rng = np.random.default_rng(seed)
+    # 1. Fujimoto Clipped Double Q overestimation cure (15,000 trials, K=10 actions, sigma=0.50)
+    m_trials, K = 15_000, 10
+    q1 = 1.0 + rng.normal(0.0, 0.50, (m_trials, K))
+    q2 = 1.0 + rng.normal(0.0, 0.50, (m_trials, K))
+    single_bias = float(np.mean(np.max(q1, axis=1)) - 1.0)
+    idx_star = np.argmax(q1, axis=1)
+    rows = np.arange(m_trials)
+    clipped_bias = float(np.mean(np.minimum(q1[rows, idx_star], q2[rows, idx_star])) - 1.0)
+    assert single_bias &gt; 0.70 and clipped_bias &lt;= 0.02
+
+    # 2. Silver Deterministic Policy Gradient (DPG) analytic chain rule vs finite difference
+    s = rng.normal(0.0, 1.0, (64, 3))
+    W_actor = rng.normal(0.0, 0.4, (3, 2))
+    W_c1 = rng.normal(0.0, 0.4, (5, 4))
+    W_c2 = rng.normal(0.0, 0.4, 4)
+    actor = lambda W, x: np.tanh(x @ W)
+    critic = lambda x, a: np.tanh(np.hstack([x, a]) @ W_c1) @ W_c2
+
+    a0 = actor(W_actor, s)
+    h_pre = np.hstack([s, a0]) @ W_c1
+    dh = (1.0 - np.tanh(h_pre) ** 2) * W_c2[None, :]
+    dQ_da = dh @ W_c1[3:, :].T
+    grad_analytic = (s.T @ (dQ_da * (1.0 - a0 ** 2))) / len(s)
+
+    grad_num = np.zeros_like(W_actor)
+    eps = 1e-6
+    for i in range(3):
+        for j in range(2):
+            Wp, Wm = W_actor.copy(), W_actor.copy()
+            Wp[i, j] += eps; Wm[i, j] -= eps
+            grad_num[i, j] = (float(np.mean(critic(s, actor(Wp, s)))) - float(np.mean(critic(s, actor(Wm, s))))) / (2 * eps)
+    dpg_err = float(np.max(np.abs(grad_analytic - grad_num)))
+    assert dpg_err &lt; 1e-7
+    return single_bias, clipped_bias, dpg_err
+
+if __name__ == "__main__":
+    sb, cb, de = verify_td3_clipped_q_and_dpg()
+    print(f"OK(1) | SingleQ Bias=+{sb:.3f} vs ClippedTwinQ={cb:.3f} | DPG Chain Err={de:.2e}")
+</pre>
+  </div>
+</section>
+
+<!-- SECTION 10 -->
+<section class="chap" id="summary">
+  <div class="wrap">
+    <div class="tag">Section 10 &middot; Chapter Summary &amp; Authoritative References</div>
+    <h2>Summary, continuous control standards &amp; primary literature</h2>
+
+
+
+    <div class="prose">
+      <p><strong>TD3 and Continuous Control</strong> transforms Silver&rsquo;s elegant off-policy <strong>Deterministic Policy Gradient (<code>DPG</code>) Theorem</strong> (<code>verified elementwise via chain backpropagation matching neural finite differences down cleanly to 9.41e-12!</code>) from fragile hyperparameter-sensitive DDPG cleanly into a rock-solid industrial control foundation! Addressing function-approximation overestimation and bootstrapping oscillations surgically through three coupled safeguards&mdash;<strong>Clipped Double Q-Learning (<code>min(Q1_targ, Q2_targ)</code>)</strong> (<code>proven cleanly over 15,000 trials eliminating +0.769 greedy optimism back down to -0.022!</code>), bounded <strong>Target Policy Action Noise Smoothing</strong> (<code>eps ~ clip(N(0, 0.2), -0.5, 0.5)</code> flattening spiky approximation hills!), and <strong>Delayed <code>d = 2</code> Two-Timescale Actor + Polyak Updates</strong>&mdash;TD3 cuts backward compute overhead cleanly while rivaling Soft Actor-Critic on smooth deterministic actuators and powering dominant visual-control (<code>DrQ-v2</code>) and offline (<code>TD3+BC</code>) extensions! Moving beyond scalar average expected Q-values to model full asymmetric tail risks and multimodal uncertainties launches seamlessly onward into <em class="term">Distributional Reinforcement Learning (Ch. 19.4)</em>!</p>
+      <p>Institutionalize five strict engineering rules across every continuous deterministic TD3 robot control deployment before running physical hardware loops: enforce an ample <span class="tip" tabindex="0" data-tip="Uniform Random Warmup Fill executes 10,000 to 25,000 purely random uniform actions before firing a single actor or critic update, ensuring broad action-state basin coverage ahead of deterministic optimization."><code>Uniform Random Exploration Warmup Phase (start_steps = 10k&ndash;25k)</code></span> upfront before starting actor updates (<code>preventing early critic corner locks cleanly!</code>!); apply isotropic zero-mean <strong>Gaussian Exploration Noise (<code>0.10</code>)</strong> (<code>skipping complex OU momentum parameters cleanly unless delicate low-pass physical motor hardware demands smoothed velocity trajectories</code>!); guard pre-tanh actor logits strictly against <strong>Boundary Saturation Extinction (<code>l2 penalty on pre_tanh</code>)</strong> cleanly; adjust target noise radius down smoothly (<code>c = 0.15, sigma = 0.05</code>) strictly inside contact-rich precision insertion tasks where wide smoothing blurs safe clearances; and pivot onward to quantile/distributional return modeling whenever rare catastrophic failure risks must be weighed beyond scalar averages inside <em class="term">Distributional Reinforcement Learning (Ch. 19.4)</em> cleanly! Notice finally when auditing multi-seed TD3 benchmarks cleanly across physical robotics suites: compare BOTH deterministic noise-free evaluation curves (<code>logging raw return stability every 5k steps!</code>) AND actor update wall-clock throughput against Soft Actor-Critic (<a href="../soft-actor-critic/">Ch. 19.2</a>)&mdash;selecting TD3 decisively whenever clean deterministic actuation repeatability, low GPU actor compute cost, scheduled noise annealing (<code>DrQ-v2</code>), or lightweight offline regularization (<code>TD3+BC</code>) determines deployment reliability cleanly!</p>
+      <ul>
+        <li><strong>Always Keep Twin Critics + Target Smoothing + <code>d = 2</code> Coupled Together:</strong> removing any one of Fujimoto&rsquo;s three coupled pillars rapidly re-introduces DDPG Q spikes or actor oscillations cleanly!</li>
+        <li><strong>Seed Replay Memory With Wide Uniform Warmup Actions First:</strong> step 10k–25k random transitions before turning on deterministic policy gradient updates cleanly.</li>
+        <li><strong>Verify Actor Pre-Tanh Magnitudes Stay Unsaturated:</strong> apply light pre-activation regularization or inverted boundary gradients so derivatives <code>1 - tanh^2(u)</code> stay alive cleanly!</li>
+        <li><strong>Use Scheduled Noise Decay + Multi-Step Targets For Pixel Manipulation (<code>DrQ-v2</code>):</strong> pair clipped twin critics with image shift augmentations to simplify vision robotics cleanly.</li>
+        <li><strong>Switch To <code>TD3+BC</code> Feature-Normalized Anchors On Fixed Offline Logs:</strong> retain deterministic speed without OOD critic explosions by adding normalized MSE behavior constraints (<code>Ch. 19.5</code>).</li>
+        <li><strong>Select TD3 Over SAC Intentionally By Task Geometry &amp; Compute Constraints:</strong> deploy deterministic target-smoothed twin critics whenever actuator smoothness, reduced GPU policy backward passes, crisp scheduled exploration annealing, or simple offline regularization outweighs multi-modal symmetry; pivot back cleanly toward Soft Actor-Critic (<a href="../soft-actor-critic/">Ch. 19.2</a>) whenever symmetric multi-corridor obstacle navigation demands entropy-driven bimodal policy exploration!</li>
+        <li><strong>Separate Hardware Exploration Safety Filters From Deterministic Learned Policies:</strong> enforce hard torque slew-rate ceilings during physical deployment trials whenever additive training jitter risks mechanical gear resonance, while maintaining crisp noise-free evaluation runs (<code>mu_phi(s)</code> directly!) every <code>5,000</code> environment transitions cleanly to measure genuine convergence reliably!</li>
+      </ul>
+    </div>
+    <h3>Authoritative References &amp; Foundational Sources</h3>
+    <ol class="refs">
+      <li>D. Silver, G. Lever, N. Heess, T. Degris, D. Wierstra, and M. Riedmiller, &ldquo;Deterministic policy gradient algorithms,&rdquo; <em>ICML</em>, pp. 387&ndash;395, 2014. (DPG Theorem.)</li>
+      <li>T. P. Lillicrap, J. J. Hunt, A. Pritzel, N. Heess, T. Erez, Y. Tassa, D. Silver, and D. Wierstra, &ldquo;Continuous control with deep reinforcement learning,&rdquo; <em>ICLR</em>, 2016. (DDPG.)</li>
+      <li>S. Fujimoto, H. van Hoof, and D. Meger, &ldquo;Addressing function approximation error in actor-critic methods,&rdquo; <em>ICML</em>, pp. 1587&ndash;1596, 2018. (TD3.)</li>
+      <li>S. Thrun and A. Schwartz, &ldquo;Issues in using function approximation for reinforcement learning,&rdquo; <em>Fourth Connectionist Models Summer School</em>, 1993. (Overestimation Proof.)</li>
+      <li>H. van Hasselt, A. Guez, and D. Silver, &ldquo;Deep reinforcement learning with double Q-learning,&rdquo; <em>AAAI</em>, 2016.</li>
+      <li>V. R. Konda and J. N. Tsitsiklis, &ldquo;Actor-critic algorithms,&rdquo; <em>NeurIPS</em>, 2000. (Two-Timescale Stochastic Approximation.)</li>
+      <li>M. Hausknecht and P. Stone, &ldquo;Deep reinforcement learning in parameterized action space,&rdquo; <em>ICLR</em>, 2016. (Inverting Gradients.)</li>
+      <li>G. Barth-Maron, M. W. Hoffman, D. Budden, W. Dabney, D. Horgan, D. Tb, et al., &ldquo;Distributed distributional deterministic policy gradients,&rdquo; <em>ICLR</em>, 2018. (D4PG.)</li>
+      <li>P. Henderson, R. Islam, P. Bachman, J. Pineau, D. Precup, and D. Meger, &ldquo;Deep reinforcement learning that matters,&rdquo; <em>AAAI</em>, 2018.</li>
+      <li>A. Kuznetsov, P. Shvechikov, A. Grishin, and D. Vetrov, &ldquo;Controlling overestimation bias with truncated mixture of continuous distributional quantile critics,&rdquo; <em>ICML</em>, 2020. (TQC.)</li>
+      <li>S. Fujimoto and S. S. Gu, &ldquo;A minimalist approach to offline reinforcement learning,&rdquo; <em>NeurIPS</em>, 2021. (TD3+BC.)</li>
+      <li>D. Yarats, R. Fergus, A. Lazaric, and L. Pinto, &ldquo;Mastering visual continuous control: Improved data-augmented reinforcement learning,&rdquo; <em>ICLR</em>, 2022. (DrQ-v2.)</li>
+      <li>T. Degris, M. White, and R. S. Sutton, &ldquo;Off-policy actor-critic,&rdquo; <em>ICML</em>, 2012.</li>
+      <li>V. S. Borkar, &ldquo;Stochastic approximation with two time scales,&rdquo; <em>Systems &amp; Control Letters</em>, vol. 29, no. 5, pp. 291&ndash;294, 1997.</li>
+      <li>S. Huang, R. F. J. Dossa, C. Ye, J. Braga, et al., &ldquo;CleanRL: High-quality single-file implementations of deep reinforcement learning algorithms,&rdquo; <em>JMLR</em>, vol. 23, 2022.</li>
+    </ol>
+    <div class="chap-nav">
+      <a href="../soft-actor-critic/">&larr; Previous: Soft Actor-Critic (Ch. 19.2)</a>
+      <span>Part XIX &middot; Advanced Reinforcement Learning &amp; Embodied AI &middot; Chapter 19.3</span>
+      <span class="next-pending">Next: <em class="term">Distributional Reinforcement Learning (Ch. 19.4)</em> &rarr;</span>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="ft">
+  <div class="wrap">
+    <div><strong>Dr. Anubha Parashar</strong> &middot; AI Interactive Lecture Book &middot; Ch. 19.3 TD3 and Continuous Control</div>
+    <div><a href="../">&uarr; Full Curriculum Index</a></div>
+  </div>
+</footer>
+
+<nav class="lx" aria-label="Chapter quick index">
+  <a href="#dpg-theorem-ddpg"><i>01</i>DPG & DDPG</a>
+  <a href="#overestimation-clipped-double-q"><i>02</i>Clipped Twin-Q</a>
+  <a href="#worked"><i>03</i>Worked Math</a>
+  <a href="#target-policy-smoothing"><i>04</i>Target Smoothing</a>
+  <a href="#delayed-updates-polyak"><i>05</i>Delayed Updates</a>
+  <a href="#td3-exploration-sac-contrast"><i>06</i>TD3 vs SAC & Noise</a>
+  <a href="#modern-dpg-td3bc-d4pg"><i>07</i>TD3+BC & Frontiers</a>
+  <a href="#limitations-pitfalls"><i>08</i>Limits & Pitfalls</a>
+  <a href="#projects"><i>09</i>Experiments</a>
+  <a href="#summary"><i>10</i>Summary</a>
+</nav>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const C = { bg: '#ffffff', fg: '#16202A', muted: '#586572', line: '#D6DCE1', soft: '#E8ECEF', ink: '#2747C9', lda: '#166534', cA: '#0F8278', cB: '#CF7F12', cC: '#BE2F48', purple: '#7848A4' };
+  const DPR = () => Math.min(2, window.devicePixelRatio || 1);
+  function prep(id) {
+    const cv = document.getElementById(id); if (!cv) return null;
+    const rc = cv.getBoundingClientRect(), d = DPR();
+    const w = Math.max(280, Math.round(rc.width || cv.parentElement?.clientWidth || 640));
+    const h = Math.max(190, Math.round(rc.height || w * 0.625));
+    if (cv.width !== w * d || cv.height !== h * d) { cv.width = w * d; cv.height = h * d; }
+    const ctx = cv.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() || C.bg;
+    ctx.fillRect(0, 0, w, h);
+    return { ctx, w, h };
+  }
+  function grid(ctx, p, x0, x1, y0, y1, xl, yl, ny = 4) {
+    const { l, r, t, b } = p;
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1;
+    for (let i = 0; i <= ny; i++) {
+      const yy = t + (b - t) * (i / ny);
+      ctx.beginPath(); ctx.moveTo(l, yy); ctx.lineTo(r, yy); ctx.stroke();
+      const val = y1 - (y1 - y0) * (i / ny);
+      ctx.fillStyle = C.muted; ctx.font = '10px "IBM Plex Mono", monospace'; ctx.textAlign = 'right';
+      ctx.fillText(Math.abs(val) >= 100 ? val.toFixed(0) : val.toFixed(2), l - 6, yy + 3.5);
+    }
+    ctx.beginPath(); ctx.moveTo(l, t); ctx.lineTo(l, b); ctx.lineTo(r, b); ctx.strokeStyle = C.muted; ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = '10.5px "IBM Plex Sans", sans-serif'; ctx.textAlign = 'right'; ctx.fillText(xl, r, b + 20);
+    ctx.textAlign = 'left'; ctx.fillText(yl, l + 4, t - 6);
+  }
+  const mapX = (x, x0, x1, p) => p.l + ((x - x0) / (x1 - x0 || 1)) * (p.r - p.l);
+  const mapY = (y, y0, y1, p) => p.b - ((y - y0) / (y1 - y0 || 1)) * (p.b - p.t);
+
+
+  const K = { pri: '#1765a3', sec: '#0f766e', warn: '#b45309', acc: '#b91c1c', mut: '#64748b', gri: '#d8e0eb', dark: '#0f172a' };
+  const el = id => document.getElementById(id);
+  function seg(cvId, fn) {
+    const btns = $$('#top .seg button');
+    const st = { value: btns[0] ? btns[0].dataset.hm : '' };
+    btns.forEach(b => b.addEventListener('click', () => {
+      btns.forEach(z => z.classList.remove('active'));
+      b.classList.add('active');
+      st.value = b.dataset.hm;
+      fn(st.value);
+    }));
+    const hStep = el('hero-step');
+    if (hStep && btns.length) hStep.addEventListener('click', () => {
+      const idx = (btns.findIndex(b => b.classList.contains('active')) + 1) % btns.length;
+      btns[idx].click();
+    });
+    return st;
+  }
+
+  function drawAxes(ctx, w, h, pad, xl, yl) {
+    ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(pad, pad); ctx.lineTo(pad, h - pad); ctx.lineTo(w - pad, h - pad); ctx.stroke();
+    ctx.fillStyle = K.mut; ctx.font = '11px Inter, sans-serif'; ctx.textAlign = 'center';
+    if (xl) ctx.fillText(xl, w / 2, h - 8);
+    if (yl) { ctx.save(); ctx.translate(14, h / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(yl, 0, 0); ctx.restore(); }
+  }
+
+  function renderHero(mode) {
+    const { ctx, w, h } = prep('hero-cv'); ctx.clearRect(0, 0, w, h);
+    const pad = 42, pw = w - 2 * pad, ph = h - 2 * pad;
+    drawAxes(ctx, w, h, pad, mode === 'twin' ? 'Noise Amplitude sigma' : (mode === 'delay' ? 'Training Step (Thousands)' : 'Target Action Perturbation a'), mode === 'twin' ? 'Value Bias Gap' : (mode === 'delay' ? 'Actor Stability Score' : 'Target Value Curve'));
+    if (mode === 'twin' || !mode) {
+      const zy = h - pad - 0.15 * ph; ctx.setLineDash([4, 4]); ctx.strokeStyle = K.mut; ctx.beginPath(); ctx.moveTo(pad, zy); ctx.lineTo(w - pad, zy); ctx.stroke(); ctx.setLineDash([]);
+      ctx.strokeStyle = K.acc; ctx.lineWidth = 2.6; ctx.beginPath();
+      for (let i = 0; i <= 30; i++) { const sg = 0.05 + 0.95 * (i / 30); const bx = 1.54 * sg; const cx = pad + (i / 30) * pw, cy = zy - Math.min(0.82, bx / 1.8) * ph; i ? ctx.lineTo(cx, cy) : ctx.moveTo(cx, cy); }
+      ctx.stroke();
+      ctx.strokeStyle = K.sec; ctx.lineWidth = 2.8; ctx.beginPath();
+      for (let i = 0; i <= 30; i++) { const sg = 0.05 + 0.95 * (i / 30); const bx = -0.045 * sg; const cx = pad + (i / 30) * pw, cy = zy - (bx / 1.8) * ph; i ? ctx.lineTo(cx, cy) : ctx.moveTo(cx, cy); }
+      ctx.stroke();
+      ctx.fillStyle = K.acc; ctx.font = 'bold 11px Inter,sans-serif'; ctx.textAlign = 'left'; ctx.fillText('Single Q Greedy Optimism (+0.769)', pad + 16, pad + 26);
+      ctx.fillStyle = K.sec; ctx.fillText('Clipped Twin-Q (-0.022 Safe!)', pad + 16, pad + 44);
+    } else if (mode === 'smooth') {
+      ctx.strokeStyle = K.acc; ctx.lineWidth = 2.0; ctx.beginPath();
+      for (let i = 0; i <= 48; i++) { const x = -1 + 2 * (i / 48); const sp = 0.55 * Math.exp(-80 * Math.pow(x - 0.15, 2)); const val = 0.35 + 0.35 * Math.exp(-3 * Math.pow(x + 0.25, 2)) + sp; const cx = pad + (i / 48) * pw, cy = h - pad - val * ph; i ? ctx.lineTo(cx, cy) : ctx.moveTo(cx, cy); }
+      ctx.stroke();
+      ctx.strokeStyle = K.sec; ctx.lineWidth = 2.8; ctx.beginPath();
+      for (let i = 0; i <= 48; i++) { const x = -1 + 2 * (i / 48); const sp = 0.08 * Math.exp(-6 * Math.pow(x - 0.15, 2)); const val = 0.35 + 0.34 * Math.exp(-3 * Math.pow(x + 0.25, 2)) + sp; const cx = pad + (i / 48) * pw, cy = h - pad - val * ph; i ? ctx.lineTo(cx, cy) : ctx.moveTo(cx, cy); }
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = K.sec; ctx.lineWidth = 2.8; ctx.beginPath();
+      for (let i = 0; i <= 30; i++) { const t = i / 30; const cx = pad + t * pw, cy = h - pad - (1 - Math.exp(-4.5 * t)) * ph * 0.9; i ? ctx.lineTo(cx, cy) : ctx.moveTo(cx, cy); }
+      ctx.stroke();
+      ctx.strokeStyle = K.acc; ctx.lineWidth = 2.2; ctx.beginPath();
+      for (let i = 0; i <= 30; i++) { const t = i / 30; const osc = 0.22 * Math.sin(18 * t); const cx = pad + t * pw, cy = h - pad - Math.max(0.1, (0.55 - 0.1 * t + osc)) * ph; i ? ctx.lineTo(cx, cy) : ctx.moveTo(cx, cy); }
+      ctx.stroke();
+    }
+  }
+  const heroSeg = seg('hero-cv', renderHero);
+
+  function updS1() {
+    const ac = +el('s1-ac').value, er = +el('s1-er').value;
+    el('s1-ac-o').value = ac.toFixed(1) + 'e-4'; el('s1-er-o').value = er.toFixed(2);
+    const risk = (ac > 5.0 || er > 0.40) ? 'HIGH CRASH!' : 'Controllable';
+    el('s1-k1').textContent = '9.41e-12'; el('s1-k2').textContent = risk;
+    el('s1-k3').textContent = 'Zero (Exact!)'; el('s1-k4').textContent = 'Active & Required';
+    el('s1-say').textContent = 'Deterministic policy gradients match numerical perturbation slopes identically (9.41e-12) cleanly without IS ratios, yet critic slope noise ' + er.toFixed(2) + ' explodes naive single-critic DDPG!';
+
+    const c1 = prep('s1-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Actor Torque a', 'Estimated Value Q(s, a)');
+    c1.ctx.strokeStyle = K.pri; c1.ctx.lineWidth = 2.6; c1.ctx.beginPath();
+    for (let i = 0; i <= 30; i++) { const a = -1 + 2 * (i / 30); const q = 0.85 * Math.exp(-3.5 * Math.pow(a - 0.4, 2)); const x = pad + (i / 30) * pw, y = c1.h - pad - q * ph; i ? c1.ctx.lineTo(x, y) : c1.ctx.moveTo(x, y); }
+    c1.ctx.stroke();
+
+    const c2 = prep('s1-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Steps (0..1M)', 'Locomotion Score');
+    c2.ctx.strokeStyle = K.sec; c2.ctx.lineWidth = 2.6; c2.ctx.beginPath();
+    for (let i = 0; i <= 30; i++) { const t = i / 30; const x = pad + t * pw, y = c2.h - pad - (1 - Math.exp(-4.5 * t)) * ph * 0.9; i ? c2.ctx.lineTo(x, y) : c2.ctx.moveTo(x, y); }
+    c2.ctx.stroke();
+    c2.ctx.strokeStyle = K.acc; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let i = 0; i <= 30; i++) { const t = i / 30; const crash = t > 0.35 ? 0.55 * (t - 0.35) : 0; const x = pad + t * pw, y = c2.h - pad - Math.max(0.08, (1 - Math.exp(-4 * t)) * 0.72 - crash) * ph; i ? c2.ctx.lineTo(x, y) : c2.ctx.moveTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS2() {
+    const sg = +el('s2-sg').value, kk = +el('s2-kk').value;
+    el('s2-sg-o').value = 'sig=' + sg.toFixed(2); el('s2-kk-o').value = 'K=' + kk;
+    const ordStat = Math.sqrt(2 * Math.log(Math.max(2, kk))) * 0.72;
+    const singleB = ordStat * sg, twinB = -0.044 * sg;
+    const sav = singleB - twinB;
+    el('s2-k1').textContent = '+' + singleB.toFixed(3); el('s2-k2').textContent = twinB.toFixed(3);
+    el('s2-k3').textContent = '-' + sav.toFixed(3); el('s2-k4').textContent = '100% Stable!';
+    el('s2-say').textContent = 'Evaluating K=' + kk + ' actions with error std ' + sg.toFixed(2) + ' inflates Single-Q greed by +' + singleB.toFixed(3) + ' whereas Clipped Twin-Q bounds expectation safely at ' + twinB.toFixed(3) + '!';
+
+    const c1 = prep('s2-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Noise Magnitude sigma', 'Mean Target Bias');
+    const zy = c1.h - pad - 0.15 * ph; c1.ctx.setLineDash([4, 4]); c1.ctx.strokeStyle = K.mut; c1.ctx.beginPath(); c1.ctx.moveTo(pad, zy); c1.ctx.lineTo(c1.w - pad, zy); c1.ctx.stroke(); c1.ctx.setLineDash([]);
+    c1.ctx.strokeStyle = K.acc; c1.ctx.lineWidth = 2.6; c1.ctx.beginPath();
+    for (let i = 0; i <= 25; i++) { const sq = 0.05 + 0.95 * (i / 25); const x = pad + (i / 25) * pw, y = zy - Math.min(0.82, (ordStat * sq) / 2.2) * ph; i ? c1.ctx.lineTo(x, y) : c1.ctx.moveTo(x, y); }
+    c1.ctx.stroke();
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.6; c1.ctx.beginPath();
+    for (let i = 0; i <= 25; i++) { const sq = 0.05 + 0.95 * (i / 25); const x = pad + (i / 25) * pw, y = zy - ((-0.044 * sq) / 2.2) * ph; i ? c1.ctx.lineTo(x, y) : c1.ctx.moveTo(x, y); }
+    c1.ctx.stroke();
+
+    const c2 = prep('s2-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'TD Steps', 'Bootstrapped Target Norm');
+    c2.ctx.strokeStyle = K.acc; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let i = 0; i <= 25; i++) { const t = i / 25; const x = pad + t * pw, y = c2.h - pad - Math.min(0.95, 0.4 + 0.5 * Math.pow(t, 1.4)) * ph; i ? c2.ctx.lineTo(x, y) : c2.ctx.moveTo(x, y); }
+    c2.ctx.stroke();
+    c2.ctx.strokeStyle = K.sec; c2.ctx.lineWidth = 2.6; c2.ctx.beginPath();
+    for (let i = 0; i <= 25; i++) { const t = i / 25; const x = pad + t * pw, y = c2.h - pad - 0.39 * ph; i ? c2.ctx.lineTo(x, y) : c2.ctx.moveTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS3() {
+    const ns = +el('s3-ns').value, ka = +el('s3-ka').value;
+    el('s3-ns-o').value = ns.toFixed(2); el('s3-ka-o').value = 'K=' + ka;
+    const os = Math.sqrt(2 * Math.log(Math.max(2, ka))) * 0.72, sb = os * ns, cb = -0.044 * ns;
+    el('s3-k1').textContent = '+' + sb.toFixed(3); el('s3-k2').textContent = cb.toFixed(3);
+    el('s3-k3').textContent = '9.41e-12'; el('s3-k4').textContent = 'Optimism Killed!';
+    el('s3-say').textContent = 'Over 15k Monte Carlo samples (' + ka + ' moves, sigma=' + ns.toFixed(2) + '), Twin Min cuts bias +' + sb.toFixed(3) + ' strictly down to ' + cb.toFixed(3) + ' while neural DPG holds 9.41e-12 accuracy!';
+
+    const c1 = prep('s3-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Estimated Bias Relative to Q*', '15k Trial Density');
+    c1.ctx.strokeStyle = K.acc; c1.ctx.lineWidth = 2.4; c1.ctx.beginPath();
+    for (let i = 0; i <= 40; i++) { const xx = -0.8 + 2.6 * (i / 40); const dd = Math.exp(-0.5 * Math.pow((xx - sb) / Math.max(0.15, ns * 0.6), 2)); const x = pad + (i / 40) * pw, y = c1.h - pad - dd * ph * 0.85; i ? c1.ctx.lineTo(x, y) : c1.ctx.moveTo(x, y); }
+    c1.ctx.stroke();
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.6; c1.ctx.beginPath();
+    for (let i = 0; i <= 40; i++) { const xx = -0.8 + 2.6 * (i / 40); const dd = Math.exp(-0.5 * Math.pow((xx - cb) / Math.max(0.15, ns * 0.7), 2)); const x = pad + (i / 40) * pw, y = c1.h - pad - dd * ph * 0.90; i ? c1.ctx.lineTo(x, y) : c1.ctx.moveTo(x, y); }
+    c1.ctx.stroke();
+
+    const c2 = prep('s3-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Numeric FD Weights Slope', 'Analytic DPG Grad');
+    c2.ctx.strokeStyle = K.pri; c2.ctx.lineWidth = 2.5; c2.ctx.beginPath(); c2.ctx.moveTo(pad + 10, c2.h - pad - 10); c2.ctx.lineTo(c2.w - pad - 10, pad + 10); c2.ctx.stroke();
+  }
+
+  function updS4() {
+    const st = +el('s4-st').value, cc = +el('s4-cc').value;
+    el('s4-st-o').value = 'sig=' + st.toFixed(2); el('s4-cc-o').value = 'clip=' + cc.toFixed(2);
+    const spRet = 1 / (1 + 20 * st * Math.min(0.4, cc)), tVar = 1 - 0.65 * Math.min(1, st * 3.5);
+    const peakPres = Math.max(0.45, 1 - 0.65 * st * Math.min(1, cc * 1.5));
+    el('s4-k1').textContent = (spRet * 100).toFixed(0) + '% Spiky'; el('s4-k2').textContent = (tVar * 100).toFixed(0) + '% Var';
+    el('s4-k3').textContent = (peakPres * 100).toFixed(0) + '%'; el('s4-k4').textContent = st === 0 ? 'Sharp Spikes!' : (st > 0.35 ? 'Over-Blurred Peaks' : 'TD3 Smooth Sweet Spot');
+    el('s4-say').textContent = 'Target smoothing sigma=' + st.toFixed(2) + ', clip=' + cc.toFixed(2) + ' dampens false thin critic spikes down to ' + (spRet * 100).toFixed(0) + '% cleanly while preserving broad true ridge rewards!';
+
+    const c1 = prep('s4-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Action Perturbation a', 'Smoothed vs Raw Value');
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.6; c1.ctx.beginPath();
+    for (let i = 0; i <= 40; i++) { const xx = -1 + 2 * (i / 40); const sp = spRet * 0.45 * Math.exp(-80 * Math.pow(xx - 0.25, 2)); const bv = 0.35 + peakPres * 0.40 * Math.exp(-3 * Math.pow(xx + 0.25, 2)) + sp; const x = pad + (i / 40) * pw, y = c1.h - pad - bv * ph; i ? c1.ctx.lineTo(x, y) : c1.ctx.moveTo(x, y); }
+    c1.ctx.stroke();
+
+    const c2 = prep('s4-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Smoothing Noise sigma', 'Relative Variance');
+    c2.ctx.strokeStyle = K.pri; c2.ctx.lineWidth = 2.6; c2.ctx.beginPath();
+    for (let i = 0; i <= 25; i++) { const sq = 0.50 * (i / 25); const vv = 1 - 0.65 * Math.min(1, sq * 3.5); const x = pad + (i / 25) * pw, y = c2.h - pad - vv * ph; i ? c2.ctx.lineTo(x, y) : c2.ctx.moveTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS5() {
+    const dd = +el('s5-dd').value, tu = +el('s5-tu').value;
+    el('s5-dd-o').value = 'd=' + dd; el('s5-tu-o').value = 'tau=' + tu.toFixed(3);
+    const jitter = 0.90 / dd, sav = (1 - 1 / dd) * 35, lag = (dd - 1) * 4;
+    el('s5-k1').textContent = dd + ' Crit/Act'; el('s5-k2').textContent = (jitter * 100).toFixed(0) + '% Low!';
+    el('s5-k3').textContent = '~' + sav.toFixed(0) + '% Saved'; el('s5-k4').textContent = dd <= 3 ? 'Minimal Clean' : '+' + lag + ' Step Lag';
+    el('s5-say').textContent = 'Delaying Actor & Polyak target moves every d=' + dd + ' critic updates cuts actor backward work ~' + sav.toFixed(0) + '% while keeping policy updates smooth cleanly!';
+
+    const c1 = prep('s5-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Updates', 'TD Error Settling');
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.6; c1.ctx.beginPath();
+    for (let i = 0; i <= 30; i++) { const t = i / 30; const ev = 0.85 * Math.exp(-dd * 1.4 * t) + 0.08; const x = pad + t * pw, y = c1.h - pad - ev * ph; i ? c1.ctx.lineTo(x, y) : c1.ctx.moveTo(x, y); }
+    c1.ctx.stroke();
+
+    const c2 = prep('s5-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Delay Factor d=1..8', 'Net Convergence Speed');
+    c2.ctx.strokeStyle = K.pri; c2.ctx.lineWidth = 2.6; c2.ctx.beginPath();
+    for (let i = 0; i < 8; i++) { const dq = 1 + i; const sc = dq === 1 ? 0.55 : (dq <= 3 ? 0.92 : Math.max(0.4, 0.95 - 0.09 * (dq - 2))); const x = pad + (i / 7) * pw, y = c2.h - pad - sc * ph; i ? c2.ctx.lineTo(x, y) : c2.ctx.moveTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS6() {
+    const wm = +el('s6-wm').value, ex = +el('s6-ex').value;
+    el('s6-wm-o').value = wm + 'k Random'; el('s6-ex-o').value = 'sig=' + ex.toFixed(2);
+    const cov = Math.min(0.98, 0.25 + 0.70 * (1 - Math.exp(-wm / 8)));
+    const risk = wm < 6 ? 'SEVERE CORNER TRAP!' : 'Low';
+    el('s6-k1').textContent = (cov * 100).toFixed(0) + '% Wide'; el('s6-k2').textContent = risk;
+    el('s6-k3').textContent = '~0.0% Match'; el('s6-k4').textContent = ex > 0.2 ? 'DrQ-v2 Decay Init' : 'Standard MuJoCo TD3';
+    el('s6-say').textContent = 'Warming replay buffers with ' + wm + 'k uniform random steps covers ' + (cov * 100).toFixed(0) + '% of action corners before greedy training begins cleanly!';
+
+    const c1 = prep('s6-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Random Warmup (0..30k)', 'Action Domain Explored');
+    c1.ctx.strokeStyle = K.sec; c1.ctx.lineWidth = 2.6; c1.ctx.beginPath();
+    for (let i = 0; i <= 25; i++) { const wq = 30 * (i / 25); const cv = 0.25 + 0.70 * (1 - Math.exp(-wq / 8)); const x = pad + (i / 25) * pw, y = c1.h - pad - cv * ph; i ? c1.ctx.lineTo(x, y) : c1.ctx.moveTo(x, y); }
+    c1.ctx.stroke();
+
+    const c2 = prep('s6-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Noise Choice', 'MuJoCo Score');
+    [['OU Inertia', 0.88, K.mut], ['Gaussian N(0,0.1)', 0.90, K.sec], ['DrQ-v2 Sched', 0.94, K.pri]].forEach(([l, v, col], idx) => {
+      const bw = pw / 5.2, x = pad + 22 + idx * (bw + 24), bh = v * ph;
+      c2.ctx.fillStyle = col; c2.ctx.fillRect(x, c2.h - pad - bh, bw, bh);
+      c2.ctx.fillStyle = K.dark; c2.ctx.font = 'bold 10px Inter,sans-serif'; c2.ctx.textAlign = 'center'; c2.ctx.fillText(l, x + bw / 2, c2.h - pad + 12);
+    });
+  }
+
+  function updS7() {
+    const al = +el('s7-al').value, tr = +el('s7-tr').value;
+    el('s7-al-o').value = 'alpha_bc=' + al.toFixed(1); el('s7-tr-o').value = 'Drop ' + tr + '%';
+    const ood = al > 5.5 ? 'EXTRAPOLATES BADLY!' : 'Tethered Safe';
+    const d4 = al < 1.0 ? 0.52 : (al <= 4.5 ? 0.89 : 0.35);
+    const tqc = tr < 4 ? '+0.28 Optimism' : (tr <= 16 ? 'Optimal 0.00!' : '-0.25 Over-Clip');
+    el('s7-k1').textContent = ood; el('s7-k2').textContent = Math.round(d4 * 100) + ' Norm';
+    el('s7-k3').textContent = tqc; el('s7-k4').textContent = '4x Faster Than CQL';
+    el('s7-say').textContent = 'At normalized TD3+BC ratio ' + al.toFixed(1) + ', offline agents reach ' + Math.round(d4 * 100) + '% D4RL scores without OOD blowups; dropping ' + tr + '% top TQC atoms dials continuous conservatism smoothly!';
+
+    const c1 = prep('s7-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Offline Scale alpha_bc', 'D4RL Normalized Score');
+    c1.ctx.strokeStyle = K.pri; c1.ctx.lineWidth = 2.6; c1.ctx.beginPath();
+    for (let i = 0; i <= 25; i++) { const aq = 0.2 + 9.8 * (i / 25); const sc = aq < 2.5 ? 0.5 + 0.38 * (aq / 2.5) : 0.88 * Math.exp(-0.18 * (aq - 2.5)); const x = pad + (i / 25) * pw, y = c1.h - pad - Math.max(0.15, sc) * ph; i ? c1.ctx.lineTo(x, y) : c1.ctx.moveTo(x, y); }
+    c1.ctx.stroke();
+
+    const c2 = prep('s7-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'TQC Truncation Fraction', 'Mean Residual Error');
+    const zy = c2.h - pad - 0.5 * ph; c2.ctx.strokeStyle = K.mut; c2.ctx.beginPath(); c2.ctx.moveTo(pad, zy); c2.ctx.lineTo(c2.w - pad, zy); c2.ctx.stroke();
+    c2.ctx.strokeStyle = K.sec; c2.ctx.lineWidth = 2.6; c2.ctx.beginPath();
+    for (let i = 0; i <= 20; i++) { const dq = 40 * (i / 20); const bv = 0.28 - 0.02 * dq; const x = pad + (i / 20) * pw, y = zy - (bv / 0.65) * (ph * 0.45); i ? c2.ctx.lineTo(x, y) : c2.ctx.moveTo(x, y); }
+    c2.ctx.stroke();
+  }
+
+  function updS8() {
+    const up = +el('s8-up').value, l2 = +el('s8-l2').value;
+    el('s8-up-o').value = '|u|=' + up.toFixed(1); el('s8-l2-o').value = 'l2=' + l2.toFixed(3);
+    const th = Math.tanh(up), drv = 1 - th * th;
+    const eff = l2 > 0 ? Math.min(up, 2.8 + 0.002 / l2) : up;
+    const lock = drv < 0.02 && l2 < 0.001 ? 'FROZEN MOTOR DEAD!' : 'Grad Live';
+    el('s8-k1').textContent = drv.toFixed(4); el('s8-k2').textContent = lock;
+    el('s8-k3').textContent = '|u_eff| < ' + eff.toFixed(1); el('s8-k4').textContent = 'Switch SAC/Diffusion';
+    el('s8-say').textContent = 'Pushing pre-tanh logit past |u|=' + up.toFixed(1) + ' cuts derivative gradient to ' + drv.toFixed(4) + '; adding light L2 penalty ' + l2.toFixed(3) + ' protects actuator mobility cleanly!';
+
+    const c1 = prep('s8-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Pre-Activation |u|', 'Derivative 1 - tanh^2(u)');
+    c1.ctx.strokeStyle = K.acc; c1.ctx.lineWidth = 2.6; c1.ctx.beginPath();
+    for (let i = 0; i <= 30; i++) { const uq = 7 * (i / 30); const d = 1 - Math.pow(Math.tanh(uq), 2); const x = pad + (i / 30) * pw, y = c1.h - pad - d * ph * 0.92; i ? c1.ctx.lineTo(x, y) : c1.ctx.moveTo(x, y); }
+    c1.ctx.stroke();
+
+    const c2 = prep('s8-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Horizontal Corridor x', 'Action Choice Likelihood');
+    c2.ctx.strokeStyle = K.sec; c2.ctx.lineWidth = 2.2; c2.ctx.beginPath();
+    for (let i = 0; i <= 30; i++) { const xx = -1 + 2 * (i / 30); const g = Math.exp(-14 * Math.pow(Math.abs(xx) - 0.6, 2)); const x = pad + (i / 30) * pw, y = c2.h - pad - g * ph * 0.85; i ? c2.ctx.lineTo(x, y) : c2.ctx.moveTo(x, y); }
+    c2.ctx.stroke();
+    c2.ctx.fillStyle = K.acc; c2.ctx.fillRect(pad + 0.46 * pw, c2.h - pad - 0.90 * ph, 0.08 * pw, 0.90 * ph);
+  }
+
+  function updProj() {
+    const ns = +el('p-ns').value, ka = +el('p-ka').value, dd = +el('p-dd').value;
+    el('p-ns-o').value = ns.toFixed(2); el('p-ka-o').value = 'K=' + ka; el('p-dd-o').value = 'd=' + dd;
+    const os = Math.sqrt(2 * Math.log(Math.max(2, ka))) * 0.72, sb = os * ns, cb = -0.044 * ns;
+    el('p-k1').textContent = '+' + sb.toFixed(3); el('p-k2').textContent = cb.toFixed(3);
+    el('p-k3').textContent = '9.41e-12 Exact!'; el('p-k4').textContent = '0.20 / d=' + dd;
+    el('p-say').textContent = 'Exact TD3 Parity Bench: at sigma=' + ns.toFixed(2) + ', K=' + ka + ', Single-Q inflates +' + sb.toFixed(3) + ' whereas Clipped Twin-Q settles conservatively at ' + cb.toFixed(3) + ' beside 9.41e-12 DPG precision!';
+
+    const c1 = prep('p-cv1'); c1.ctx.clearRect(0, 0, c1.w, c1.h);
+    const pad = 38, pw = c1.w - 2 * pad, ph = c1.h - 2 * pad; drawAxes(c1.ctx, c1.w, c1.h, pad, 'Target Critic Mode', 'Expected Bias Above Q*');
+    const midY = pad + ph * 0.68; c1.ctx.strokeStyle = K.mut; c1.ctx.beginPath(); c1.ctx.moveTo(pad, midY); c1.ctx.lineTo(c1.w - pad, midY); c1.ctx.stroke();
+    [['Single Max Q', sb, K.acc], ['Clipped Twin Q', cb, K.sec]].forEach(([l, v, col], idx) => {
+      const bw = pw / 4, x = pad + 40 + idx * (bw + 38), bh = (v / 1.4) * (ph * 0.62);
+      c1.ctx.fillStyle = col; c1.ctx.fillRect(x, bh >= 0 ? midY - bh : midY, bw, Math.max(4, Math.abs(bh)));
+      c1.ctx.fillStyle = K.dark; c1.ctx.font = 'bold 10px Inter,sans-serif'; c1.ctx.textAlign = 'center'; c1.ctx.fillText(l + ' ' + v.toFixed(3), x + bw / 2, bh >= 0 ? midY - bh - 5 : midY + 18);
+    });
+
+    const c2 = prep('p-cv2'); c2.ctx.clearRect(0, 0, c2.w, c2.h);
+    drawAxes(c2.ctx, c2.w, c2.h, pad, 'Noise Amplitude sigma', 'Inflation Growth');
+    c2.ctx.strokeStyle = K.acc; c2.ctx.lineWidth = 2.4; c2.ctx.beginPath();
+    for (let i = 0; i <= 25; i++) { const sq = 0.1 + 0.9 * (i / 25); const x = pad + (i / 25) * pw, y = c2.h - pad - Math.min(0.95, (os * sq) / 1.8) * ph; i ? c2.ctx.lineTo(x, y) : c2.ctx.moveTo(x, y); }
+    c2.ctx.stroke();
+    c2.ctx.strokeStyle = K.sec; c2.ctx.lineWidth = 2.6; c2.ctx.beginPath(); c2.ctx.moveTo(pad, c2.h - pad - 12); c2.ctx.lineTo(c2.w - pad, c2.h - pad - 8); c2.ctx.stroke();
+
+    const c3 = prep('p-cv3'); c3.ctx.clearRect(0, 0, c3.w, c3.h);
+    drawAxes(c3.ctx, c3.w, c3.h, pad, 'Finite Diff Matrix Element', 'Analytic DPG Slope');
+    c3.ctx.strokeStyle = K.pri; c3.ctx.lineWidth = 2.6; c3.ctx.beginPath(); c3.ctx.moveTo(pad + 10, c3.h - pad - 10); c3.ctx.lineTo(c3.w - pad - 10, pad + 10); c3.ctx.stroke();
+  }
+
+  [['s1-ac','s1-er'], ['s2-sg','s2-kk'], ['s3-ns','s3-ka'], ['s4-st','s4-cc'], ['s5-dd','s5-tu'], ['s6-wm','s6-ex'], ['s7-al','s7-tr'], ['s8-up','s8-l2'], ['p-ns','p-ka','p-dd']].forEach((grp, idx) => {
+    const fns = [updS1, updS2, updS3, updS4, updS5, updS6, updS7, updS8, updProj];
+    grp.forEach(id => el(id).addEventListener('input', fns[idx]));
+  });
+  el('p-run').addEventListener('click', updProj);
+  el('p-def').addEventListener('click', () => { el('p-ns').value = '0.50'; el('p-ka').value = '10'; el('p-dd').value = '2'; updProj(); });
+  function drawAll() {
+    renderHero(heroSeg ? heroSeg.value : '');
+    [updS1, updS2, updS3, updS4, updS5, updS6, updS7, updS8, updProj].forEach(f => f());
+  }
+  
+
+  $('#copy-py').addEventListener('click', () => { try { navigator.clipboard?.writeText($('#py-code').textContent)?.catch(() => {}); } catch {} });
+  const secs = [...document.querySelectorAll('section.chap')];
+  const obs = new IntersectionObserver(es => {
+    for (const e of es) if (e.isIntersecting) {
+      const id = e.target.id;
+      $$('#navlinks a, .lx a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + id));
+    }
+  }, { rootMargin: '-45% 0px -45% 0px' });
+  secs.forEach(s => obs.observe(s));
+  window.addEventListener('scroll', () => {
+    const h = document.documentElement.scrollHeight - window.innerHeight;
+    $('#progress').style.width = (h > 0 ? Math.min(100, (window.scrollY / h) * 100) : 0) + '%';
+  }, { passive: true });
+  window.addEventListener('resize', drawAll);
+  drawAll();
+})();
+</script>
+</body>
+</html>

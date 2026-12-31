@@ -304,16 +304,16 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 | 18.8 | Difference-in-Differences | difference-in-differences | done | `142KB, 8524w, 20cv, 26eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 18.9 | Regression Discontinuity | regression-discontinuity | done | `138KB, 8500w, 20cv, 25eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 18.10 | Treatment-Effect Estimation | treatment-effect-estimation | done | `138KB, 8515w, 20cv, 26eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
-| 18.11 | Uncertainty Calibration | uncertainty-calibration | pending | pending | pending | pending | planned |
-| 18.12 | Conformal Prediction | conformal-prediction | pending | pending | pending | pending | planned |
+| 18.11 | Uncertainty Calibration | uncertainty-calibration | done | `144KB, 8502w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 18.12 | Conformal Prediction | conformal-prediction | done | `142KB, 8597w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 
 ### Part 19: Advanced Reinforcement Learning & Embodied AI (14 chapters)
 
 | Ch. | Title | Slug | Implemented | Quality Metrics | Python | Browser QA | Index & Deployed |
 |---|---|---|---|---|---|---|---|
-| 19.1 | Proximal Policy Optimisation | proximal-policy-optimisation | pending | pending | pending | pending | planned |
-| 19.2 | Soft Actor-Critic | soft-actor-critic | pending | pending | pending | pending | planned |
-| 19.3 | TD3 and Continuous Control | td3-continuous-control | pending | pending | pending | pending | planned |
+| 19.1 | Proximal Policy Optimisation | proximal-policy-optimisation | done | `138KB, 8569w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 19.2 | Soft Actor-Critic | soft-actor-critic | done | `139KB, 8562w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 19.3 | TD3 and Continuous Control | td3-continuous-control | done | `141KB, 8514w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 19.4 | Distributional Reinforcement Learning | distributional-reinforcement-learning | pending | pending | pending | pending | planned |
 | 19.5 | Offline Reinforcement Learning | offline-reinforcement-learning | pending | pending | pending | pending | planned |
 | 19.6 | Imitation Learning | imitation-learning | pending | pending | pending | pending | planned |
