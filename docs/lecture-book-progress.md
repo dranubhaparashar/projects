@@ -424,11 +424,11 @@ All existing sections, equations, interactive controls, and URLs preserved verba
 | 25.4 | Swarm Intelligence | swarm-intelligence | done | `143KB, 8559w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 25.5 | Artificial Immune Systems | artificial-immune-systems | done | `145KB, 8538w, 20cv, 25eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
 | 25.6 | Neuro-Symbolic AI | neuro-symbolic-ai | done | `145KB, 8555w, 20cv, 25eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
-| 25.7 | Program Synthesis and Inductive Logic Programming | program-synthesis-ilp | pending | pending | pending | pending | planned |
-| 25.8 | Reservoir Computing | reservoir-computing | pending | pending | pending | pending | planned |
-| 25.9 | Spiking Neural Networks | spiking-neural-networks | pending | pending | pending | pending | planned |
-| 25.10 | Neuromorphic Computing | neuromorphic-computing | pending | pending | pending | pending | planned |
-| 25.11 | Quantum Machine Learning | quantum-machine-learning | pending | pending | pending | pending | planned |
+| 25.7 | Program Synthesis and Inductive Logic Programming | program-synthesis-ilp | done | `144KB, 8539w, 20cv, 25eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 25.8 | Reservoir Computing | reservoir-computing | done | `142KB, 8593w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 25.9 | Spiking Neural Networks | spiking-neural-networks | done | `141KB, 8519w, 20cv, 24eq, 16how` | OK | desktop+mobile clean | indexed (branch) |
+| 25.10 | Neuromorphic Computing | neuromorphic-computing | done | `140KB, 8650w, 20cv, 24eq, 9how` | OK | desktop+mobile clean | indexed (branch) |
+| 25.11 | Quantum Machine Learning | quantum-machine-learning | done | `141KB, 8658w, 20cv, 24eq, 9how` | OK | desktop+mobile clean | indexed (branch) |
 
 ### Part 26: Data-Centric, Adaptive & Automated AI (8 chapters)
 
