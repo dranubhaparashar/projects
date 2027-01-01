@@ -2,7 +2,11 @@
 import { onMount, tick } from "svelte";
 import type { LibraryCatalogPayload, SearchBookRecord } from "@/lib/lectures-library";
 import {
+	escapeHtml,
+	executeHybridSearch,
 	highlightQueryMatches,
+	type HybridSearchResult,
+	type PagefindModuleLike,
 	type RankedSearchResult,
 	rankLibrarySearch,
 	SUGGESTED_SEARCH_QUERIES,
@@ -10,7 +14,7 @@ import {
 
 export let baseUrl = "/projects";
 export let initialBookFilter = "all";
-export let placeholder = "Search 400 chapters across 27 books, concepts, algorithms, sections...";
+export let placeholder = "Search all 400 chapters across 27 books, concepts, sections & full text...";
 export let compact = false;
 
 let isOpen = false;
@@ -19,8 +23,22 @@ let bookFilter = initialBookFilter;
 let liveOnly = false;
 let activeIndex = 0;
 let catalog: LibraryCatalogPayload | null = null;
+let pagefindMod: PagefindModuleLike | null = null;
 let loadError = "";
 let loading = false;
+let searchingFullText = false;
+let searchSeq = 0;
+let pfDebounceTimer = 0;
+
+let hybrid: HybridSearchResult = {
+	query: "",
+	correctedQuery: null,
+	matchNote: null,
+	dedicated: [],
+	covered: [],
+	pagefindActive: false,
+	totalCount: 0,
+};
 
 let triggerEl: HTMLButtonElement | null = null;
 let inputEl: HTMLInputElement | null = null;
@@ -52,11 +70,91 @@ async function ensureCatalog(): Promise<void> {
 	}
 }
 
+async function ensurePagefind(): Promise<PagefindModuleLike | null> {
+	if (pagefindMod) return pagefindMod;
+	if (typeof window === "undefined") return null;
+	if (window.pagefind && typeof window.pagefind.search === "function") {
+		pagefindMod = window.pagefind as PagefindModuleLike;
+		return pagefindMod;
+	}
+	try {
+		const scriptUrl = joinBase("/pagefind/pagefind.js");
+		const headRes = await fetch(scriptUrl, { method: "HEAD" });
+		if (!headRes.ok) return null;
+		const mod = (await import(/* @vite-ignore */ scriptUrl)) as PagefindModuleLike;
+		if (typeof mod.options === "function") {
+			await mod.options({ excerptLength: 24 }).catch(() => {});
+		}
+		if (typeof mod.init === "function") {
+			await mod.init().catch(() => {});
+		}
+		if (typeof mod.search === "function") {
+			pagefindMod = mod;
+			return pagefindMod;
+		}
+	} catch {
+		// Graceful fallback to instant catalog mode in dev mode
+	}
+	return null;
+}
+
+function runInstantAndHybridSearch(): void {
+	if (!catalog) return;
+	const qTrim = query.trim();
+	const seq = ++searchSeq;
+
+	// 1. Instant synchronous catalog classification while Pagefind fetches full-text hits
+	const instantHits = rankLibrarySearch(catalog, query, {
+		bookFilter,
+		liveOnly,
+		limit: 40,
+	});
+	const instDedicated = instantHits.filter((h) => h.kind === "dedicated").slice(0, 16);
+	const instCovered = instantHits.filter((h) => h.kind === "covered").slice(0, 24);
+	hybrid = {
+		query: qTrim,
+		correctedQuery: null,
+		matchNote: instantHits.find((h) => h.matchNote)?.matchNote ?? null,
+		dedicated: instDedicated,
+		covered: instCovered,
+		pagefindActive: Boolean(pagefindMod),
+		totalCount: instDedicated.length + instCovered.length,
+	};
+	activeIndex = 0;
+
+	if (!qTrim) {
+		searchingFullText = false;
+		return;
+	}
+
+	window.clearTimeout(pfDebounceTimer);
+	searchingFullText = true;
+	pfDebounceTimer = window.setTimeout(async () => {
+		const pf = await ensurePagefind();
+		if (seq !== searchSeq || !catalog) {
+			if (seq === searchSeq) searchingFullText = false;
+			return;
+		}
+		const res = await executeHybridSearch(catalog, query, {
+			bookFilter,
+			liveOnly,
+			pagefind: pf,
+			dedicatedLimit: 16,
+			coveredLimit: 24,
+		});
+		if (seq !== searchSeq) return;
+		hybrid = res;
+		searchingFullText = false;
+	}, 90);
+}
+
 export async function openSearch(prefill?: string): Promise<void> {
 	isOpen = true;
 	if (prefill !== undefined) query = prefill;
 	activeIndex = 0;
 	await ensureCatalog();
+	void ensurePagefind();
+	runInstantAndHybridSearch();
 	await tick();
 	inputEl?.focus();
 	inputEl?.select();
@@ -75,12 +173,18 @@ function getResultHref(r: RankedSearchResult, anchorId?: string): string {
 	return joinBase(`/lectures/books/${r.book.id}/#ch-${encodeURIComponent(r.chapter.n)}`);
 }
 
-$: results = catalog
-	? rankLibrarySearch(catalog, query, { bookFilter, liveOnly, limit: 28 })
-	: [];
+$: if (catalog && isOpen) {
+	// Re-run cleanly whenever query, bookFilter, or liveOnly changes
+	query;
+	bookFilter;
+	liveOnly;
+	runInstantAndHybridSearch();
+}
 
-$: if (activeIndex >= results.length) {
-	activeIndex = Math.max(0, results.length - 1);
+$: flatResults = [...hybrid.dedicated, ...hybrid.covered];
+
+$: if (activeIndex >= flatResults.length) {
+	activeIndex = Math.max(0, flatResults.length - 1);
 }
 
 $: booksList = (catalog?.books || []) as SearchBookRecord[];
@@ -106,26 +210,28 @@ function handleGlobalKeydown(e: KeyboardEvent): void {
 		e.preventDefault();
 		closeSearch();
 	} else if (e.key === "ArrowDown") {
-		if (results.length > 0) {
+		if (flatResults.length > 0) {
 			e.preventDefault();
-			activeIndex = (activeIndex + 1) % results.length;
+			activeIndex = (activeIndex + 1) % flatResults.length;
 		}
 	} else if (e.key === "ArrowUp") {
-		if (results.length > 0) {
+		if (flatResults.length > 0) {
 			e.preventDefault();
-			activeIndex = (activeIndex - 1 + results.length) % results.length;
+			activeIndex = (activeIndex - 1 + flatResults.length) % flatResults.length;
 		}
-	} else if (e.key === "Enter" && document.activeElement === inputEl && results[activeIndex]) {
+	} else if (e.key === "Enter" && document.activeElement === inputEl && flatResults[activeIndex]) {
 		e.preventDefault();
-		const hit = results[activeIndex];
+		const hit = flatResults[activeIndex];
 		const anchor = hit.matchingSections[0]?.id;
 		window.location.href = getResultHref(hit, anchor);
 	}
 }
 
 onMount(() => {
-	// Preload compact index silently when idle so Ctrl+K feels instant
-	const timer = window.setTimeout(() => void ensureCatalog(), 400);
+	const timer = window.setTimeout(() => {
+		void ensureCatalog();
+		void ensurePagefind();
+	}, 400);
 	const onOpenCustom = (ev: Event) => {
 		const ce = ev as CustomEvent<{ query?: string; bookId?: string }>;
 		if (ce.detail?.bookId) bookFilter = ce.detail.bookId;
@@ -135,6 +241,7 @@ onMount(() => {
 	window.addEventListener("library:open-search", onOpenCustom);
 	return () => {
 		window.clearTimeout(timer);
+		window.clearTimeout(pfDebounceTimer);
 		window.removeEventListener("keydown", handleGlobalKeydown);
 		window.removeEventListener("library:open-search", onOpenCustom);
 	};
@@ -185,8 +292,8 @@ onMount(() => {
 						bind:value={query}
 						type="search"
 						class="lib-modal-input"
-						aria-label="Search books, chapters, topics and sections"
-						placeholder="Search concepts (e.g. Bayesian inference, Random Forest, TensorRT, 6.22)..."
+						aria-label="Search books, chapters, topics, section headings, and full chapter text"
+						placeholder="Search any topic (e.g. bias variance, KL divergence, cross-validation, Gait)..."
 						autocomplete="off"
 						spellcheck="false"
 					/>
@@ -236,72 +343,150 @@ onMount(() => {
 
 			<div class="lib-modal-body" aria-live="polite">
 				{#if loading}
-					<p class="lib-empty">Loading 27-volume catalog index...</p>
+					<p class="lib-empty">Loading 27-volume textbook &amp; full-text index...</p>
 				{:else if loadError}
 					<p class="lib-empty">Could not load search index ({loadError}).</p>
 				{:else if !query.trim() && bookFilter === "all"}
 					<div class="lib-empty-guide">
 						<p class="lib-empty-lead">
 							Search across <strong>{catalog?.stats.totalBooks ?? 27} book volumes</strong>,{" "}
-							<strong>{catalog?.stats.liveChapters ?? 217} published lectures</strong>, section anchors and{" "}
-							<strong>{catalog?.stats.plannedChapters ?? 183} planned syllabus chapters</strong>.
+							<strong>{catalog?.stats.liveChapters ?? 400} live chapters</strong>, section headings, and full explanatory prose.
 						</p>
 						<p class="lib-empty-sub">
-							Shortcuts: <kbd>↑</kbd> <kbd>↓</kbd> navigate · <kbd>Enter</kbd> open chapter or matched section · <kbd>Esc</kbd> close.
+							Supports typo correction &amp; AI/ML synonyms (e.g. <em>KL divergence / relative entropy</em>, <em>k-fold / cross-validation</em>).<br />
+							Shortcuts: <kbd>↑</kbd> <kbd>↓</kbd> navigate · <kbd>Enter</kbd> jump to chapter/section · <kbd>Esc</kbd> close.
 						</p>
 					</div>
-				{:else if results.length === 0}
-					<div class="lib-empty-guide">
-						<p class="lib-empty-lead">No chapters matched &ldquo;{query}&rdquo;.</p>
+				{:else if flatResults.length === 0 && !searchingFullText}
+					<div class="lib-empty-guide" role="status">
+						<p class="lib-empty-lead">Not found in the {catalog?.stats.totalChapters ?? 400} chapters</p>
 						<p class="lib-empty-sub">
-							Try broadening the book filter to <em>All 27 Volumes</em>, unchecking <em>Published chapters only</em>, or picking a topic chip above.
+							No chapter titles, headings, synonyms, or full-text passages matched &ldquo;{query.trim()}&rdquo;
+							{bookFilter !== "all" ? " inside this volume." : "."}
 						</p>
+						{#if bookFilter !== "all"}
+							<button type="button" class="lib-reset-scope-btn" on:click={() => { bookFilter = "all"; inputEl?.focus(); }}>
+								Search all {catalog?.stats.totalChapters ?? 400} chapters instead
+							</button>
+						{/if}
 					</div>
 				{:else}
-					<div class="lib-results-meta">
-						Showing {results.length}{results.length === 28 ? "+" : ""} matching chapter{results.length === 1 ? "" : "s"}
+					<div class="lib-results-meta-row">
+						<span class="lib-results-meta">
+							{flatResults.length} match{flatResults.length === 1 ? "" : "es"}
+							{#if searchingFullText} · scanning full chapter text…{:else if hybrid.pagefindActive} · Catalog + Full-Text{/if}
+						</span>
+						{#if hybrid.matchNote}
+							<span class="lib-match-note">{hybrid.matchNote}</span>
+						{/if}
 					</div>
-					<ul class="lib-results-list" role="listbox" aria-label="Search results">
-						{#each results as hit, idx (`${hit.book.id}-${hit.chapter.n}`)}
-							<li class="lib-result-item" class:is-selected={idx === activeIndex} class:is-planned={!hit.chapter.h}>
-								<div class="lib-result-top">
-									<span class="lib-result-book">
-										Part {hit.book.roman} · {hit.book.short} · {hit.book.name}
-									</span>
-									{#if hit.chapter.h}
-										<span class="lib-badge is-live">Published{hit.chapter.l ? ` · ${hit.chapter.l}` : ""}</span>
-									{:else}
-										<span class="lib-badge is-planned">Planned syllabus</span>
-									{/if}
-								</div>
 
-								<a
-									href={getResultHref(hit)}
-									class="lib-result-title"
-									data-no-swup={hit.chapter.h ? "" : undefined}
-									on:mouseenter={() => (activeIndex = idx)}
-								>
-									<span class="lib-ch-num">Ch. {hit.chapter.n}</span>
-									<span>{@html highlightQueryMatches(hit.chapter.t, query)}</span>
-								</a>
+					{#if hybrid.dedicated.length > 0}
+						<section class="lib-result-group" aria-label="Dedicated Chapters">
+							<h3 class="lib-group-heading">
+								Dedicated Chapters <span class="lib-group-count">{hybrid.dedicated.length}</span>
+							</h3>
+							<ul class="lib-results-list" role="listbox" aria-label="Dedicated Chapters">
+								{#each hybrid.dedicated as hit, idx (`ded-${hit.book.id}-${hit.chapter.n}`)}
+									<li class="lib-result-item" class:is-selected={idx === activeIndex} class:is-planned={!hit.chapter.h}>
+										<div class="lib-result-top">
+											<span class="lib-result-book">
+												Part {hit.book.roman} · {hit.book.short} · {hit.book.name}
+											</span>
+											{#if hit.chapter.h}
+												<span class="lib-badge is-live">Published{hit.chapter.l ? ` · ${hit.chapter.l}` : ""}</span>
+											{:else}
+												<span class="lib-badge is-planned">Planned syllabus</span>
+											{/if}
+										</div>
 
-								<p class="lib-result-summary">
-									{@html highlightQueryMatches(hit.chapter.s, query)}
-								</p>
+										<a
+											href={getResultHref(hit)}
+											class="lib-result-title"
+											data-no-swup={hit.chapter.h ? "" : undefined}
+											on:mouseenter={() => (activeIndex = idx)}
+										>
+											<span class="lib-ch-num">Ch. {hit.chapter.n}</span>
+											<span>{@html highlightQueryMatches(hit.chapter.t, query)}</span>
+										</a>
 
-								{#if hit.matchingSections.length > 0 && hit.chapter.h}
-									<div class="lib-sec-jumps" aria-label="Matching sections in chapter">
-										<span class="lib-sec-label">Jump to section:</span>
-										{#each hit.matchingSections as sec (sec.id)}
-											<a href={getResultHref(hit, sec.id)} class="lib-sec-link" data-no-swup>
-												#{@html highlightQueryMatches(sec.label, query)}
-											</a>
-										{/each}
-									</div>
-								{/if}
-							</li>
-						{/each}
-					</ul>
+										<p class="lib-result-summary">
+											{#if hit.excerptHtml}
+												{@html hit.excerptHtml}
+											{:else}
+												{@html highlightQueryMatches(hit.chapter.s, query)}
+											{/if}
+										</p>
+
+										{#if hit.matchingSections.length > 0 && hit.chapter.h}
+											<div class="lib-sec-jumps" aria-label="Matching sections in chapter">
+												<span class="lib-sec-label">Jump to section:</span>
+												{#each hit.matchingSections as sec (sec.id)}
+													<a href={getResultHref(hit, sec.id)} class="lib-sec-link" data-no-swup>
+														#{@html highlightQueryMatches(sec.label, query)}
+													</a>
+												{/each}
+											</div>
+										{/if}
+									</li>
+								{/each}
+							</ul>
+						</section>
+					{/if}
+
+					{#if hybrid.covered.length > 0}
+						<section class="lib-result-group" aria-label="Covered Inside Chapters">
+							<h3 class="lib-group-heading">
+								Covered Inside Chapters <span class="lib-group-count">{hybrid.covered.length}</span>
+							</h3>
+							<ul class="lib-results-list" role="listbox" aria-label="Covered Inside Chapters">
+								{#each hybrid.covered as hit, idx (`cov-${hit.book.id}-${hit.chapter.n}`)}
+									{@const flatIdx = hybrid.dedicated.length + idx}
+									<li class="lib-result-item" class:is-selected={flatIdx === activeIndex} class:is-planned={!hit.chapter.h}>
+										<div class="lib-result-top">
+											<span class="lib-result-book">
+												Part {hit.book.roman} · {hit.book.short} · {hit.book.name}
+											</span>
+											{#if hit.chapter.h}
+												<span class="lib-badge is-live">Published{hit.chapter.l ? ` · ${hit.chapter.l}` : ""}</span>
+											{:else}
+												<span class="lib-badge is-planned">Planned syllabus</span>
+											{/if}
+										</div>
+
+										<a
+											href={getResultHref(hit, hit.matchingSections[0]?.id)}
+											class="lib-result-title"
+											data-no-swup={hit.chapter.h ? "" : undefined}
+											on:mouseenter={() => (activeIndex = flatIdx)}
+										>
+											<span class="lib-ch-num">Ch. {hit.chapter.n}</span>
+											<span>{@html escapeHtml(hit.chapter.t)}</span>
+										</a>
+
+										<p class="lib-result-summary">
+											{#if hit.excerptHtml}
+												{@html hit.excerptHtml}
+											{:else}
+												{@html highlightQueryMatches(hit.chapter.s, query)}
+											{/if}
+										</p>
+
+										{#if hit.matchingSections.length > 0 && hit.chapter.h}
+											<div class="lib-sec-jumps" aria-label="Direct section links">
+												<span class="lib-sec-label">Jump to section:</span>
+												{#each hit.matchingSections as sec (sec.id)}
+													<a href={getResultHref(hit, sec.id)} class="lib-sec-link" data-no-swup>
+														#{@html highlightQueryMatches(sec.label, query)}
+													</a>
+												{/each}
+											</div>
+										{/if}
+									</li>
+								{/each}
+							</ul>
+						</section>
+					{/if}
 				{/if}
 			</div>
 		</div>
@@ -373,8 +558,8 @@ onMount(() => {
 		padding: clamp(0.75rem, 5vh, 3.5rem) 1rem 1rem;
 	}
 	.lib-modal {
-		width: min(760px, 100%);
-		max-height: min(82vh, 720px);
+		width: min(780px, 100%);
+		max-height: min(84vh, 740px);
 		display: flex;
 		flex-direction: column;
 		border-radius: 1rem;
@@ -387,7 +572,7 @@ onMount(() => {
 		padding: 0.9rem 1rem;
 		border-bottom: 1px solid var(--border-subtle);
 		display: grid;
-		gap: 0.7rem;
+		gap: 0.65rem;
 		background: var(--bg-soft);
 	}
 	.lib-modal-input-row {
@@ -488,6 +673,9 @@ onMount(() => {
 		overflow-y: auto;
 		padding: 0.85rem 1rem 1rem;
 		flex: 1;
+		display: grid;
+		gap: 0.85rem;
+		align-content: start;
 	}
 	.lib-empty-guide,
 	.lib-empty {
@@ -496,13 +684,15 @@ onMount(() => {
 		color: var(--text-secondary);
 	}
 	.lib-empty-lead {
-		font-size: 0.96rem;
+		font-size: 1rem;
+		font-weight: 600;
 		color: var(--text-primary);
 		margin-bottom: 0.4rem;
 	}
 	.lib-empty-sub {
 		font-size: 0.84rem;
 		color: var(--text-muted);
+		line-height: 1.5;
 	}
 	.lib-empty-sub kbd {
 		font-family: var(--font-mono);
@@ -512,12 +702,59 @@ onMount(() => {
 		border: 1px solid var(--border-subtle);
 		background: var(--bg-soft);
 	}
+	.lib-reset-scope-btn {
+		margin-top: 0.75rem;
+		font-size: 0.82rem;
+		font-weight: 600;
+		padding: 0.42rem 0.85rem;
+		border-radius: 999px;
+		border: 1px solid var(--primary);
+		background: color-mix(in srgb, var(--primary) 10%, transparent);
+		color: var(--primary);
+		cursor: pointer;
+	}
+	.lib-results-meta-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.45rem;
+	}
 	.lib-results-meta {
 		font-size: 0.76rem;
 		text-transform: uppercase;
 		letter-spacing: 0.08em;
 		color: var(--text-muted);
-		margin-bottom: 0.55rem;
+	}
+	.lib-match-note {
+		font-size: 0.76rem;
+		color: var(--primary);
+		font-weight: 500;
+	}
+	.lib-result-group {
+		display: grid;
+		gap: 0.45rem;
+	}
+	.lib-group-heading {
+		display: flex;
+		align-items: center;
+		gap: 0.45rem;
+		font-size: 0.8rem;
+		font-weight: 700;
+		text-transform: uppercase;
+		letter-spacing: 0.08em;
+		color: var(--text-secondary);
+		margin: 0.15rem 0 0;
+		padding-bottom: 0.3rem;
+		border-bottom: 1px dashed var(--border-subtle);
+	}
+	.lib-group-count {
+		font-family: var(--font-mono);
+		font-size: 0.72rem;
+		padding: 0.08rem 0.42rem;
+		border-radius: 999px;
+		background: var(--bg-soft);
+		color: var(--text-muted);
 	}
 	.lib-results-list {
 		list-style: none;

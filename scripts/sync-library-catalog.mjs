@@ -51,3 +51,20 @@ const kb = (Buffer.byteLength(JSON.stringify(payload), "utf-8") / 1024).toFixed(
 console.log(
 	`Synced library-catalog.json: ${payload.stats.totalBooks} books, ${payload.stats.totalChapters} chapters (${payload.stats.liveChapters} live, ${payload.stats.plannedChapters} planned) · ${kb} KB`,
 );
+
+// Also emit standalone ESM library-search-engine.js for public/lectures/library-reader.js
+const engineTsPath = path.join(ROOT, "src/lib/library-search-engine.ts");
+const engineJs = ts.transpileModule(fs.readFileSync(engineTsPath, "utf-8"), {
+	compilerOptions: {
+		module: ts.ModuleKind.ES2022,
+		target: ts.ScriptTarget.ES2022,
+		removeComments: false,
+	},
+}).outputText;
+const engineOutPath = path.join(ROOT, "public/lectures/library-search-engine.js");
+fs.writeFileSync(
+	engineOutPath,
+	`// Auto-generated from src/lib/library-search-engine.ts by scripts/sync-library-catalog.mjs\n${engineJs}`,
+	"utf-8",
+);
+console.log(`Synced public/lectures/library-search-engine.js (${(Buffer.byteLength(engineJs, "utf-8") / 1024).toFixed(1)} KB)`);

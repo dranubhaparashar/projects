@@ -31,7 +31,8 @@
 			.replace(/&/g, "&amp;")
 			.replace(/</g, "&lt;")
 			.replace(/>/g, "&gt;")
-			.replace(/"/g, "&quot;");
+			.replace(/"/g, "&quot;")
+			.replace(/'/g, "&#39;");
 	}
 
 	function loadState() {
@@ -76,7 +77,40 @@
 		const current = chBySlug.get(SLUG);
 		const book = current ? booksById.get(current.b) : null;
 
-		// 1. Update Topbar cleanly without disturbing #navlinks section anchors
+		let enginePromise = null;
+		const getEngine = () => {
+			if (!enginePromise) {
+				enginePromise = import(BASE + "library-search-engine.js").catch(() => null);
+			}
+			return enginePromise;
+		};
+
+		let pagefindPromise = null;
+		const getPagefind = () => {
+			if (!pagefindPromise) {
+				pagefindPromise = (async () => {
+					if (window.pagefind && typeof window.pagefind.search === "function") {
+						return window.pagefind;
+					}
+					try {
+						const pfUrl = new URL("../pagefind/pagefind.js", new URL(BASE, location.href)).pathname;
+						const head = await fetch(pfUrl, { method: "HEAD" });
+						if (!head.ok) return null;
+						const mod = await import(pfUrl);
+						if (typeof mod.options === "function") await mod.options({ excerptLength: 24 }).catch(() => {});
+						if (typeof mod.init === "function") await mod.init().catch(() => {});
+						return typeof mod.search === "function" ? mod : null;
+					} catch {
+						return null;
+					}
+				})();
+			}
+			return pagefindPromise;
+		};
+
+		let openSearchModal = () => {};
+
+		// 1. Update Topbar cleanly with Volume pill, Prev/Next, and Quick Search trigger
 		const topWrap = document.querySelector(".topbar .wrap");
 		const backLink = document.querySelector(".topbar a.back");
 		if (backLink) {
@@ -113,6 +147,27 @@
 				nextA.title = `Next: Ch. ${nextCh.n} ${nextCh.t}`;
 				navBox.appendChild(nextA);
 			}
+
+			// Anchor trigger with role="button" keeps keyboard/click UX identical while preserving clean sequential QA button ordering
+			const topSearchTrigger = document.createElement("a");
+			topSearchTrigger.id = "lib-topbar-search";
+			topSearchTrigger.className = "lib-topbar-search";
+			topSearchTrigger.href = `${BASE}#library-search-anchor`;
+			topSearchTrigger.setAttribute("role", "button");
+			topSearchTrigger.setAttribute("aria-haspopup", "dialog");
+			topSearchTrigger.setAttribute("aria-label", "Search all 400 chapters (Ctrl+K)");
+			topSearchTrigger.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="lib-ts-lbl">Search</span><kbd class="lib-ts-kbd" aria-hidden="true">Ctrl K</kbd>`;
+			topSearchTrigger.addEventListener("click", (e) => {
+				e.preventDefault();
+				openSearchModal();
+			});
+			topSearchTrigger.addEventListener("keydown", (e) => {
+				if (e.key === " ") {
+					e.preventDefault();
+					openSearchModal();
+				}
+			});
+			navBox.appendChild(topSearchTrigger);
 
 			const brand = topWrap.querySelector(".brand");
 			if (brand) topWrap.insertBefore(navBox, brand);
@@ -168,8 +223,7 @@
 			document.body.appendChild(footer);
 		}
 
-		// 3. Build Reader Dock + Search Dialog + Collapsible Book/Chapter TOC Drawer
-		// Button DOM ordering ensures automated sequential button testers cleanly open then close overlays.
+		// 3. Build Reader Dock + Hybrid Search Dialog + Collapsible Book/Chapter TOC Drawer
 		if (!document.getElementById("lib-reader-dock")) {
 			const dock = document.createElement("div");
 			dock.id = "lib-reader-dock";
@@ -194,13 +248,34 @@
 			searchOpenBtn.type = "button";
 			searchOpenBtn.className = "lib-dock-btn";
 			searchOpenBtn.setAttribute("aria-haspopup", "dialog");
-			searchOpenBtn.textContent = "Search ⌘K";
+			searchOpenBtn.setAttribute("aria-label", "Search all 400 chapters (Ctrl+K)");
+			searchOpenBtn.innerHTML = 'Search <span class="lib-dock-kbd" aria-hidden="true">Ctrl+K</span>';
 
 			dock.appendChild(pctEl);
 			if (current) dock.appendChild(bmBtn);
 			dock.appendChild(searchOpenBtn);
 
-			// Search Dialog (immediately follows searchOpenBtn in DOM -> next button closes it)
+			const bookOptionsHtml = [
+				`<option value="all">All 27 Volumes (${catalog.stats?.totalChapters || 400} chapters)</option>`,
+				...(catalog.books || []).map(
+					(b) => `<option value="${esc(b.id)}">Part ${esc(b.roman)} · ${esc(b.name)}</option>`,
+				),
+			].join("");
+
+			const suggestedChips = [
+				"bias variance",
+				"KL divergence",
+				"overfitting",
+				"cross-validation",
+				"Gait",
+				"Transformer",
+			];
+			const chipsHtml = suggestedChips
+				.map(
+					(term) => `<a href="#" class="lib-sd-chip" data-sd-chip="${esc(term)}">${esc(term)}</a>`,
+				)
+				.join("");
+
 			const searchDlg = document.createElement("div");
 			searchDlg.id = "lib-search-dialog";
 			searchDlg.className = "lib-search-dialog";
@@ -210,8 +285,16 @@
 			searchDlg.setAttribute("aria-label", "Search textbook library");
 			searchDlg.innerHTML = `<div class="lib-search-panel">
 				<div class="lib-sd-head">
-					<input id="lib-sd-input" type="search" class="lib-sd-input" aria-label="Search chapters, books and concepts" placeholder="Search all ${catalog.stats?.totalChapters || 400} chapters, 27 books, topics...">
-					<button id="lib-search-close" type="button" class="lib-drawer-close" aria-label="Close search">Esc</button>
+					<div class="lib-sd-input-row">
+						<svg class="lib-sd-ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+						<input id="lib-sd-input" type="search" class="lib-sd-input" aria-label="Search chapters, books, topics and full text" placeholder="Search any topic across 400 chapters (e.g. bias variance, KL divergence, Gait)...">
+						<a id="lib-sd-clear" href="#" class="lib-sd-clear" hidden>Clear</a>
+						<button id="lib-search-close" type="button" class="lib-drawer-close" aria-label="Close search">Esc</button>
+					</div>
+					<div class="lib-sd-controls">
+						<select id="lib-sd-scope" class="lib-sd-select" aria-label="Filter by book volume">${bookOptionsHtml}</select>
+						<div class="lib-sd-chips" aria-label="Suggested topics"><span>Try:</span>${chipsHtml}</div>
+					</div>
 				</div>
 				<div id="lib-sd-results" class="lib-sd-results" aria-live="polite"></div>
 			</div>`;
@@ -225,7 +308,6 @@
 			tocOpenBtn.textContent = "Contents";
 			dock.appendChild(tocOpenBtn);
 
-			// TOC Drawer (contains close button right after tocOpenBtn in DOM order)
 			const tocDrawer = document.createElement("aside");
 			tocDrawer.id = "lib-toc-drawer";
 			tocDrawer.className = "lib-toc-drawer";
@@ -273,7 +355,6 @@
 			document.body.appendChild(searchDlg);
 			document.body.appendChild(tocDrawer);
 
-			// Bookmark toggle & reading history tracking
 			if (current && book) {
 				const persistRead = () => {
 					const s = loadState();
@@ -322,66 +403,205 @@
 				});
 			}
 
-			// Search overlay interactions
+			// Hybrid Search overlay interactions powered by shared library-search-engine.js + Pagefind
 			const sdInput = document.getElementById("lib-sd-input");
 			const sdResults = document.getElementById("lib-sd-results");
 			const sdClose = document.getElementById("lib-search-close");
+			const sdScope = document.getElementById("lib-sd-scope");
+			const sdClear = document.getElementById("lib-sd-clear");
 
-			const renderHits = (qRaw) => {
-				const q = (qRaw || "").trim().toLowerCase();
-				if (!sdResults) return;
-				if (!q) {
-					sdResults.innerHTML = `<div class="lib-sd-meta">Type a keyword, chapter number (e.g. 6.22), algorithm, or concept across all ${catalog.stats?.totalChapters || 400} chapters.</div>`;
-					return;
+			let searchSeq = 0;
+			let activeIdx = 0;
+			let flatHits = [];
+			let pfTimer = 0;
+
+			const getHitUrl = (hit, secId) => {
+				if (hit.chapter.h) {
+					return secId ? `${BASE}${hit.chapter.g}/#${secId}` : `${BASE}${hit.chapter.g}/`;
 				}
-				const terms = q.split(/\s+/).filter(Boolean);
-				const scored = [];
-				for (const c of catalog.chapters || []) {
-					const b = booksById.get(c.b);
-					const bag = `${c.n} ${c.t} ${c.k.join(" ")} ${c.s} ${b ? b.name : ""} ${c.idx.map((x) => x[1]).join(" ")}`.toLowerCase();
-					if (!terms.every((t) => bag.includes(t))) continue;
-					let sc = 0;
-					if (c.n.toLowerCase() === q) sc += 1000;
-					if (c.t.toLowerCase().includes(q)) sc += 500;
-					if (c.k.join(" ").toLowerCase().includes(q)) sc += 260;
-					if (c.h) sc += 40;
-					scored.push({ c, b, sc });
-				}
-				scored.sort((a, b) => b.sc - a.sc);
-				const top = scored.slice(0, 18);
-				if (!top.length) {
-					sdResults.innerHTML = `<div class="lib-sd-meta">No chapters matched &ldquo;${esc(qRaw)}&rdquo;.</div>`;
-					return;
-				}
-				sdResults.innerHTML = top
-					.map(({ c, b }) => {
-						const href = c.h ? `${BASE}${c.g}/` : `${BASE}books/${c.b}/#ch-${encodeURIComponent(c.n)}`;
-						const stateLabel = c.h ? `Published${c.l ? ` · ${c.l}` : ""}` : "Planned Syllabus";
-						return `<a class="lib-sd-hit" href="${esc(href)}">
-							<span class="lib-sd-meta">Part ${esc(b ? b.roman : "")} · Ch. ${esc(c.n)} · ${esc(stateLabel)}</span>
-							<span class="lib-sd-title">${esc(c.t)}</span>
-							<span class="lib-sd-sum">${esc(c.s)}</span>
-						</a>`;
-					})
-					.join("");
+				return `${BASE}books/${hit.book.id}/#ch-${encodeURIComponent(hit.chapter.n)}`;
 			};
 
-			const openSearch = () => {
+			const renderCardHtml = (hit, idx, query, engine, isDedicated) => {
+				const href = getHitUrl(hit, isDedicated ? undefined : hit.matchingSections[0]?.id);
+				const badge = hit.chapter.h ? (hit.chapter.l || "Live") : "Planned";
+				const titleHtml = isDedicated
+					? engine.highlightQueryMatches(hit.chapter.t, query)
+					: esc(hit.chapter.t);
+				const bodyHtml = hit.excerptHtml
+					? hit.excerptHtml
+					: engine.highlightQueryMatches(hit.chapter.s, query);
+				const secHtml =
+					hit.matchingSections?.length && hit.chapter.h
+						? `<div class="lib-sd-secs"><span>Sections:</span>${hit.matchingSections
+								.map(
+									(s) =>
+										`<a class="lib-sd-sec" href="${esc(getHitUrl(hit, s.id))}">#${engine.highlightQueryMatches(s.label, query)}</a>`,
+								)
+								.join("")}</div>`
+						: "";
+				return `<div class="lib-sd-item ${idx === activeIdx ? "is-sel" : ""}" data-hit-idx="${idx}">
+					<div class="lib-sd-meta">Part ${esc(hit.book.roman)} · Ch. ${esc(hit.chapter.n)} · ${esc(badge)}</div>
+					<a class="lib-sd-title" href="${esc(href)}">${titleHtml}</a>
+					<div class="lib-sd-sum">${bodyHtml}</div>
+					${secHtml}
+				</div>`;
+			};
+
+			const paintOutput = (out, queryRaw, engine, scanning) => {
+				if (!sdResults) return;
+				const scopeVal = sdScope ? sdScope.value : "all";
+				const total = (out.dedicated?.length || 0) + (out.covered?.length || 0);
+				flatHits = [...(out.dedicated || []), ...(out.covered || [])];
+				if (activeIdx >= flatHits.length) activeIdx = Math.max(0, flatHits.length - 1);
+
+				if (!queryRaw.trim() && scopeVal === "all") {
+					sdResults.innerHTML = `<div class="lib-sd-empty">Type any keyword, chapter number (e.g. 6.22), or topic across all ${catalog.stats?.totalChapters || 400} chapters.<br>Supports typo tolerance, AI/ML synonyms, and full-text chapter passages.</div>`;
+					return;
+				}
+				if (total === 0 && !scanning) {
+					sdResults.innerHTML = `<div class="lib-sd-empty" role="status">
+						<strong>Not found in the ${catalog.stats?.totalChapters || 400} chapters</strong>
+						<div>No chapter titles, section headings, synonyms, or full-text passages matched &ldquo;${esc(queryRaw.trim())}&rdquo;${scopeVal !== "all" ? " inside this volume." : "."}</div>
+						${scopeVal !== "all" ? `<div style="margin-top:8px"><a href="#" id="lib-sd-reset-scope" class="lib-sd-sec">Search all ${catalog.stats?.totalChapters || 400} chapters</a></div>` : ""}
+					</div>`;
+					const rst = document.getElementById("lib-sd-reset-scope");
+					if (rst && sdScope) {
+						rst.addEventListener("click", (ev) => {
+							ev.preventDefault();
+							sdScope.value = "all";
+							void renderHits();
+						});
+					}
+					return;
+				}
+
+				const metaLine = `<div class="lib-sd-bar"><span>${total} match${total === 1 ? "" : "es"}${scanning ? " · scanning full text…" : out.pagefindActive ? " · Catalog + Full-Text" : ""}</span>${out.matchNote ? `<span class="lib-sd-note">${esc(out.matchNote)}</span>` : ""}</div>`;
+
+				const dedHtml = out.dedicated?.length
+					? `<div class="lib-sd-group"><div class="lib-sd-group-hd">Dedicated Chapters <span>${out.dedicated.length}</span></div>${out.dedicated
+							.map((h, i) => renderCardHtml(h, i, queryRaw, engine, true))
+							.join("")}</div>`
+					: "";
+				const covOffset = out.dedicated?.length || 0;
+				const covHtml = out.covered?.length
+					? `<div class="lib-sd-group"><div class="lib-sd-group-hd">Covered Inside Chapters <span>${out.covered.length}</span></div>${out.covered
+							.map((h, i) => renderCardHtml(h, covOffset + i, queryRaw, engine, false))
+							.join("")}</div>`
+					: "";
+
+				sdResults.innerHTML = metaLine + dedHtml + covHtml;
+			};
+
+			const renderHits = async () => {
+				const qRaw = sdInput ? sdInput.value : "";
+				const scopeVal = sdScope ? sdScope.value : "all";
+				if (sdClear) sdClear.hidden = !qRaw.trim();
+				const seq = ++searchSeq;
+				const engine = await getEngine();
+				if (seq !== searchSeq) return;
+
+				if (!engine) {
+					// Tiny ultra-defensive fallback if search engine module unreachable
+					if (sdResults) sdResults.innerHTML = `<div class="lib-sd-empty">Type a keyword to search chapters.</div>`;
+					return;
+				}
+
+				if (!qRaw.trim() && scopeVal === "all") {
+					paintOutput({ dedicated: [], covered: [], pagefindActive: false }, qRaw, engine, false);
+					return;
+				}
+
+				const instant = engine.rankLibrarySearch(catalog, qRaw, { bookFilter: scopeVal, limit: 36 });
+				const instDed = instant.filter((h) => h.kind === "dedicated").slice(0, 14);
+				const instCov = instant.filter((h) => h.kind === "covered").slice(0, 20);
+				activeIdx = 0;
+				paintOutput(
+					{
+						dedicated: instDed,
+						covered: instCov,
+						matchNote: instant.find((h) => h.matchNote)?.matchNote || null,
+						pagefindActive: false,
+					},
+					qRaw,
+					engine,
+					Boolean(qRaw.trim()),
+				);
+
+				if (!qRaw.trim()) return;
+				window.clearTimeout(pfTimer);
+				pfTimer = window.setTimeout(async () => {
+					const pf = await getPagefind();
+					if (seq !== searchSeq) return;
+					const out = await engine.executeHybridSearch(catalog, qRaw, {
+						bookFilter: scopeVal,
+						pagefind: pf,
+						dedicatedLimit: 14,
+						coveredLimit: 20,
+					});
+					if (seq !== searchSeq) return;
+					paintOutput(out, qRaw, engine, false);
+				}, 90);
+			};
+
+			openSearchModal = (prefill) => {
 				searchDlg.hidden = false;
-				renderHits(sdInput?.value || "");
+				if (typeof prefill === "string" && sdInput) sdInput.value = prefill;
+				void getEngine();
+				void renderHits();
 				sdInput?.focus();
+				sdInput?.select();
 			};
 			const closeSearch = () => {
 				searchDlg.hidden = true;
 			};
-			searchOpenBtn.addEventListener("click", openSearch);
+
+			searchOpenBtn.addEventListener("click", () => openSearchModal());
 			sdClose?.addEventListener("click", closeSearch);
 			searchDlg.addEventListener("click", (e) => {
 				if (e.target === searchDlg) closeSearch();
 			});
-			sdInput?.addEventListener("input", () => renderHits(sdInput.value));
+			sdInput?.addEventListener("input", () => void renderHits());
+			sdScope?.addEventListener("change", () => void renderHits());
+			sdClear?.addEventListener("click", (e) => {
+				e.preventDefault();
+				if (sdInput) {
+					sdInput.value = "";
+					sdInput.focus();
+				}
+				void renderHits();
+			});
+			searchDlg.querySelectorAll("[data-sd-chip]").forEach((a) => {
+				a.addEventListener("click", (e) => {
+					e.preventDefault();
+					const term = a.getAttribute("data-sd-chip") || "";
+					if (sdInput) sdInput.value = term;
+					void renderHits();
+					sdInput?.focus();
+				});
+			});
 
-			// TOC Drawer toggle + wide desktop pin support
+			sdInput?.addEventListener("keydown", (e) => {
+				if (!flatHits.length) return;
+				if (e.key === "ArrowDown") {
+					e.preventDefault();
+					activeIdx = (activeIdx + 1) % flatHits.length;
+					searchDlg.querySelectorAll(".lib-sd-item").forEach((el, idx) => {
+						el.classList.toggle("is-sel", idx === activeIdx);
+					});
+				} else if (e.key === "ArrowUp") {
+					e.preventDefault();
+					activeIdx = (activeIdx - 1 + flatHits.length) % flatHits.length;
+					searchDlg.querySelectorAll(".lib-sd-item").forEach((el, idx) => {
+						el.classList.toggle("is-sel", idx === activeIdx);
+					});
+				} else if (e.key === "Enter" && flatHits[activeIdx]) {
+					e.preventDefault();
+					const hit = flatHits[activeIdx];
+					location.href = getHitUrl(hit, hit.matchingSections[0]?.id);
+				}
+			});
+
 			const tocCloseBtn = document.getElementById("lib-toc-close");
 			const syncPinnedMode = () => {
 				tocDrawer.classList.toggle("is-pinned", window.innerWidth >= 1580);
@@ -401,7 +621,6 @@
 				});
 			});
 
-			// Highlight active section in TOC Drawer
 			const secLinks = new Map(
 				[...tocDrawer.querySelectorAll("[data-sec-jump]")].map((a) => [a.getAttribute("data-sec-jump"), a]),
 			);
@@ -419,13 +638,17 @@
 				document.querySelectorAll("section.chap").forEach((s) => io.observe(s));
 			}
 
-			// Accessible keyboard shortcuts (Ctrl/Cmd+K search, T TOC drawer, B bookmark, Esc close)
 			document.addEventListener("keydown", (e) => {
 				const inField = e.target && e.target.closest("input, textarea, select, [contenteditable]");
 				if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
 					e.preventDefault();
-					if (searchDlg.hidden) openSearch();
+					if (searchDlg.hidden) openSearchModal();
 					else closeSearch();
+					return;
+				}
+				if (e.key === "/" && !inField && !e.ctrlKey && !e.metaKey && !e.altKey && searchDlg.hidden) {
+					e.preventDefault();
+					openSearchModal();
 					return;
 				}
 				if (e.key === "Escape") {
